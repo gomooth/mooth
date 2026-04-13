@@ -1,0 +1,15 @@
+package {{.DBPrefix}}filter
+
+{{if .Imports}}
+import (
+	{{- range .Imports}}
+	"{{.}}"
+	{{- end}}
+)
+{{end}}
+
+type {{.StructName}} struct {
+	{{- range .FilterFields}}
+	{{.FieldName}} {{.GoType}}
+	{{- end}}
+}

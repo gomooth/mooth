@@ -30,7 +30,8 @@ mooth apigen --help
 
 ### 子命令
 
-- [apigen](./docs/apigen.md) - 生成API代码 
+- [apigen](./docs/apigen.md) - 生成API代码
+- [repogen](./docs/repogen.md) - 生成数据库仓库代码 
 
 
 ## 开发
@@ -41,10 +42,15 @@ mooth apigen --help
 .
 ├── cmd/              # CLI命令
 │   ├── root.go      # 根命令
-│   └── apigen.go    # apigen子命令
+│   ├── apigen.go    # apigen子命令
+│   └── repogen.go   # repogen子命令
 ├── internal/         # 内部包
-│   └── apigen/      # API生成器核心逻辑
-│       ├── templates
+│   ├── apigen/      # API生成器核心逻辑
+│   │   ├── templates
+│   │   └── generator.go
+│   └── repogen/     # 仓库代码生成器核心逻辑
+│       ├── schema/
+│       ├── templates/
 │       └── generator.go
 ├── main.go          # 程序入口
 └── go.mod           # 依赖管理

@@ -1,0 +1,16 @@
+package {{.DBPrefix}}model
+
+import (
+	{{- range .Imports}}
+	"{{.}}"
+	{{- end}}
+)
+
+// {{.StructName}} {{.TableComment}}
+type {{.StructName}} struct {
+	gorm.Model
+
+	{{range .Fields}}
+	{{.FieldName}} {{.GoType}}
+	{{- end}}
+}

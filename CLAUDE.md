@@ -2,7 +2,7 @@
 
 ## 项目概述
 
-Mooth 是一个 Go 语言编写的 CLI 工具，用于生成 Go 项目的 API 代码模板。主要功能是生成基于 Gin 框架的 RESTful API 代码，包括控制器、服务层、请求/响应结构体和路由文件。
+Mooth 是一个 Go 语言编写的 CLI 工具，用于生成 [quick-server-template](https://github.com/gomooth/quick-server-template) 项目的代码模板。
 
 ## 项目结构
 
@@ -25,36 +25,9 @@ mooth/
 
 ## 核心功能
 
-### apigen 命令
+- [apigen](./docs/apigen.md) - 用于生成 `quick-server-template` 项目生成 API 代码
+- [repogen](./docs/repogen.md) - 用于根据 SQL Schema 生成 `quick-server-template` 项目的数据库仓库 repository 代码
 
-生成 API 代码模板，支持以下特性：
-
-1. **客户端类型**：
-   - `admin`: 管理员端 API
-   - `user`: 用户端 API
-
-2. **端点类型**：
-   - `all`: 所有端点（分页、创建、详情、修改、删除）
-   - `read`: 只读端点（分页、详情）
-   - `write`: 只写端点（创建、修改、删除）
-
-3. **生成的文件**：
-   - `controller.go`: 控制器层
-   - `service.go`: 服务层接口和实现
-   - `request.go`: 请求结构体
-   - `response.go`: 响应结构体
-   - `route.go`: 路由注册
-
-### 使用方式
-
-```bash
-# 命令行参数模式
-mooth apigen --client=admin --module=product --endpoint=all
-mooth apigen -c user -m order -e read
-
-# 交互式模式（当缺少必填参数时）
-mooth apigen
-```
 
 ## 开发指南
 
@@ -66,7 +39,7 @@ mooth apigen
    - 错误处理使用 `if err != nil` 模式
 
 2. **项目特定约定**：
-   - 模块名称使用小写单数形式（如 `product`, `order`）
+   - GO 模块文件存放在 templates 目录，并以 .go.tmpl 命名
    - 自动将单数转换为复数用于路由路径
    - 输出日志使用相对路径显示文件位置
 
@@ -78,16 +51,6 @@ mooth apigen
 2. **文件路径**：输出时使用相对于当前工作目录的相对路径
 3. **向后兼容**：确保命令行参数和交互式模式都能正常工作
 
-### 模板系统
-
-模板文件位于 `internal/apigen/templates/` 目录：
-- `controller.go.tmpl`: 控制器模板
-- `service.go.tmpl`: 服务层模板
-- `request.go.tmpl`: 请求结构体模板
-- `response.go.tmpl`: 响应结构体模板
-- `route.go.tmpl`: 路由模板
-
-修改模板时注意保持与现有生成逻辑的兼容性。
 
 ## 依赖管理
 

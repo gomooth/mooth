@@ -23,4 +23,5 @@ func Execute() error {
 func init() {
 	// 添加子命令
 	rootCmd.AddCommand(apigenCmd)
+	rootCmd.AddCommand(repogenCmd)
 }
