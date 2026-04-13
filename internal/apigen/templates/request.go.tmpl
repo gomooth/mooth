@@ -1,0 +1,44 @@
+package {{.Module}}
+
+import (
+    "github.com/gomooth/pkg/http/httpmodel"
+    "github.com/save95/xerror"
+)
+
+{{if .Endpoints.paginate}}
+type paginateRequest struct {
+    httpmodel.SearchRequest
+
+    // TODO: 添加查询字段
+}
+{{end}}
+
+{{if .Endpoints.create}}
+type createRequest struct {
+    // TODO: 添加创建字段
+}
+
+func (in *createRequest) Validate() error {
+    // TODO: 实现验证逻辑
+    return xerror.New("not implement")
+}
+{{end}}
+
+{{if .Endpoints.modify}}
+type modifyRequest struct {
+    {{if .Endpoints.create}}createRequest{{else}}// TODO: 添加修改字段{{end}}
+
+    // TODO: 添加修改特定字段
+}
+
+func (in *modifyRequest) Validate() error {
+    {{if .Endpoints.create}}
+    if err := in.createRequest.Validate(); nil != err {
+        return err
+    }
+    {{end}}
+
+    // TODO: 实现验证逻辑
+    return xerror.New("not implement")
+}
+{{end}}

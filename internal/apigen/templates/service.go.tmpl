@@ -1,0 +1,66 @@
+package {{.Module}}
+
+import (
+    "context"
+)
+
+type service struct {
+}
+
+{{if .Endpoints.paginate}}
+func (s *service) Paginate(ctx context.Context, in *paginateRequest) ([]*entity, uint, error) {
+    // TODO: 实现分页查询逻辑
+    // 1. 构建查询条件
+    // 2. 调用DAO层查询
+    // 3. 数据转换
+
+    return nil, 0, nil
+}
+{{end}}
+
+{{if .Endpoints.create}}
+func (s *service) Create(ctx context.Context, in *createRequest) (*entity, error) {
+    // TODO: 实现创建逻辑
+    // 1. 参数验证
+    // 2. 数据转换
+    // 3. 调用DAO层保存
+    // 4. 返回结果
+
+    return nil, nil
+}
+{{end}}
+
+{{if .Endpoints.detail}}
+func (s *service) First(ctx context.Context, id uint) (*entity, error) {
+    // TODO: 实现详情查询逻辑
+    // 1. 参数验证
+    // 2. 调用DAO层查询
+    // 3. 数据转换
+
+    return nil, nil
+}
+{{end}}
+
+{{if .Endpoints.modify}}
+func (s *service) Modify(ctx context.Context, id uint, in *modifyRequest) (*entity, error) {
+    // TODO: 实现修改逻辑
+    // 1. 参数验证
+    // 2. 查询现有记录
+    // 3. 更新字段
+    // 4. 调用DAO层保存
+    // 5. 返回结果
+
+    return nil, nil
+}
+{{end}}
+
+{{if .Endpoints.delete}}
+func (s *service) Delete(ctx context.Context, id uint) error {
+    // TODO: 实现删除逻辑
+    // 1. 参数验证
+    // 2. 调用DAO层删除
+    // 3. 清理相关数据
+
+    return nil
+}
+{{end}}
