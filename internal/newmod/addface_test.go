@@ -138,7 +138,7 @@ func TestAddFaceConsumer(t *testing.T) {
 	if !strings.Contains(src, "func bridgeHandler(") {
 		t.Errorf("bridgeHandler 适配器应追加:\n%s", src)
 	}
-	if !strings.Contains(src, "\"server-api/modules/demo/consumer\"") || !strings.Contains(src, "\"github.com/gomooth/pkg/mq\"") {
+	if !strings.Contains(src, "\"server-api/modules/demo/consumer\"") || !strings.Contains(src, "\"github.com/gomooth/mq\"") {
 		t.Errorf("应追加 consumer 与 mq import:\n%s", src)
 	}
 }

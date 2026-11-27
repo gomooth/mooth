@@ -12,7 +12,7 @@ import (
 	"server-api/modules/account"
 	"server-api/modules/example/consumer"
 
-	"github.com/gomooth/pkg/mq"
+	"github.com/gomooth/mq"
 )
 
 // Register 装配入口：登记本模块的任务/命令/消费者（由 modules/modules.go 清单调用）。
@@ -53,6 +53,13 @@ func Register() {
 		Engine: "httpsqs",
 		Topic:  "test",
 		Handle: bridgeHandler(consumer.HttpSQSHandler),
+	})
+
+	// 消费者示例：rabbitmq 引擎声明（v1 语义：Sync 重试；requeue 不支持）
+	registry.RegisterConsumer(registry.Consumer{
+		Engine: "rabbitmq",
+		Topic:  "test-rabbit",
+		Handle: bridgeHandler(consumer.RabbitHandler),
 	})
 }
 

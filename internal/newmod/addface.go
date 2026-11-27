@@ -154,7 +154,7 @@ func faceImports(ctx renderCtx, face Face) []string {
 		imports = append(imports,
 			"context",
 			ctx.ModuleImportPath("consumer"),
-			"github.com/gomooth/pkg/mq",
+			"github.com/gomooth/mq",
 		)
 	}
 	if info, ok := httpFaces[face]; ok {
