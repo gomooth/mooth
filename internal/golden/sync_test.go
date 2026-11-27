@@ -29,18 +29,21 @@ func templateModulesDir(t *testing.T) string {
 
 // TestFixtureTreePresent fixture 骨架必须齐备（不依赖模板仓路径）：
 // 模块 example 整树、清单 modules.go、脱敏 account 样例。
+// example 文件集镜像模板仓 A1 终态（consumer/test.go + core 词汇表/生产范本）。
 func TestFixtureTreePresent(t *testing.T) {
 	for _, p := range []string{
 		filepath.Join(fixtureRoot, "modules.go"),
 		filepath.Join(fixtureRoot, "example", "example.go"),
 		filepath.Join(fixtureRoot, "example", "README.md"),
-		filepath.Join(fixtureRoot, "example", "consumer", "const.go"),
+		filepath.Join(fixtureRoot, "example", "consumer", "test.go"),
+		filepath.Join(fixtureRoot, "example", "internal", "core", "topics.go"),
+		filepath.Join(fixtureRoot, "example", "internal", "core", "producer.go"),
 		filepath.Join(fixtureRoot, "example", "langs", "zh-CN.json"),
 		filepath.Join(fixtureRoot, "account", "facade.go"),
 		filepath.Join(fixtureRoot, "account", "README.md"),
 	} {
 		if _, err := os.Stat(p); err != nil {
-			t.Errorf("golden fixture 缺失 %s（Task M1 应从模板仓复制）: %v", p, err)
+			t.Errorf("golden fixture 缺失 %s（应从模板仓复制，镜像其 example 终态）: %v", p, err)
 		}
 	}
 }

@@ -29,7 +29,8 @@ func TestRenderGolden(t *testing.T) {
 
 // TestRenderFaceComposition 面组合正确性（Row 2：Render 为面渲染组合器）：
 // HTTP 面生成面包与 internal/service/<face>；job 面不生成子目录（登记在根包 Register）；
-// consumer 面生成 consumer 子包。
+// consumer 面生成 consumer/<name>.go 处理器与 internal/core/topics.go 消息词汇表
+// （B2 新形态：topic 常量落 core，登记引用 core.Topic<Title>）。
 func TestRenderFaceComposition(t *testing.T) {
 	dir := t.TempDir()
 	opts := Options{
@@ -45,6 +46,8 @@ func TestRenderFaceComposition(t *testing.T) {
 
 	mustExist := []string{
 		"userapi", "adminapi", "consumer",
+		filepath.Join("consumer", "demo.go"),
+		filepath.Join("internal", "core", "topics.go"),
 		filepath.Join("internal", "service", "user"),
 		filepath.Join("internal", "service", "admin"),
 		filepath.Join("internal", "core"),
@@ -68,6 +71,7 @@ func TestRenderFaceComposition(t *testing.T) {
 
 	mustNotExist := []string{
 		"openapi",
+		filepath.Join("consumer", "consumer.go"), // 旧形态（face_consumer.go.tmpl）已退役
 		filepath.Join("internal", "service", "openapi"),
 		filepath.Join("internal", "service", "job"),
 		filepath.Join("internal", "service", "consumer"),
@@ -75,6 +79,38 @@ func TestRenderFaceComposition(t *testing.T) {
 	for _, rel := range mustNotExist {
 		if _, err := os.Stat(filepath.Join(root, rel)); err == nil {
 			t.Errorf("faces=user,admin,consumer 渲染不应含 %s", rel)
+		}
+	}
+
+	// consumer 面登记引用 core 词汇表；Register 尾部带四条分 kind 锚（B3-B6 插入依赖）
+	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Topic:  core.TopicDemo,",
+		"Handle: bridgeHandler(consumer.DemoHandler),",
+		"// NOTE: 新面登记加在此处之前",
+		"// NOTE: 新任务登记加在此处之前",
+		"// NOTE: 新命令登记加在此处之前",
+		"// NOTE: 新消费者登记加在此处之前",
+	} {
+		if !bytes.Contains(module, []byte(want)) {
+			t.Errorf("demo.go 应含 %q:\n%s", want, module)
+		}
+	}
+
+	// topics.go 消息词汇表：Topic<Title> 常量 + topic 锚
+	topics, err := os.ReadFile(filepath.Join(root, "internal", "core", "topics.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"const TopicDemo = \"demo\"",
+		"// NOTE: 新 topic 常量加在此处之前",
+	} {
+		if !bytes.Contains(topics, []byte(want)) {
+			t.Errorf("topics.go 应含 %q:\n%s", want, topics)
 		}
 	}
 }

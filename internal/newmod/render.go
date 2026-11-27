@@ -102,13 +102,22 @@ type fileSpec struct {
 	rel  string
 	lang string
 	face *faceInfo // 面模板（face_http/service）渲染时设置
+
+	// skipIfExists 目标文件已存在则跳过渲染（不覆盖）。
+	// topics.go 专用：消息词汇表可能已含手写常量（B3-B6 的追加式生成依赖此守卫）。
+	skipIfExists bool
 }
 
 // faceSpecs 按面生成渲染目标（Row 2：面渲染独立函数）。
+// consumer 面产出两文件（B2 新形态，对齐模板仓 A1）：consumer/<name>.go
+// 引擎无关处理器 + internal/core/topics.go 消息词汇表（已存在则跳过，不覆盖手写常量）。
 func faceSpecs(ctx renderCtx) []fileSpec {
 	var specs []fileSpec
 	if ctx.HasConsumer {
-		specs = append(specs, fileSpec{tmpl: "face_consumer.go.tmpl", rel: "consumer/consumer.go"})
+		specs = append(specs,
+			fileSpec{tmpl: "consumer_topic.go.tmpl", rel: "consumer/" + ctx.Name + ".go"},
+			fileSpec{tmpl: "topics.go.tmpl", rel: "internal/core/topics.go", skipIfExists: true},
+		)
 	}
 	for _, f := range ctx.HTTPFaces {
 		specs = append(specs,
@@ -142,6 +151,12 @@ func buildRenderCtx(opts Options, seg int) renderCtx {
 
 // renderFile 渲染单个模板并落盘（Go 文件做 gofmt）。
 func renderFile(ctx renderCtx, f fileSpec, moduleRoot string) error {
+	target := filepath.Join(moduleRoot, f.rel)
+	if f.skipIfExists {
+		if _, err := os.Stat(target); err == nil {
+			return nil // 已存在（可能含手写 topic 常量）不覆盖
+		}
+	}
 	tmplDir, err := templatesDir()
 	if err != nil {
 		return err
@@ -176,7 +191,6 @@ func renderFile(ctx renderCtx, f fileSpec, moduleRoot string) error {
 		out = formatted
 	}
 
-	target := filepath.Join(moduleRoot, f.rel)
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return fmt.Errorf("创建目录 %s 失败: %w", filepath.Dir(target), err)
 	}

@@ -33,16 +33,19 @@ func Register() {
 		},
 	})
 
-	// 消费者示例：redis 引擎（引擎由 [consumer].engine 决定，业务处理在面包 consumer/）
+	// 消费者示例：redis 引擎声明（引擎由 [consumer].engine 决定，业务处理在面 consumer/）
 	registry.RegisterConsumer(registry.Consumer{
 		Engine: "redis",
-		Topic:  "example",
+		Topic:  core.TopicExample,
 		Handle: bridgeHandler(consumer.ExampleHandler),
 	})
 
-	registerMigration()
+	// NOTE: 新面登记加在此处之前
+	// NOTE: 新任务登记加在此处之前
+	// NOTE: 新命令登记加在此处之前
+	// NOTE: 新消费者登记加在此处之前
 
-	// NOTE: 新面/新任务的登记加在此处之前（保持释放链登记收尾）
+	registerMigration()
 
 	// 模块资源释放挂进 global 释放链（LIFO）
 	global.RegisterRelease(func(_ context.Context) error { return Release() })

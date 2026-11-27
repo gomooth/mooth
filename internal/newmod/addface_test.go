@@ -89,8 +89,8 @@ func TestAddFaceHTTPFace(t *testing.T) {
 	if !strings.Contains(src, "registry.RegisterJob(") {
 		t.Errorf("补面不得抹掉既有 job 登记:\n%s", src)
 	}
-	if !strings.Contains(src, "NOTE: 新面/新任务的登记加在此处之前") {
-		t.Errorf("NOTE 锚应保留（后续补面依赖）:\n%s", src)
+	if !strings.Contains(src, "NOTE: 新面登记加在此处之前") {
+		t.Errorf("kind 锚应保留（后续补面依赖）:\n%s", src)
 	}
 	// 补面登记必须插在释放链登记之前（NOTE 锚语义：释放链收尾）
 	if strings.Index(src, "registry.RegisterRoutes(registry.PortAdmin") > strings.Index(src, "global.RegisterRelease") {
@@ -107,7 +107,9 @@ func TestAddFaceHTTPFace(t *testing.T) {
 	}
 }
 
-// TestAddFaceConsumer 补 consumer 面：面包 + Register 登记 + bridgeHandler 适配器 + import。
+// TestAddFaceConsumer 补 consumer 面（B2 新形态）：consumer/<name>.go 处理器 +
+// internal/core/topics.go 词汇表 + Register 登记（Topic 引 core.Topic<Title>）+
+// bridgeHandler 适配器 + import。
 func TestAddFaceConsumer(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -120,8 +122,24 @@ func TestAddFaceConsumer(t *testing.T) {
 	}
 
 	root := filepath.Join(dir, "demo")
-	if _, err := os.Stat(filepath.Join(root, "consumer", "consumer.go")); err != nil {
-		t.Errorf("应生成 consumer 面包: %v", err)
+	if _, err := os.Stat(filepath.Join(root, "consumer", "demo.go")); err != nil {
+		t.Errorf("应生成 consumer/demo.go 处理器: %v", err)
+	}
+	topicsPath := filepath.Join(root, "internal", "core", "topics.go")
+	if _, err := os.Stat(topicsPath); err != nil {
+		t.Errorf("应生成 internal/core/topics.go 词汇表: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "consumer", "consumer.go")); err == nil {
+		t.Errorf("旧形态 consumer/consumer.go 不应再生成")
+	}
+	topics, err := os.ReadFile(topicsPath)
+	if err == nil {
+		if !strings.Contains(string(topics), "const TopicDemo = \"demo\"") {
+			t.Errorf("topics.go 应含 TopicDemo 常量:\n%s", topics)
+		}
+		if !strings.Contains(string(topics), "// NOTE: 新 topic 常量加在此处之前") {
+			t.Errorf("topics.go 应含 topic 锚:\n%s", topics)
+		}
 	}
 
 	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
@@ -132,14 +150,21 @@ func TestAddFaceConsumer(t *testing.T) {
 	if !strings.Contains(src, "registry.RegisterConsumer(") {
 		t.Errorf("Register 应登记 consumer:\n%s", src)
 	}
+	if !strings.Contains(src, "Topic:  core.TopicDemo,") {
+		t.Errorf("consumer 登记应引用 core.TopicDemo:\n%s", src)
+	}
 	if !strings.Contains(src, "bridgeHandler(consumer.DemoHandler)") {
 		t.Errorf("consumer 登记应引用 handler:\n%s", src)
 	}
 	if !strings.Contains(src, "func bridgeHandler(") {
 		t.Errorf("bridgeHandler 适配器应追加:\n%s", src)
 	}
-	if !strings.Contains(src, "\"server-api/modules/demo/consumer\"") || !strings.Contains(src, "\"github.com/gomooth/mq\"") {
-		t.Errorf("应追加 consumer 与 mq import:\n%s", src)
+	if !strings.Contains(src, "\"server-api/modules/demo/consumer\"") || !strings.Contains(src, "\"github.com/gomooth/mq\"") || !strings.Contains(src, "\"server-api/modules/demo/internal/core\"") {
+		t.Errorf("应追加 consumer、core 与 mq import:\n%s", src)
+	}
+	// consumer 登记应插在分 kind 锚行之前（registerMigration 之前、释放链收尾语义）
+	if strings.Index(src, "registry.RegisterConsumer(") > strings.Index(src, "// NOTE: 新消费者登记加在此处之前") {
+		t.Errorf("consumer 登记应插在 kind 锚行之前:\n%s", src)
 	}
 }
 
@@ -149,7 +174,7 @@ func TestAddFaceJob(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// 基座：consumer 单面模块（无 job）
+	// 基座：consumer 单面模块（无 job；consumer 面自带 core 词汇表与 core import）
 	opts := Options{Name: "demo", Faces: []Face{FaceConsumer}, EcodeStart: 7, ModulesDir: dir}
 	if err := Render(opts); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
@@ -170,12 +195,19 @@ func TestAddFaceJob(t *testing.T) {
 	if !strings.Contains(src, "registry.RegisterCommand(") {
 		t.Errorf("应登记命令:\n%s", src)
 	}
+	if !strings.Contains(src, "Run:  core.RunDemo,") {
+		t.Errorf("job 登记应委托 core.RunDemo:\n%s", src)
+	}
 	if !strings.Contains(src, "\"server-api/modules/demo/internal/core\"") {
 		t.Errorf("应追加 core import:\n%s", src)
 	}
 	// job 登记 Run 引 core.RunDemo，而 core 包在基座已生成（Render 恒定骨架）
 	if _, err := os.Stat(filepath.Join(dir, "demo", "internal", "core", "core.go")); err != nil {
 		t.Errorf("core 包应已存在: %v", err)
+	}
+	// job 登记应插在「新任务」kind 锚行之前
+	if strings.Index(src, "registry.RegisterJob(") > strings.Index(src, "// NOTE: 新任务登记加在此处之前") {
+		t.Errorf("job 登记应插在 kind 锚行之前:\n%s", src)
 	}
 }
 
@@ -262,5 +294,128 @@ func TestAddFaceJobRequiresCore(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "internal/core") {
 		t.Errorf("错误应点名 internal/core 缺失，实际: %v", err)
+	}
+}
+
+// TestInsertBeforeAnchor 插入回退链（Review Focus #2：锚缺失走回退链）：
+// 首命中 kind 锚行前 → 旧单锚行前 → `func Register() {` 行后 → 都无报错。
+// 注释化的锚（`// // NOTE: ...`）不得误命中（I1 同精神，行级 trimmed 前缀匹配）。
+func TestInsertBeforeAnchor(t *testing.T) {
+	block := "\tregistry.RegisterJob(registry.Job{\n\t\tRun: core.RunDemo,\n\t})\n\n"
+
+	t.Run("kind 锚行前", func(t *testing.T) {
+		src := "func Register() {\n\tregisterMigration()\n\n\t// NOTE: 新任务登记加在此处之前\n}\n"
+		out, err := insertBeforeAnchor(src, block, anchorJob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if idxBlock, idxAnchor := strings.Index(out, "RegisterJob"), strings.Index(out, "// NOTE: 新任务登记加在此处之前"); idxBlock > idxAnchor || idxBlock < 0 {
+			t.Errorf("登记块应插在 kind 锚行之前:\n%s", out)
+		}
+	})
+
+	t.Run("旧单锚回退（含尾注）", func(t *testing.T) {
+		src := "func Register() {\n\tregisterMigration()\n\n\t// NOTE: 新面/新任务的登记加在此处之前（保持释放链登记收尾）\n}\n"
+		out, err := insertBeforeAnchor(src, block, anchorJob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if idxBlock, idxAnchor := strings.Index(out, "RegisterJob"), strings.Index(out, "// NOTE: 新面/新任务的登记"); idxBlock > idxAnchor || idxBlock < 0 {
+			t.Errorf("kind 锚缺失时应回退到旧单锚行前:\n%s", out)
+		}
+	})
+
+	t.Run("注释化锚不误命中", func(t *testing.T) {
+		// 注释化的 kind 锚必须被跳过 → 回退命中后面的旧单锚（块插在两锚之间之后）
+		src := "func Register() {\n\t// // NOTE: 新任务登记加在此处之前\n\n\t// NOTE: 新面/新任务的登记加在此处之前\n}\n"
+		out, err := insertBeforeAnchor(src, block, anchorJob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idxComment := strings.Index(out, "// // NOTE: 新任务登记加在此处之前")
+		idxBlock := strings.Index(out, "RegisterJob")
+		if idxBlock < idxComment || idxBlock < 0 {
+			t.Errorf("注释化的锚不得命中（块应在注释行之后、旧单锚之前）:\n%s", out)
+		}
+	})
+
+	t.Run("Register 行后回退", func(t *testing.T) {
+		src := "func Register() {\n\tregisterMigration()\n}\n"
+		out, err := insertBeforeAnchor(src, block, anchorConsumer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idxFunc, idxBlock, idxMigrate := strings.Index(out, "func Register() {"), strings.Index(out, "RegisterJob"), strings.Index(out, "registerMigration()")
+		if idxBlock < idxFunc || idxBlock > idxMigrate || idxBlock < 0 {
+			t.Errorf("锚全缺时应插在 Register 函数体首:\n%s", out)
+		}
+	})
+
+	t.Run("无锚无 Register 报错", func(t *testing.T) {
+		if _, err := insertBeforeAnchor("package demo\n", block, anchorJob); err == nil {
+			t.Error("无锚点也无 Register 函数应报错")
+		}
+	})
+}
+
+// TestAddFaceConsumerTopicsNotOverwritten topics.go 已存在（含手写常量）时
+// 补 consumer 面必须跳过渲染不覆盖（skipIfExists 守卫；B3-B6 的追加式生成依赖）。
+func TestAddFaceConsumerTopicsNotOverwritten(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	renderModuleForTest(t, dir) // job 基座（无 topics.go）
+
+	topicsPath := filepath.Join(dir, "demo", "internal", "core", "topics.go")
+	handwritten := "package core\n\n// TopicCustom 手写常量\nconst TopicCustom = \"custom\"\n\n// NOTE: 新 topic 常量加在此处之前\n"
+	if err := os.WriteFile(topicsPath, []byte(handwritten), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := AddFace(AddFaceOptions{Module: "demo", Face: FaceConsumer, ModulesDir: dir}); err != nil {
+		t.Fatalf("补 consumer 面失败: %v", err)
+	}
+	got, err := os.ReadFile(topicsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != handwritten {
+		t.Errorf("topics.go 已存在时不得覆盖:\n--- 期望（原样） ---\n%s\n--- 实际 ---\n%s", handwritten, got)
+	}
+	// 面文件本体仍应生成（skipIfExists 只守卫 topics.go）
+	if _, err := os.Stat(filepath.Join(dir, "demo", "consumer", "demo.go")); err != nil {
+		t.Errorf("consumer/demo.go 应正常生成: %v", err)
+	}
+}
+
+// TestAddFaceRerunNotDuplicated 二次补同面必须被拒（幂等：不重复插入登记，
+// Review Focus #1 同精神）：consumer 面看目录、job 面看 Register 登记痕迹。
+func TestAddFaceRerunNotDuplicated(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 基座：consumer 单面模块，补 job 后重补 job
+	opts := Options{Name: "demo", Faces: []Face{FaceConsumer}, EcodeStart: 7, ModulesDir: dir}
+	if err := Render(opts); err != nil {
+		t.Fatalf("基座渲染失败: %v", err)
+	}
+	if err := AddFace(AddFaceOptions{Module: "demo", Face: FaceJob, ModulesDir: dir}); err != nil {
+		t.Fatalf("首次补 job 面失败: %v", err)
+	}
+	if err := AddFace(AddFaceOptions{Module: "demo", Face: FaceJob, ModulesDir: dir}); err == nil {
+		t.Error("二次补 job 面应被拒绝")
+	}
+
+	module, err := os.ReadFile(filepath.Join(dir, "demo", "demo.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(module), "registry.RegisterJob("); got != 1 {
+		t.Errorf("job 登记应恰有 1 处，实际 %d 处:\n%s", got, module)
+	}
+	if got := strings.Count(string(module), "registry.RegisterConsumer("); got != 1 {
+		t.Errorf("consumer 登记应恰有 1 处，实际 %d 处:\n%s", got, module)
 	}
 }

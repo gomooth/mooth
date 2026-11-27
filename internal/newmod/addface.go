@@ -8,8 +8,17 @@ import (
 	"strings"
 )
 
-// noteAnchor Register 内的补面锚点（module.go.tmpl 生成；新面登记插在锚之前）。
-const noteAnchor = "// NOTE: 新面/新任务的登记加在此处之前"
+// 分 kind 登记锚点（module.go.tmpl 生成；对应 kind 的新登记插在锚行之前，GC 逐字）。
+// B3-B6 的增量插入（add-consumer/add-job/add-cmd 等）共用这套锚与 insertBeforeAnchor。
+const (
+	anchorFace     = "// NOTE: 新面登记加在此处之前"
+	anchorJob      = "// NOTE: 新任务登记加在此处之前"
+	anchorCmd      = "// NOTE: 新命令登记加在此处之前"
+	anchorConsumer = "// NOTE: 新消费者登记加在此处之前"
+)
+
+// anchorLegacy 旧版单锚（分 kind 锚铺开前 mooth 生成的模块）——回退链兼容用。
+const anchorLegacy = "// NOTE: 新面/新任务的登记加在此处之前"
 
 // AddFaceOptions add-face 命令参数。
 type AddFaceOptions struct {
@@ -19,8 +28,8 @@ type AddFaceOptions struct {
 }
 
 // AddFace 给既有模块补面（M5）：渲染该面的文件（面包 + 能力包，复用 M3 面渲染），
-// 在模块根 <name>.go 的 Register 内按 NOTE 锚点追加登记（既有手改内容不重排），
-// 同步重生成模块清单。模块不存在 / 面已存在 / 非法面名 → error。
+// 在模块根 <name>.go 的 Register 内按分 kind NOTE 锚点追加登记（回退链兼容旧单锚，
+// 既有手改内容不重排），同步重生成模块清单。模块不存在 / 面已存在 / 非法面名 → error。
 func AddFace(opts AddFaceOptions) error {
 	dir := opts.ModulesDir
 	if dir == "" {
@@ -100,7 +109,7 @@ func faceDirName(face Face) string {
 }
 
 // patchModuleRegister 在模块根 <name>.go 追加面登记：import 块尾插 import、
-// NOTE 锚前（锚缺失则 Register 函数体首）插登记块；consumer 面补 bridgeHandler。
+// 分 kind 锚行前插登记块（回退链见 insertBeforeAnchor）；consumer 面补 bridgeHandler。
 // 改写后经 gofmt 校验（语法破坏即报错，不落盘）。
 func patchModuleRegister(root string, ctx renderCtx, face Face) error {
 	path := filepath.Join(root, ctx.Name+".go")
@@ -123,7 +132,7 @@ func patchModuleRegister(root string, ctx renderCtx, face Face) error {
 
 	block := faceRegisterBlock(ctx, face)
 	if block != "" && !strings.Contains(src, blockRegisterMark(face, ctx)) {
-		src, err = insertRegisterBlock(src, block)
+		src, err = insertBeforeAnchor(src, block, faceAnchors(face)...)
 		if err != nil {
 			return err
 		}
@@ -140,6 +149,22 @@ func patchModuleRegister(root string, ctx renderCtx, face Face) error {
 	return os.WriteFile(path, formatted, 0o644)
 }
 
+// faceAnchors 面登记块的插入锚（按 kind 取；job 块同时登记任务与命令，
+// 取首命中者）。无锚的面（未知面）返回 nil——由调用侧 blockRegisterMark 守卫。
+func faceAnchors(face Face) []string {
+	switch face {
+	case FaceJob:
+		return []string{anchorJob, anchorCmd}
+	case FaceConsumer:
+		return []string{anchorConsumer}
+	default:
+		if _, ok := httpFaces[face]; ok {
+			return []string{anchorFace}
+		}
+	}
+	return nil
+}
+
 // faceImports 补面需要追加的 import 路径。
 func faceImports(ctx renderCtx, face Face) []string {
 	var imports []string
@@ -154,6 +179,7 @@ func faceImports(ctx renderCtx, face Face) []string {
 		imports = append(imports,
 			"context",
 			ctx.ModuleImportPath("consumer"),
+			ctx.ModuleImportPath("internal/core"),
 			"github.com/gomooth/mq",
 		)
 	}
@@ -192,10 +218,10 @@ func faceRegisterBlock(ctx renderCtx, face Face) string {
 		sb.WriteString("\t})\n\n")
 	}
 	if face == FaceConsumer {
-		sb.WriteString("\t// 消费者示例：redis 引擎（引擎由 [consumer].engine 决定，业务处理在面包 consumer/）\n")
+		sb.WriteString("\t// 消费者示例：redis 引擎声明（引擎由 [consumer].engine 决定，业务处理在面 consumer/）\n")
 		sb.WriteString("\tregistry.RegisterConsumer(registry.Consumer{\n")
 		sb.WriteString("\t\tEngine: \"redis\",\n")
-		fmt.Fprintf(&sb, "\t\tTopic:  %q,\n", ctx.Name)
+		fmt.Fprintf(&sb, "\t\tTopic:  core.Topic%s,\n", ctx.Title)
 		fmt.Fprintf(&sb, "\t\tHandle: bridgeHandler(consumer.%sHandler),\n", ctx.Title)
 		sb.WriteString("\t})\n\n")
 	}
@@ -268,32 +294,47 @@ func appendImport(src, imp string) (string, error) {
 	return strings.Join(out, "\n"), nil
 }
 
-// insertRegisterBlock 在 NOTE 锚行前插入登记块；锚缺失时插在 `func Register() {` 行后。
-func insertRegisterBlock(src, block string) (string, error) {
+// insertBeforeAnchor 在登记锚行前插入块（B2 起分 kind 锚）。回退链：
+// 首命中的 kind 锚行前 → 旧单锚行前 → `func Register() {` 行后；都无则报错。
+// 锚匹配用行级 trimmed 前缀（I1 先例：全文子串会被含锚文本的行误命中）。
+func insertBeforeAnchor(src, block string, anchors ...string) (string, error) {
 	lines := strings.Split(src, "\n")
-	anchorIdx := -1
-	for i, line := range lines {
-		if strings.Contains(line, noteAnchor) {
-			anchorIdx = i
-			break
-		}
+	anchorIdx := anchorLineIndex(lines, anchors...)
+	if anchorIdx < 0 {
+		anchorIdx = anchorLineIndex(lines, anchorLegacy)
 	}
 	if anchorIdx < 0 {
 		for i, line := range lines {
-			if strings.Contains(line, "func Register() {") {
+			if strings.HasPrefix(strings.TrimSpace(line), "func Register() {") {
 				anchorIdx = i + 1
 				break
 			}
 		}
 	}
 	if anchorIdx < 0 {
-		return "", fmt.Errorf("模块装配文件无 NOTE 锚点也无 Register 函数，无法插入登记（请手工登记后重跑 mooth 重生成清单）")
+		return "", fmt.Errorf("模块装配文件无登记锚点也无 Register 函数，无法插入登记（请手工登记后重跑 mooth 重生成清单）")
 	}
 
 	blockLines := strings.Split(strings.TrimRight(block, "\n"), "\n")
-	out := make([]string, 0, len(lines)+len(blockLines)+1)
+	out := make([]string, 0, len(lines)+len(blockLines)+2)
 	out = append(out, lines[:anchorIdx]...)
 	out = append(out, blockLines...)
+	out = append(out, "") // 块与锚行之间留一空行（gofmt 稳定）
 	out = append(out, lines[anchorIdx:]...)
 	return strings.Join(out, "\n"), nil
+}
+
+// anchorLineIndex 首个行级 trimmed 前缀匹配任一锚的行号；无匹配返回 -1。
+// 前缀匹配兼容旧模板锚行的尾注（如「（保持释放链登记收尾）」）；
+// 注释化的锚（`// // NOTE: ...`）trimmed 后不以锚文本开头，不误命中。
+func anchorLineIndex(lines []string, anchors ...string) int {
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		for _, anchor := range anchors {
+			if strings.HasPrefix(trimmed, anchor) {
+				return i
+			}
+		}
+	}
+	return -1
 }
