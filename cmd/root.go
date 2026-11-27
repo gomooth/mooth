@@ -40,4 +40,5 @@ func init() {
 	rootCmd.AddCommand(genRepoCmd)
 	rootCmd.AddCommand(newModuleCmd)
 	rootCmd.AddCommand(addFaceCmd)
+	rootCmd.AddCommand(addConsumerCmd)
 }

@@ -2,7 +2,6 @@ package newmod
 
 import (
 	"fmt"
-	"go/format"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,6 +69,15 @@ func AddFace(opts AddFaceOptions) error {
 		}
 	}
 
+	// 1.5 topics 词汇表回接（B3）：consumer 面的 topics.go 已存在（手写/前序追加）但缺
+	// 模块演示常量 Topic<Title> 时，经 AppendTopicConst 锚前追加——闭合「已存在缺常量
+	// → 登记红引用」的边界路径（不覆盖语义不变：手写内容原样保留；常量已在则跳过）。
+	if opts.Face == FaceConsumer {
+		if err := AppendTopicConst(filepath.Join(root, "internal", "core", "topics.go"), ctx.Name); err != nil {
+			return err
+		}
+	}
+
 	// 2. 模块根 Register 追加登记（import + 登记块 + consumer 的 bridgeHandler）
 	if err := patchModuleRegister(root, ctx, opts.Face); err != nil {
 		return err
@@ -110,43 +118,16 @@ func faceDirName(face Face) string {
 
 // patchModuleRegister 在模块根 <name>.go 追加面登记：import 块尾插 import、
 // 分 kind 锚行前插登记块（回退链见 insertBeforeAnchor）；consumer 面补 bridgeHandler。
-// 改写后经 gofmt 校验（语法破坏即报错，不落盘）。
+// 改写后经 gofmt 校验（语法破坏即报错，不落盘）。B3 起通用补丁引擎沉淀于
+// patchModuleFile（addfeature.go，与 add-consumer 等增量命令共用）。
 func patchModuleRegister(root string, ctx renderCtx, face Face) error {
-	path := filepath.Join(root, ctx.Name+".go")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("读模块装配文件失败: %w", err)
-	}
-	src := string(data)
-
-	imports := faceImports(ctx, face)
-	for _, imp := range imports {
-		if hasImportLine(src, imp) {
-			continue
-		}
-		src, err = appendImport(src, imp)
-		if err != nil {
-			return err
-		}
-	}
-
-	block := faceRegisterBlock(ctx, face)
-	if block != "" && !strings.Contains(src, blockRegisterMark(face, ctx)) {
-		src, err = insertBeforeAnchor(src, block, faceAnchors(face)...)
-		if err != nil {
-			return err
-		}
-	}
-
-	if face == FaceConsumer && !strings.Contains(src, "func bridgeHandler(") {
-		src += "\n" + bridgeHandlerSrc
-	}
-
-	formatted, err := format.Source([]byte(src))
-	if err != nil {
-		return fmt.Errorf("补面后模块装配文件语法非法（拒绝落盘）: %w\n--- 改写后 ---\n%s", err, src)
-	}
-	return os.WriteFile(path, formatted, 0o644)
+	return patchModuleFile(filepath.Join(root, ctx.Name+".go"),
+		faceImports(ctx, face),
+		faceRegisterBlock(ctx, face),
+		blockRegisterMark(face, ctx),
+		faceAnchors(face),
+		face == FaceConsumer,
+	)
 }
 
 // faceAnchors 面登记块的插入锚（按 kind 取；job 块同时登记任务与命令，

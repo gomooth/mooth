@@ -359,7 +359,9 @@ func TestInsertBeforeAnchor(t *testing.T) {
 }
 
 // TestAddFaceConsumerTopicsNotOverwritten topics.go 已存在（含手写常量）时
-// 补 consumer 面必须跳过渲染不覆盖（skipIfExists 守卫；B3-B6 的追加式生成依赖）。
+// 补 consumer 面必须跳过渲染不覆盖（skipIfExists 守卫；B3-B6 的追加式生成依赖）；
+// 但已存在而缺模块演示常量 Topic<Title> 时经 AppendTopicConst 锚前追加（B3 回接：
+// 闭合「已存在缺常量 → 登记红引用」边界），手写内容原样保留。
 func TestAddFaceConsumerTopicsNotOverwritten(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -380,8 +382,23 @@ func TestAddFaceConsumerTopicsNotOverwritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != handwritten {
-		t.Errorf("topics.go 已存在时不得覆盖:\n--- 期望（原样） ---\n%s\n--- 实际 ---\n%s", handwritten, got)
+	src := string(got)
+	// 手写内容不得覆盖丢失（skipIfExists 守卫：不整文件重渲染）
+	if !strings.Contains(src, `const TopicCustom = "custom"`) {
+		t.Errorf("手写常量 TopicCustom 不得被覆盖:\n%s", src)
+	}
+	if !strings.Contains(src, "// TopicCustom 手写常量") {
+		t.Errorf("手写注释不得被覆盖:\n%s", src)
+	}
+	// 缺 TopicDemo 时回接追加（登记引用 core.TopicDemo，常量必须在）
+	if !strings.Contains(src, `const TopicDemo = "demo"`) {
+		t.Errorf("已存在缺模块常量时应回接追加 TopicDemo:\n%s", src)
+	}
+	if !strings.Contains(src, "// NOTE: 新 topic 常量加在此处之前") {
+		t.Errorf("topic 锚应保留:\n%s", src)
+	}
+	if strings.Index(src, "const TopicDemo") > strings.Index(src, "// NOTE: 新 topic 常量加在此处之前") {
+		t.Errorf("回接常量应插在 topic 锚行之前:\n%s", src)
 	}
 	// 面文件本体仍应生成（skipIfExists 只守卫 topics.go）
 	if _, err := os.Stat(filepath.Join(dir, "demo", "consumer", "demo.go")); err != nil {

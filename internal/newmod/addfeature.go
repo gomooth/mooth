@@ -1,0 +1,183 @@
+// 本文件沉淀增量命令（add-consumer 及后续 add-producer/add-job/add-cmd）的共享
+// helper：topic 命名转换、core 词汇表常量追加、引擎归一校验、模块装配文件的通用
+// 登记补丁（add-face 的补丁机制自 B3 起下沉至此，面/增量命令共用一套锚与幂等规则）。
+package newmod
+
+import (
+	"fmt"
+	"go/format"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// anchorTopic topics 词汇表的追加锚（topics.go.tmpl 生成；新 topic 常量插在锚行之前，
+// GC 逐字）。
+const anchorTopic = "// NOTE: 新 topic 常量加在此处之前"
+
+// engineDefault 缺省消费/生产引擎（mq-redis-default 裁决）。
+const engineDefault = "redis"
+
+// validEngines 引擎合法值集合（消费与生产共用，qst engines.go 注册表同值域）。
+var validEngines = map[string]bool{
+	"redis":    true,
+	"kafka":    true,
+	"httpsqs":  true,
+	"rabbitmq": true,
+}
+
+// TopicPascal topic → 帕斯卡标识符："demo.events" → "DemoEvents"
+// （分隔符 . _ - 切词、每词首字母大写拼接；topic 常量名与消费 handler 名共用）。
+func TopicPascal(topic string) string {
+	var sb strings.Builder
+	for _, seg := range strings.FieldsFunc(topic, func(r rune) bool {
+		return r == '.' || r == '_' || r == '-'
+	}) {
+		sb.WriteString(toTitle(seg))
+	}
+	return sb.String()
+}
+
+// TopicSnake topic → 蛇形文件名："demo.events" → "demo_events"（分隔符统一 _，
+// consumer/<snake>.go 处理器文件名用）。
+func TopicSnake(topic string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '.' || r == '-' {
+			return '_'
+		}
+		return r
+	}, topic)
+}
+
+// AppendTopicConst 在 topics 词汇表的锚行前追加 `Topic<Pascal> = "<topic>"` 常量：
+// 常量已存在跳过（幂等）；文件不存在报错（调用方先经面渲染或模板新建）；锚缺失的
+// 手写词汇表落文件尾（不破坏既有内容）。写回经 gofmt 校验（语法破坏不落盘）。
+func AppendTopicConst(topicsPath, topic string) error {
+	data, err := os.ReadFile(topicsPath)
+	if err != nil {
+		return fmt.Errorf("读 topics 词汇表 %s 失败（先经面渲染或模板新建）: %w", topicsPath, err)
+	}
+	src := string(data)
+
+	pascal := TopicPascal(topic)
+	if containsMark(src, "Topic"+pascal) {
+		return nil // 常量已存在
+	}
+
+	block := fmt.Sprintf("// Topic%s %s topic（模块消息词汇表：消费与生产共享）。\n\nconst Topic%s = %q\n",
+		pascal, topic, pascal, topic)
+
+	lines := strings.Split(src, "\n")
+	if anchorLineIndex(lines, anchorTopic) >= 0 {
+		src, err = insertBeforeAnchor(src, block, anchorTopic)
+		if err != nil {
+			return err
+		}
+	} else {
+		// 手写词汇表可能无锚：常量落文件尾
+		if !strings.HasSuffix(src, "\n") {
+			src += "\n"
+		}
+		src += block
+	}
+
+	formatted, err := format.Source([]byte(src))
+	if err != nil {
+		return fmt.Errorf("追加 topic 常量后 topics 语法非法（拒绝落盘）: %w\n--- 改写后 ---\n%s", err, src)
+	}
+	return os.WriteFile(topicsPath, formatted, 0o644)
+}
+
+// EnsureCorePackage 模块 internal/core 包存在性守卫（topic 常量与任务/命令入口的
+// 落点；对齐 TestAddFaceJobRequiresCore 先例：非 mooth 生成的模块报错点名）。
+func EnsureCorePackage(root string) error {
+	if _, err := os.Stat(filepath.Join(root, "internal", "core")); err != nil {
+		return fmt.Errorf("模块 %s 缺少 internal/core 包（topic 常量落 core；模块须由 mooth new-module 创建）", filepath.Base(root))
+	}
+	return nil
+}
+
+// resolveEngine 引擎归一与校验（add-consumer/add-producer 共用）：空串归 redis 缺省，
+// 非 redis/kafka/httpsqs/rabbitmq 报错。
+func resolveEngine(engine string) (string, error) {
+	if engine == "" {
+		return engineDefault, nil
+	}
+	if !validEngines[engine] {
+		return "", fmt.Errorf("非法引擎 %q，合法值: redis, kafka, httpsqs, rabbitmq", engine)
+	}
+	return engine, nil
+}
+
+// patchModuleFile 模块根 <name>.go 的通用登记补丁（add-face 自 B3 起与 add-consumer
+// 等增量命令共用）：import 行级补齐（hasImportLine/appendImport）→ 登记块插锚行前
+// （insertBeforeAnchor 回退链；mark 已在则跳过，边界匹配防前缀误命中）→
+// bridgeHandler 按需追加 → gofmt 校验落盘（语法破坏即报错，不落盘）。
+func patchModuleFile(path string, imports []string, block, mark string, anchors []string, withBridge bool) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("读模块装配文件失败: %w", err)
+	}
+	src := string(data)
+
+	for _, imp := range imports {
+		if hasImportLine(src, imp) {
+			continue
+		}
+		src, err = appendImport(src, imp)
+		if err != nil {
+			return err
+		}
+	}
+
+	if block != "" && !containsMark(src, mark) {
+		src, err = insertBeforeAnchor(src, block, anchors...)
+		if err != nil {
+			return err
+		}
+	}
+
+	if withBridge && !strings.Contains(src, "func bridgeHandler(") {
+		src += "\n" + bridgeHandlerSrc
+	}
+
+	formatted, err := format.Source([]byte(src))
+	if err != nil {
+		return fmt.Errorf("补登记后模块装配文件语法非法（拒绝落盘）: %w\n--- 改写后 ---\n%s", err, src)
+	}
+	return os.WriteFile(path, formatted, 0o644)
+}
+
+// containsMark 幂等标记匹配：标记两端为标识符字符时要求边界——防前缀误命中
+// （core.TopicDemo 不得误命中 core.TopicDemoEvents；registry.RegisterJob( 以 (
+// 结尾天然带边界，与子串匹配行为一致）。空标记恒为「已存在」（未知面守卫先例）。
+func containsMark(src, mark string) bool {
+	if mark == "" {
+		return true
+	}
+	leftIdent := isIdentByte(mark[0])
+	rightIdent := isIdentByte(mark[len(mark)-1])
+	off := 0
+	for {
+		idx := strings.Index(src[off:], mark)
+		if idx < 0 {
+			return false
+		}
+		pos := off + idx
+		end := pos + len(mark)
+		leftOK := !leftIdent || pos == 0 || !isIdentByte(src[pos-1])
+		rightOK := !rightIdent || end >= len(src) || !isIdentByte(src[end])
+		if leftOK && rightOK {
+			return true
+		}
+		off = end
+	}
+}
+
+// isIdentByte Go 标识符字节（ASCII 字母数字下划线）。
+func isIdentByte(b byte) bool {
+	return b == '_' ||
+		(b >= 'a' && b <= 'z') ||
+		(b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9')
+}
