@@ -7,9 +7,9 @@ import (
 	{{- if .HasFilter}}
 	"server-api/modules/{{.Module}}/internal/filter"
 
-	"github.com/gomooth/pkg/framework/dbquery"
+	"github.com/gomooth/framework/dbquery"
 	{{- end}}
-	"github.com/gomooth/pkg/framework/dbrepo"
+	"github.com/gomooth/framework/dbrepo"
 
 	"github.com/gomooth/xerror"
 	"github.com/gomooth/xerror/xcode"

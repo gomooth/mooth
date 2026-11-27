@@ -115,7 +115,7 @@ func TestRepogenNoFilterTable(t *testing.T) {
 	src := string(dao)
 	for _, bad := range []string{
 		`"server-api/modules/order/internal/filter"`,
-		`"github.com/gomooth/pkg/framework/dbquery"`,
+		`"github.com/gomooth/framework/dbquery"`,
 	} {
 		if strings.Contains(src, bad) {
 			t.Errorf("无过滤字段的 dao 产物不应 import %s:\n%s", bad, src)
