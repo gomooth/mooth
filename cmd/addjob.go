@@ -51,11 +51,15 @@ spec 为 cron 调度表达式，非空即可（语法不强校验，运行期 cr
 			Spec:   addJobSpec,
 		}
 		fmt.Printf("开始追加定时任务:\n  模块: %s\n  任务名: %s\n  spec: %s\n", opts.Module, opts.Name, opts.Spec)
-		if err := newmod.AddJob(opts); err != nil {
+		skipped, err := newmod.AddJob(opts)
+		if err != nil {
 			fmt.Printf("❌ 追加定时任务失败: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("✅ 模块 %s 已追加定时任务 %s（core 任务函数与 Register 登记已就位，清单不受影响）\n", opts.Module, opts.Name)
+		if skipped {
+			fmt.Printf("⚠️  注意：模块已有同名登记（本次跳过插入），新生成的 Run 函数未被接线——请核验既有登记的 Run 字段\n")
+		}
 	},
 }
 

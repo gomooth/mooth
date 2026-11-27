@@ -39,7 +39,7 @@ const DefaultModulesDir = "modules"
 
 // TemplateLayoutVersion 生成的模块结构版本（与 quick-server-template 配套发布，
 // spec §10：mooth 与模板同版本配套，漂移由「生成物必须过守护测试」兜底）。
-const TemplateLayoutVersion = "TEMPLATE_LAYOUT_V1"
+const TemplateLayoutVersion = "TEMPLATE_LAYOUT_V2"
 
 // Options new-module 命令参数（M2：仅参数层，渲染由 M3 的 Render 消费）。
 type Options struct {

@@ -22,14 +22,14 @@ type AddConsumerOptions struct {
 // 插消费者分 kind 锚前（insertBeforeAnchor 回退链），imports 与 bridgeHandler 复用
 // add-face 补丁机制；登记以 core.Topic<Pascal> 引用为标记幂等。全程 gofmt 校验。
 func AddConsumer(opts AddConsumerOptions) error {
-	engine, err := resolveEngine(opts.Engine)
+	engine, err := ResolveEngine(opts.Engine)
 	if err != nil {
 		return err
 	}
 	if opts.Group != "" && engine != "kafka" {
 		return fmt.Errorf("--group 仅 kafka 引擎合法（当前引擎 %s）", engine)
 	}
-	if err := validateTopic(opts.Topic); err != nil {
+	if err := ValidateTopic(opts.Topic); err != nil {
 		return err
 	}
 
@@ -108,8 +108,10 @@ func consumerRegisterBlock(topic, engine, group, pascal string) string {
 	return sb.String()
 }
 
-// validateTopic topic 规则：非空、charset [a-z0-9._-]（add-consumer/add-producer 共用）。
-func validateTopic(topic string) error {
+// ValidateTopic topic 规则：非空、charset [a-z0-9._-]（add-consumer/add-producer
+// 共用）。cmd 层引擎连带启用（ensureEngineEnabled，会改写模板仓）之前亦复用本
+// 函数先行拒非法 topic（终审 I-1 校验前移）。
+func ValidateTopic(topic string) error {
 	if topic == "" {
 		return fmt.Errorf("topic 不能为空")
 	}

@@ -30,10 +30,10 @@ type AddProducerOptions struct {
 // 启用（B7 接管）。全程 gofmt 校验。
 func AddProducer(opts AddProducerOptions) error {
 	// engine 仅校验（生成物引擎无关——mqhelper 经 [producer] 配置决定；连带启用 B7 接管）
-	if _, err := resolveEngine(opts.Engine); err != nil {
+	if _, err := ResolveEngine(opts.Engine); err != nil {
 		return err
 	}
-	if err := validateTopic(opts.Topic); err != nil {
+	if err := ValidateTopic(opts.Topic); err != nil {
 		return err
 	}
 

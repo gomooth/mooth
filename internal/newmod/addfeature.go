@@ -99,9 +99,10 @@ func EnsureCorePackage(root string) error {
 	return nil
 }
 
-// resolveEngine 引擎归一与校验（add-consumer/add-producer 共用）：空串归 redis 缺省，
-// 非 redis/kafka/httpsqs/rabbitmq 报错。
-func resolveEngine(engine string) (string, error) {
+// ResolveEngine 引擎归一与校验（add-consumer/add-producer 共用）：空串归 redis 缺省，
+// 非 redis/kafka/httpsqs/rabbitmq 报错。cmd 层引擎连带启用（ensureEngineEnabled，
+// 会改写模板仓）之前亦复用本函数先行拒非法引擎名（终审 I-1 校验前移）。
+func ResolveEngine(engine string) (string, error) {
 	if engine == "" {
 		return engineDefault, nil
 	}

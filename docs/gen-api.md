@@ -1,7 +1,7 @@
 # gen-api - 生成 API 代码
 
 在既有领域模块的面内生成业务域代码（动宾命名：`gen` + `api`）。产物落
-quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V1`，spec §8）：
+quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V2`，spec §8）：
 
 - controller 落 `modules/<m>/<face>/<domain>/`（面包域子目录）
 - service/request/response 落 `modules/<m>/internal/service/<face>/<domain>/`（能力包）

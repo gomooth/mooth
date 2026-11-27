@@ -27,11 +27,13 @@ type AddCmdOptions struct {
 // （registry.RegisterCommand{Name, Run: 闭包委托}）插命令分 kind 锚前
 // （insertBeforeAnchor 回退链），闭包形态对齐 module.go.tmpl 的 example-simple
 // 演示（slog.DebugContext 记 args 后调 core.Run<Pascal>）；模块文件已含
-// Name: "<name>" 登记则跳过插入（幂等）；imports 补齐 core/context/log/slog
-//（闭包引用三包，复用 B3 patchModuleFile 机制）。全程 gofmt 校验。
-func AddCmd(opts AddCmdOptions) error {
+// Name: "<name>" 登记则跳过插入（幂等——此时返回 skippedRegistration=true，
+// 命令层据此提示「新生成的 Run 函数未被接线，请核验既有登记」，对齐 AddJob
+// 先例）；imports 补齐 core/context/log/slog（闭包引用三包，复用 B3
+// patchModuleFile 机制）。全程 gofmt 校验。
+func AddCmd(opts AddCmdOptions) (skippedRegistration bool, err error) {
 	if err := validateCmdName(opts.Name); err != nil {
-		return err
+		return false, err
 	}
 
 	dir := opts.ModulesDir
@@ -40,41 +42,48 @@ func AddCmd(opts AddCmdOptions) error {
 	}
 	root := filepath.Join(dir, opts.Module)
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
-		return fmt.Errorf("模块 %s 不存在于 %s（先 mooth new-module 创建）", opts.Module, root)
+		return false, fmt.Errorf("模块 %s 不存在于 %s（先 mooth new-module 创建）", opts.Module, root)
 	}
 	if err := EnsureCorePackage(root); err != nil {
-		return err
+		return false, err
 	}
 
 	pascal := cmdPascal(opts.Name)
 	snake := cmdSnake(opts.Name)
 	if pascal == "" || !isIdentStart(pascal) {
-		return fmt.Errorf("命令名 %q 无法生成合法标识符（首段须以字母开头）", opts.Name)
+		return false, fmt.Errorf("命令名 %q 无法生成合法标识符（首段须以字母开头）", opts.Name)
 	}
 
 	// 1. 命令体文件：已存在报错不覆盖（拒绝发生在任何落盘之前）
 	cmdRel := filepath.Join("internal", "core", snake+".go")
 	cmdPath := filepath.Join(root, cmdRel)
 	if _, err := os.Stat(cmdPath); err == nil {
-		return fmt.Errorf("命令 %s 已存在（%s 不覆盖；如需调整请手工编辑）",
+		return false, fmt.Errorf("命令 %s 已存在（%s 不覆盖；如需调整请手工编辑）",
 			opts.Name, cmdPath)
 	}
 
 	// 2. 写命令体文件（自足骨架，gofmt 校验落盘）
 	if err := writeCmdFile(cmdPath, opts.Name, pascal); err != nil {
-		return err
+		return false, err
 	}
 
-	// 3. Register 登记（补 core/context/log/slog import；Name: "<name>" 已在则跳过插入）
+	// 3. Register 登记（补 core/context/log/slog import；Name: "<name>" 已在则跳过插入）。
+	// 跳过即孤儿路径：先读模块文件判 mark，把「登记未被本次写入」如实上报。
+	modPath := filepath.Join(root, opts.Module+".go")
+	mark := fmt.Sprintf("Name: %q", opts.Name)
+	if data, readErr := os.ReadFile(modPath); readErr == nil && containsMark(string(data), mark) {
+		skippedRegistration = true
+	}
 	modCtx := renderCtx{Name: opts.Module, Title: toTitle(opts.Module)}
 	block := cmdRegisterBlock(opts.Name, pascal)
-	return patchModuleFile(filepath.Join(root, opts.Module+".go"),
+	err = patchModuleFile(modPath,
 		[]string{"context", "log/slog", modCtx.ModuleImportPath("internal/core")},
 		block,
-		fmt.Sprintf("Name: %q", opts.Name),
+		mark,
 		[]string{anchorCmd},
 		false,
 	)
+	return skippedRegistration, err
 }
 
 // validateCmdName 命令名规则校验：`模块:动作` 或 `模块-动作` 形态（小写字母

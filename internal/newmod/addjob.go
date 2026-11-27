@@ -26,14 +26,15 @@ type AddJobOptions struct {
 // context，措辞对齐 module.go.tmpl 的 job 演示 core.RunX 委托风格；文件已存在
 // 报错不覆盖）；Register 登记块（registry.RegisterJob{Name, Spec, Run:
 // core.Run<Pascal>}）插任务分 kind 锚前（insertBeforeAnchor 回退链），模块文件
-// 已含 Name: "<name>" 登记则跳过插入（幂等）；imports 只补 core（登记块唯一
-// 引用，复用 B3 patchModuleFile 机制）。全程 gofmt 校验。
-func AddJob(opts AddJobOptions) error {
+// 已含 Name: "<name>" 登记则跳过插入（幂等——此时返回 skippedRegistration=true，
+// 命令层据此提示「新生成的 Run 函数未被接线，请核验既有登记」）；imports 只补
+// core（登记块唯一引用，复用 B3 patchModuleFile 机制）。全程 gofmt 校验。
+func AddJob(opts AddJobOptions) (skippedRegistration bool, err error) {
 	if err := validateJobName(opts.Name); err != nil {
-		return err
+		return false, err
 	}
 	if opts.Spec == "" {
-		return fmt.Errorf("spec 不能为空（cron 表达式，如 */10 * * * *；语法不强校验，运行期 crontab 报错兜底）")
+		return false, fmt.Errorf("spec 不能为空（cron 表达式，如 */10 * * * *；语法不强校验，运行期 crontab 报错兜底）")
 	}
 
 	dir := opts.ModulesDir
@@ -42,41 +43,48 @@ func AddJob(opts AddJobOptions) error {
 	}
 	root := filepath.Join(dir, opts.Module)
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
-		return fmt.Errorf("模块 %s 不存在于 %s（先 mooth new-module 创建）", opts.Module, root)
+		return false, fmt.Errorf("模块 %s 不存在于 %s（先 mooth new-module 创建）", opts.Module, root)
 	}
 	if err := EnsureCorePackage(root); err != nil {
-		return err
+		return false, err
 	}
 
 	pascal := TopicPascal(opts.Name)
 	snake := TopicSnake(opts.Name)
 	if pascal == "" || !isIdentStart(pascal) {
-		return fmt.Errorf("任务名 %q 无法生成合法标识符（各段须以字母开头）", opts.Name)
+		return false, fmt.Errorf("任务名 %q 无法生成合法标识符（各段须以字母开头）", opts.Name)
 	}
 
 	// 1. 任务函数文件：已存在报错不覆盖（拒绝发生在任何落盘之前）
 	jobRel := filepath.Join("internal", "core", snake+".go")
 	jobPath := filepath.Join(root, jobRel)
 	if _, err := os.Stat(jobPath); err == nil {
-		return fmt.Errorf("任务 %s 已存在（%s 不覆盖；如需调整请手工编辑）",
+		return false, fmt.Errorf("任务 %s 已存在（%s 不覆盖；如需调整请手工编辑）",
 			opts.Name, jobPath)
 	}
 
 	// 2. 写任务函数文件（自足骨架，gofmt 校验落盘）
 	if err := writeJobFile(jobPath, opts.Name, pascal); err != nil {
-		return err
+		return false, err
 	}
 
-	// 3. Register 登记（只补 core import；Name: "<name>" 已在则跳过插入）
+	// 3. Register 登记（只补 core import；Name: "<name>" 已在则跳过插入）。
+	// 跳过即孤儿路径：先读模块文件判 mark，把「登记未被本次写入」如实上报。
+	modPath := filepath.Join(root, opts.Module+".go")
+	mark := fmt.Sprintf("Name: %q", opts.Name)
+	if data, readErr := os.ReadFile(modPath); readErr == nil && containsMark(string(data), mark) {
+		skippedRegistration = true
+	}
 	modCtx := renderCtx{Name: opts.Module, Title: toTitle(opts.Module)}
 	block := jobRegisterBlock(opts.Name, opts.Spec, pascal)
-	return patchModuleFile(filepath.Join(root, opts.Module+".go"),
+	err = patchModuleFile(modPath,
 		[]string{modCtx.ModuleImportPath("internal/core")},
 		block,
-		fmt.Sprintf("Name: %q", opts.Name),
+		mark,
 		[]string{anchorJob},
 		false,
 	)
+	return skippedRegistration, err
 }
 
 // validateJobName 任务名规则校验：`模块.动作` 形态（小写字母数字段、点分隔、

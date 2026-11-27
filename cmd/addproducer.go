@@ -25,8 +25,9 @@ var addProducerCmd = &cobra.Command{
   mooth add-producer demo --topic demo.events
   mooth add-producer order --topic order.created --engine kafka
 
-引擎合法值: redis(缺省), kafka, httpsqs, rabbitmq（本版本仅校验合法性，引擎
-连带启用由后续版本接管）；生产端无 Register 登记——引擎选择归 [producer] 配置。
+引擎合法值: redis(缺省), kafka, httpsqs, rabbitmq（非 redis 引擎自动连带启用模板仓
+接线：go get + engines.go 注册块 + go mod tidy + 配置段）；生产端无 Register 登记
+——引擎选择归 [producer] 配置。
 topic 只能含小写字母数字与 . _ -（如 demo.events）。
 
 如果没有提供参数，将进入交互式模式询问参数。`,
@@ -44,6 +45,21 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 				fmt.Printf("❌ 交互式输入失败: %v\n", err)
 				os.Exit(1)
 			}
+		}
+
+		// 廉价校验前移（终审 I-1）：引擎连带启用会改写模板仓四处，全部参数先经
+		// 校验（生产端无 --group，传空）——非法引擎名/topic 字符集/模块不存在在
+		// 任何接线写入之前被拒
+		if err := prevalidateAdd(module, addProducerTopic, addProducerEngine, ""); err != nil {
+			fmt.Printf("❌ 参数校验失败: %v\n", err)
+			os.Exit(1)
+		}
+
+		// 引擎连带启用（B7）：引擎先行、模块文件后写——非 redis 引擎先接线模板仓，
+		// 失败即中止（模块侧未动）
+		if err := ensureEngineEnabled(addProducerEngine); err != nil {
+			fmt.Printf("❌ 引擎连带启用失败: %v\n", err)
+			os.Exit(1)
 		}
 
 		opts := newmod.AddProducerOptions{
@@ -64,7 +80,7 @@ func init() {
 	addProducerCmd.Flags().StringVar(&addProducerTopic, "topic", "",
 		"生产 topic（小写字母数字与 . _ -，如 demo.events）")
 	addProducerCmd.Flags().StringVar(&addProducerEngine, "engine", "",
-		"生产引擎: redis(缺省), kafka, httpsqs, rabbitmq（仅校验，引擎连带启用由后续版本接管）")
+		"生产引擎: redis(缺省), kafka, httpsqs, rabbitmq（非 redis 时连带启用接线）")
 }
 
 // promptForAddProducer 交互式补齐模块（Select 扫 modules/ 目录）、引擎（Select，
@@ -99,7 +115,7 @@ func promptForAddProducer(module *string) error {
 	if addProducerEngine == "" {
 		fields = append(fields, huh.NewSelect[string]().
 			Title("请选择生产引擎:").
-			Description("redis 为缺省引擎（仅校验，引擎连带启用由后续版本接管）").
+			Description("redis 为缺省引擎；非 redis 选中时自动连带启用接线").
 			Options(huh.NewOptions("redis", "kafka", "httpsqs", "rabbitmq")...).
 			Value(&engine))
 	}

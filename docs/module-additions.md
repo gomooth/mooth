@@ -1,0 +1,110 @@
+# 模块内追加命令文档（add-consumer / add-producer / add-job / add-cmd）
+
+给 [quick-server-template](https://github.com/gomooth/quick-server-template)（领域模块化
+单体结构，`TEMPLATE_LAYOUT_V2`）的**既有模块**按 topic / 任务 / 命令粒度追加资产
+（不重建模块树、不动模块清单）。
+
+四命令均要求模块已由 [new-module](./new-module.md) 创建（`internal/core` 存在），
+缺省参数走交互式询问。
+
+## add-consumer：追加消费者
+
+```bash
+mooth add-consumer demo --topic demo.events
+mooth add-consumer order --topic order.created --engine kafka --group order-recorder
+```
+
+| 参数 | 说明 |
+|------|------|
+| `<module>` | 目标模块名（`modules/` 下已存在） |
+| `--topic` | 消费 topic：小写字母数字与 `. _ -`（如 `demo.events`） |
+| `--engine` | 消费引擎：`redis`（缺省）/ `kafka` / `httpsqs` / `rabbitmq` |
+| `--group` | 消费者组（仅 kafka 引擎合法） |
+
+生成物：面 `consumer/<topic_snake>.go` 引擎无关 handler、`internal/core` 词汇表
+topic 常量（已存在复用）、模块根 `Register()` 的 `RegisterConsumer` 登记
+（`Engine/Topic/Group/Handle`，插消费者锚之前）。清单不受影响。
+
+**`--engine` 连带启用**（非 redis 时）：模板仓若未接线该引擎，自动执行
+`go get <mq-驱动仓>@固定版本` + `internal/server/queuer/engines.go` 注册块（消费与
+生产两块，锚点插入）+ `go mod tidy` + `storage/config/config{.example,}.toml`
+配置段。只接线不切引擎——`[consumer].engine` / `[producer].engine` 为部署决策，
+需自行修改。参数校验（引擎名 / topic 字符集 / group 规则 / 模块存在）先于接线
+执行——非法参数不会改写模板仓。
+
+幂等语义：handler 文件已存在即报错拒绝（不覆盖）；模块文件已引用
+`core.Topic<Pascal>` 则跳过登记插入（不重复）。
+
+## add-producer：追加生产者发送函数
+
+```bash
+mooth add-producer demo --topic demo.events
+mooth add-producer order --topic order.created --engine kafka
+```
+
+参数同 add-consumer（无 `--group`）。生成物：`internal/core/producer.go` 薄发送
+函数（`Publish<Pascal>(ctx, data)`）与词汇表 topic 常量（已存在复用）。生产端无
+Register 登记——引擎选择归 `[producer]` 配置（显式必填）。`--engine` 连带启用同上
+（含校验前移）。
+
+幂等语义：发送函数已存在则跳过（幂等零写入）；词汇表常量已存在复用不重复。
+
+## add-job：追加定时任务
+
+```bash
+mooth add-job demo --name demo.cleanup --spec "*/10 * * * *"
+```
+
+| 参数 | 说明 |
+|------|------|
+| `<module>` | 目标模块名 |
+| `--name` | 任务名：`模块.动作`（小写字母数字与点、至少两段，如 `demo.cleanup`） |
+| `--spec` | cron 调度表达式（非空即可，语法不强校验，运行期 crontab 报错兜底） |
+
+生成物：`internal/core/<name_snake>.go` 任务函数（`Run<Pascal>(ctx)` 骨架，
+TODO 待补业务）与 `Register()` 的 `RegisterJob` 登记（`Name/Spec/Run`，插任务锚之前）。
+
+幂等语义：任务函数文件已存在即报错拒绝（零写入）；模块已有同名
+`Name: "<name>"` 登记则跳过插入——此为**孤儿路径**，命令成功输出会附提示
+「注意：模块已有同名登记（本次跳过插入），新生成的 Run 函数未被接线——请核验
+既有登记的 Run 字段」。
+
+## add-cmd：追加一次性命令
+
+```bash
+mooth add-cmd demo --name demo:export
+```
+
+| 参数 | 说明 |
+|------|------|
+| `<module>` | 目标模块名 |
+| `--name` | 命令名：`模块:动作` 或 `模块-动作`（小写字母数字与 `: - _`，如 `demo:export` / `demo-simple`） |
+
+生成物：`internal/core/<name_snake>.go` 命令体函数
+（`Run<Pascal>(ctx, args)` 骨架，`-cmd.args` 以 map 透传）与 `Register()` 的
+`RegisterCommand` 登记（`Name + Run` 闭包委托 core，插命令锚之前）。
+
+幂等语义：命令体文件已存在即报错拒绝；模块已有同名登记则跳过插入——同 add-job
+的**孤儿路径**，成功输出附同款提示（新生成的 Run 函数未被接线，请核验既有
+登记的 Run 字段）。
+
+## 生成后收尾与验证
+
+追加完成后的固定闭环（模板仓根执行）：
+
+```bash
+go build ./... && go test ./...   # 生成物必须过守护测试（archtest 等）
+```
+
+topic 常量与发送函数落 `internal/core`（依赖方向红线：业务包不 import 面），
+handler 落面 `consumer/`（引擎无关）。运行形态见模板仓
+`./main -mode=consumer` / `-mode=crontab` / `-mode=cmd -cmd.name=<name>`。
+
+启用非 redis 引擎后，模板仓 queuer / example 两个「默认形态」锚测试会如预期变红
+（默认收敛 redis-only 的守护语义）——不代表接线出错，详见模板仓
+`.claude/skills/mooth/references/module-additions.md` 的验证闭环说明。
+
+## 模板仓侧配套
+
+- 版本配套见模板仓 README「所需 mooth 版本」（`TEMPLATE_LAYOUT_V2`，两仓同步发版）
+- 生成物必须过模板仓守护测试（`go test ./internal/archtest/`）——两仓漂移的兜底红线

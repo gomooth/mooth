@@ -48,11 +48,15 @@ var addCmdCmd = &cobra.Command{
 			Name:   addCmdName,
 		}
 		fmt.Printf("开始追加一次性命令:\n  模块: %s\n  命令名: %s\n", opts.Module, opts.Name)
-		if err := newmod.AddCmd(opts); err != nil {
+		skipped, err := newmod.AddCmd(opts)
+		if err != nil {
 			fmt.Printf("❌ 追加一次性命令失败: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("✅ 模块 %s 已追加一次性命令 %s（core 命令体与 Register 登记，清单不受影响）\n", opts.Module, opts.Name)
+		if skipped {
+			fmt.Printf("⚠️  注意：模块已有同名登记（本次跳过插入），新生成的 Run 函数未被接线——请核验既有登记的 Run 字段\n")
+		}
 	},
 }
 

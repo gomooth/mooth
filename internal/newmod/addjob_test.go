@@ -18,8 +18,12 @@ func TestAddJob(t *testing.T) {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
-	if err := AddJob(AddJobOptions{Module: "demo", Name: "demo.cleanup", Spec: "*/10 * * * *", ModulesDir: dir}); err != nil {
+	skipped, err := AddJob(AddJobOptions{Module: "demo", Name: "demo.cleanup", Spec: "*/10 * * * *", ModulesDir: dir})
+	if err != nil {
 		t.Fatalf("追加任务失败: %v", err)
+	}
+	if skipped {
+		t.Errorf("无既有登记时不应报登记跳过")
 	}
 
 	root := filepath.Join(dir, "demo")
@@ -86,8 +90,10 @@ func TestAddJobJobFaceBase(t *testing.T) {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
-	if err := AddJob(AddJobOptions{Module: "demo", Name: "demo.cleanup", Spec: "*/5 * * * *", ModulesDir: dir}); err != nil {
+	if skipped, err := AddJob(AddJobOptions{Module: "demo", Name: "demo.cleanup", Spec: "*/5 * * * *", ModulesDir: dir}); err != nil {
 		t.Fatalf("追加任务失败: %v", err)
+	} else if skipped {
+		t.Errorf("无既有同名登记时不应报登记跳过")
 	}
 
 	root := filepath.Join(dir, "demo")
@@ -116,7 +122,7 @@ func TestAddJobJobFaceBase(t *testing.T) {
 	}
 
 	// 追加第二个任务：登记各自独立插入（按 name 标记），锚不重复
-	if err := AddJob(AddJobOptions{Module: "demo", Name: "order.sync", Spec: "@daily", ModulesDir: dir}); err != nil {
+	if _, err := AddJob(AddJobOptions{Module: "demo", Name: "order.sync", Spec: "@daily", ModulesDir: dir}); err != nil {
 		t.Fatalf("追加第二个任务失败: %v", err)
 	}
 	module2, err := os.ReadFile(filepath.Join(root, "demo.go"))
@@ -136,7 +142,8 @@ func TestAddJobJobFaceBase(t *testing.T) {
 
 // TestAddJobIdempotent 幂等：二次执行零新增——core 任务文件已存在即拒绝（模块
 // 装配文件与任务文件字节不变）；任务文件被手删后重跑，登记以 Name: "<name>"
-// 为标记跳过插入（不重复登记），文件重建。
+// 为标记跳过插入（不重复登记），文件重建；跳过即孤儿路径，skippedRegistration
+// 如实上报 true（B5：命令层据此提示 Run 函数未被接线）。
 func TestAddJobIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 7, ModulesDir: dir}); err != nil {
@@ -144,8 +151,10 @@ func TestAddJobIdempotent(t *testing.T) {
 	}
 
 	opts := AddJobOptions{Module: "demo", Name: "demo.cleanup", Spec: "*/10 * * * *", ModulesDir: dir}
-	if err := AddJob(opts); err != nil {
+	if skipped, err := AddJob(opts); err != nil {
 		t.Fatalf("首次追加失败: %v", err)
+	} else if skipped {
+		t.Errorf("首次追加不应报登记跳过")
 	}
 
 	modulePath := filepath.Join(dir, "demo", "demo.go")
@@ -160,7 +169,7 @@ func TestAddJobIdempotent(t *testing.T) {
 	}
 
 	// 二次执行：任务文件已存在即拒绝（零写入，两文件字节不变）
-	err = AddJob(opts)
+	_, err = AddJob(opts)
 	if err == nil || !strings.Contains(err.Error(), "已存在") {
 		t.Errorf("二次执行应报已存在，实际: %v", err)
 	}
@@ -176,12 +185,17 @@ func TestAddJobIdempotent(t *testing.T) {
 		t.Errorf("二次执行不得改动模块装配文件与任务文件")
 	}
 
-	// 登记标记幂等：手删任务文件后重跑——文件重建，登记不重复
+	// 登记标记幂等：手删任务文件后重跑——文件重建，登记不重复；孤儿路径
+	// 上报 skippedRegistration=true（新生成的 Run 函数未被本次接线）
 	if err := os.Remove(jobPath); err != nil {
 		t.Fatal(err)
 	}
-	if err := AddJob(opts); err != nil {
+	skipped, err := AddJob(opts)
+	if err != nil {
 		t.Fatalf("任务文件缺失时重跑应成功: %v", err)
+	}
+	if !skipped {
+		t.Errorf("登记已存在（跳过插入）时应上报 skippedRegistration=true")
 	}
 	module, err := os.ReadFile(modulePath)
 	if err != nil {
@@ -205,7 +219,7 @@ func TestAddJobIdempotent(t *testing.T) {
 // TestAddJobInvalidName 任务名格式非法（无点、单段、大写、尾点、空）报错。
 func TestAddJobInvalidName(t *testing.T) {
 	for _, name := range []string{"democleanup", "demo", "Demo.Cleanup", "demo.", ""} {
-		err := AddJob(AddJobOptions{Module: "demo", Name: name, Spec: "*/10 * * * *", ModulesDir: t.TempDir()})
+		_, err := AddJob(AddJobOptions{Module: "demo", Name: name, Spec: "*/10 * * * *", ModulesDir: t.TempDir()})
 		if err == nil || !strings.Contains(err.Error(), "任务名") {
 			t.Errorf("任务名 %q 应报错，实际: %v", name, err)
 		}
@@ -215,7 +229,7 @@ func TestAddJobInvalidName(t *testing.T) {
 // TestAddJobSpecEmpty spec 为空报错（cron 语法不强校验——非空即可，
 // 运行期 crontab 报错兜底）。
 func TestAddJobSpecEmpty(t *testing.T) {
-	err := AddJob(AddJobOptions{Module: "demo", Name: "demo.cleanup", Spec: "", ModulesDir: t.TempDir()})
+	_, err := AddJob(AddJobOptions{Module: "demo", Name: "demo.cleanup", Spec: "", ModulesDir: t.TempDir()})
 	if err == nil || !strings.Contains(err.Error(), "spec") {
 		t.Errorf("spec 为空应报错，实际: %v", err)
 	}
@@ -227,7 +241,7 @@ func TestAddJobModuleMissing(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	err := AddJob(AddJobOptions{Module: "ghost", Name: "ghost.cleanup", Spec: "*/10 * * * *", ModulesDir: dir})
+	_, err := AddJob(AddJobOptions{Module: "ghost", Name: "ghost.cleanup", Spec: "*/10 * * * *", ModulesDir: dir})
 	if err == nil || !strings.Contains(err.Error(), "ghost") {
 		t.Errorf("模块不存在应报错并点名，实际: %v", err)
 	}
@@ -245,7 +259,7 @@ func TestAddJobRequiresCore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := AddJob(AddJobOptions{Module: "handmade", Name: "handmade.cleanup", Spec: "*/10 * * * *", ModulesDir: dir})
+	_, err := AddJob(AddJobOptions{Module: "handmade", Name: "handmade.cleanup", Spec: "*/10 * * * *", ModulesDir: dir})
 	if err == nil {
 		t.Fatal("无 internal/core 的模块追加任务应报错")
 	}
@@ -264,7 +278,7 @@ func TestAddJobNamePrefixNoFalseMark(t *testing.T) {
 	}
 
 	for _, name := range []string{"demo.cleanup", "demo.cleanup.daily"} {
-		if err := AddJob(AddJobOptions{Module: "demo", Name: name, Spec: "*/10 * * * *", ModulesDir: dir}); err != nil {
+		if _, err := AddJob(AddJobOptions{Module: "demo", Name: name, Spec: "*/10 * * * *", ModulesDir: dir}); err != nil {
 			t.Fatalf("追加任务 %s 失败: %v", name, err)
 		}
 	}
@@ -308,11 +322,15 @@ func TestAddJobGolden(t *testing.T) {
 			}
 			opts := tc.opts
 			opts.ModulesDir = dir
-			if err := AddJob(opts); err != nil {
+			skipped, err := AddJob(opts)
+			if err != nil {
 				t.Fatalf("追加任务失败: %v", err)
 			}
+			if wantSkip := tc.name == "idempotent"; skipped != wantSkip {
+				t.Errorf("登记跳过信号应 %v，实际 %v", wantSkip, skipped)
+			}
 			// 幂等折入对拍：二次执行报已存在（任务文件不覆盖），树零新增
-			if err := AddJob(opts); err == nil || !strings.Contains(err.Error(), "已存在") {
+			if _, err := AddJob(opts); err == nil || !strings.Contains(err.Error(), "已存在") {
 				t.Fatalf("二次执行应报已存在，实际: %v", err)
 			}
 			assertTreeEqual(t, filepath.Join(goldenAddJobDir, tc.name), filepath.Join(dir, "demo"))

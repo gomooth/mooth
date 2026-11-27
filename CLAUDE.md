@@ -8,18 +8,23 @@ Mooth 是一个 Go 语言编写的 CLI 工具，用于生成 [quick-server-templ
 
 ```
 mooth/
-├── cmd/                 # CLI 命令（动宾命名：gen-api / gen-repo / new-module / add-face）
+├── cmd/                 # CLI 命令（动宾命名：gen-api / gen-repo / new-module / add-face / add-consumer / add-producer / add-job / add-cmd）
 │   ├── root.go          # 根命令定义（--version 输出模板结构配套版本）
 │   ├── genapi.go        # gen-api 子命令
 │   ├── genrepo.go       # gen-repo 子命令
 │   ├── newmodule.go     # new-module 子命令
-│   └── addface.go       # add-face 子命令
+│   ├── addface.go       # add-face 子命令
+│   ├── addconsumer.go   # add-consumer 子命令
+│   ├── addproducer.go   # add-producer 子命令
+│   ├── addjob.go        # add-job 子命令
+│   └── addcmd.go        # add-cmd 子命令
 ├── internal/
 │   ├── genapi/          # API 生成核心逻辑（包名与命令名解耦）
 │   │   ├── generator.go
 │   │   └── templates/
 │   ├── genrepo/         # 仓库代码生成核心逻辑
-│   ├── newmod/          # 模块渲染/清单重生成/补面
+│   ├── newmod/          # 模块渲染/清单重生成/补面/四追加命令
+│   ├── engineenable/    # 引擎连带启用（go get + engines.go 注册块 + tidy + 配置段）
 │   └── golden/          # 模板仓结构快照一致性哨兵
 ├── main.go              # 程序入口
 ├── go.mod               # Go 模块定义
@@ -32,6 +37,12 @@ mooth/
 
 ## 核心功能
 
+- [new-module](./docs/new-module.md) - 生成新领域模块（整棵子树 + 模块清单）
+- [add-face](./docs/new-module.md) - 给既有模块补面
+- [add-consumer](./docs/new-module.md) - 给既有模块追加消费者（topic 级，`--engine` 非 redis 时连带启用引擎接线）
+- [add-producer](./docs/new-module.md) - 给既有模块追加生产者发送函数（topic 级）
+- [add-job](./docs/new-module.md) - 给既有模块追加定时任务
+- [add-cmd](./docs/new-module.md) - 给既有模块追加一次性命令
 - [gen-api](./docs/gen-api.md) - 用于生成 `quick-server-template` 项目生成 API 代码
 - [gen-repo](./docs/gen-repo.md) - 用于根据 SQL Schema 生成 `quick-server-template` 项目的数据库仓库 repository 代码
 

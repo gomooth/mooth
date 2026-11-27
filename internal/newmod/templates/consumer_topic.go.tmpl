@@ -10,8 +10,8 @@ import (
 	"github.com/gomooth/mq"
 )
 
-// {{.Title}}Handler {{.Name}} 消费者处理器（模块只声明 registry.Consumer{Engine: "redis",
-// Handle: ...}，引擎由 [consumer].engine 决定）。
+// {{.Title}}Handler {{.Name}} 消费者处理器（引擎无关声明：模块只声明 Handle，
+// 引擎经登记处 Engine 字段声明、由 [consumer].engine 配置筛选接线）。
 var {{.Title}}Handler mq.IHandler = mq.FuncHandler(func(ctx context.Context, msg mq.Message) error {
 	slog.InfoContext(ctx, "{{.Name}} consumer receive", "queue", msg.Queue, "data", string(msg.Data))
 	return nil

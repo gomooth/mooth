@@ -21,7 +21,7 @@ func TestAddCmd(t *testing.T) {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
-	if err := AddCmd(AddCmdOptions{Module: "demo", Name: "demo-simple", ModulesDir: dir}); err != nil {
+	if _, err := AddCmd(AddCmdOptions{Module: "demo", Name: "demo-simple", ModulesDir: dir}); err != nil {
 		t.Fatalf("追加命令失败: %v", err)
 	}
 
@@ -93,7 +93,7 @@ func TestAddCmdNameSeparatorColon(t *testing.T) {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
-	if err := AddCmd(AddCmdOptions{Module: "demo", Name: "demo:reload", ModulesDir: dir}); err != nil {
+	if _, err := AddCmd(AddCmdOptions{Module: "demo", Name: "demo:reload", ModulesDir: dir}); err != nil {
 		t.Fatalf("追加命令失败: %v", err)
 	}
 
@@ -125,7 +125,7 @@ func TestAddCmdIdempotent(t *testing.T) {
 	}
 
 	opts := AddCmdOptions{Module: "demo", Name: "demo:reload", ModulesDir: dir}
-	if err := AddCmd(opts); err != nil {
+	if _, err := AddCmd(opts); err != nil {
 		t.Fatalf("首次追加失败: %v", err)
 	}
 
@@ -141,7 +141,7 @@ func TestAddCmdIdempotent(t *testing.T) {
 	}
 
 	// 二次执行：命令体文件已存在即拒绝（零写入，两文件字节不变）
-	err = AddCmd(opts)
+	_, err = AddCmd(opts)
 	if err == nil || !strings.Contains(err.Error(), "已存在") {
 		t.Errorf("二次执行应报已存在，实际: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestAddCmdIdempotent(t *testing.T) {
 	if err := os.Remove(cmdPath); err != nil {
 		t.Fatal(err)
 	}
-	if err := AddCmd(opts); err != nil {
+	if _, err := AddCmd(opts); err != nil {
 		t.Fatalf("命令体文件缺失时重跑应成功: %v", err)
 	}
 	module, err := os.ReadFile(modulePath)
@@ -185,15 +185,21 @@ func TestAddCmdIdempotent(t *testing.T) {
 
 // TestAddCmdRegisterMarkSkip 登记标记跳过：job 面单基座追加与模板 example 命令
 // 同名的 demo-simple（装配文件已含 Name: "demo-simple" 登记则跳过插入——幂等），
-// 仅产命令体文件；RegisterCommand 仍恰 1 处（模板示例）。
+// 仅产命令体文件；RegisterCommand 仍恰 1 处（模板示例）。跳过即孤儿路径，须
+// 上报 skippedRegistration=true（新生成的 Run 函数未被本次接线——命令层据此出
+// 警告，对齐 TestAddJobRegisterMarkSkip 先例）。
 func TestAddCmdRegisterMarkSkip(t *testing.T) {
 	dir := t.TempDir()
 	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 7, ModulesDir: dir}); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
-	if err := AddCmd(AddCmdOptions{Module: "demo", Name: "demo-simple", ModulesDir: dir}); err != nil {
+	skipped, err := AddCmd(AddCmdOptions{Module: "demo", Name: "demo-simple", ModulesDir: dir})
+	if err != nil {
 		t.Fatalf("追加同名命令失败: %v", err)
+	}
+	if !skipped {
+		t.Errorf("登记已存在（跳过插入）时应上报 skippedRegistration=true")
 	}
 
 	root := filepath.Join(dir, "demo")
@@ -221,7 +227,7 @@ func TestAddCmdInvalidName(t *testing.T) {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 	for _, name := range []string{"demosimple", "demo", "Demo-Simple", "demo:", "", "1demo-sync"} {
-		err := AddCmd(AddCmdOptions{Module: "demo", Name: name, ModulesDir: dir})
+		_, err := AddCmd(AddCmdOptions{Module: "demo", Name: name, ModulesDir: dir})
 		if err == nil || !strings.Contains(err.Error(), "命令名") {
 			t.Errorf("命令名 %q 应报错，实际: %v", name, err)
 		}
@@ -234,7 +240,7 @@ func TestAddCmdModuleMissing(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	err := AddCmd(AddCmdOptions{Module: "ghost", Name: "ghost-sync", ModulesDir: dir})
+	_, err := AddCmd(AddCmdOptions{Module: "ghost", Name: "ghost-sync", ModulesDir: dir})
 	if err == nil || !strings.Contains(err.Error(), "ghost") {
 		t.Errorf("模块不存在应报错并点名，实际: %v", err)
 	}
@@ -252,7 +258,7 @@ func TestAddCmdRequiresCore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := AddCmd(AddCmdOptions{Module: "handmade", Name: "handmade-sync", ModulesDir: dir})
+	_, err := AddCmd(AddCmdOptions{Module: "handmade", Name: "handmade-sync", ModulesDir: dir})
 	if err == nil {
 		t.Fatal("无 internal/core 的模块追加命令应报错")
 	}
@@ -271,7 +277,7 @@ func TestAddCmdNamePrefixNoFalseMark(t *testing.T) {
 	}
 
 	for _, name := range []string{"demo-simple", "demo-simplex"} {
-		if err := AddCmd(AddCmdOptions{Module: "demo", Name: name, ModulesDir: dir}); err != nil {
+		if _, err := AddCmd(AddCmdOptions{Module: "demo", Name: name, ModulesDir: dir}); err != nil {
 			t.Fatalf("追加命令 %s 失败: %v", name, err)
 		}
 	}
@@ -299,12 +305,12 @@ func TestAddCmdConsecutiveSeparatorName(t *testing.T) {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
-	if err := AddCmd(AddCmdOptions{Module: "demo", Name: "demo-simple", ModulesDir: dir}); err != nil {
+	if _, err := AddCmd(AddCmdOptions{Module: "demo", Name: "demo-simple", ModulesDir: dir}); err != nil {
 		t.Fatalf("首次追加失败: %v", err)
 	}
 	// 连写分隔符：TopicSnake 与 TopicPascal 切词一致 → 同文件同符号 → 拒绝
 	for _, name := range []string{"demo--simple", "demo-_simple"} {
-		err := AddCmd(AddCmdOptions{Module: "demo", Name: name, ModulesDir: dir})
+		_, err := AddCmd(AddCmdOptions{Module: "demo", Name: name, ModulesDir: dir})
 		if err == nil || !strings.Contains(err.Error(), "已存在") {
 			t.Errorf("连写名 %q 应报已存在（与 demo-simple 同文件同符号），实际: %v", name, err)
 		}
@@ -359,11 +365,11 @@ func TestAddCmdGolden(t *testing.T) {
 			}
 			opts := tc.opts
 			opts.ModulesDir = dir
-			if err := AddCmd(opts); err != nil {
+			if _, err := AddCmd(opts); err != nil {
 				t.Fatalf("追加命令失败: %v", err)
 			}
 			// 幂等折入对拍：二次执行报已存在（命令体文件不覆盖），树零新增
-			if err := AddCmd(opts); err == nil || !strings.Contains(err.Error(), "已存在") {
+			if _, err := AddCmd(opts); err == nil || !strings.Contains(err.Error(), "已存在") {
 				t.Fatalf("二次执行应报已存在，实际: %v", err)
 			}
 			assertTreeEqual(t, filepath.Join(goldenAddCmdDir, tc.name), filepath.Join(dir, "demo"))

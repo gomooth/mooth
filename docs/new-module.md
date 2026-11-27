@@ -1,7 +1,7 @@
 # new-module / add-face 命令文档
 
 给 [quick-server-template](https://github.com/gomooth/quick-server-template)（领域模块化单体结构，
-`TEMPLATE_LAYOUT_V1`）生成领域模块。
+`TEMPLATE_LAYOUT_V2`）生成领域模块与模块内资产。
 
 ## new-module：生成新领域模块
 
@@ -14,9 +14,6 @@ mooth new-module order --faces user,admin
 
 # 指定 ecode 号段（缺省自动扫描分配下一空段）
 mooth new-module approval --faces user,admin,job --ecode-start 7
-
-# 也可用模板仓的 make 薄包装
-make new-module name=order faces=user,admin
 ```
 
 ### 参数
@@ -52,10 +49,14 @@ mooth add-face approval --face admin
 补面会：渲染该面的文件（面包 + 能力包）、在模块根 `Register()` 的 `NOTE` 锚前追加登记
 （既有手改内容不重排）、同步重生成模块清单。模块不存在 / 面已存在 / 非法面名时报错退出。
 
+## 模块内追加：add-consumer / add-producer / add-job / add-cmd
+
+给既有模块按 **topic / 任务 / 命令粒度**追加资产（不重建模块树、不动模块清单）——
+四命令全量用法见 [module-additions.md](./module-additions.md)。
+
 ## 模板仓侧配套
 
-- 模板仓 `make new-module name=<n> faces=<f>` / `make add-face name=<n> face=<f>` 为薄包装
-  （内部 `go run github.com/gomooth/mooth@<锁定版本>`，版本见模板仓 README「所需 mooth 版本」）
+- 版本配套见模板仓 README「所需 mooth 版本」（`TEMPLATE_LAYOUT_V2`，两仓同步发版）
 - 生成物必须过模板仓守护测试（`go test ./internal/archtest/`）——两仓漂移的兜底红线
 
 ## 与 gen-api / gen-repo 的衔接

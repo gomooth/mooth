@@ -3,9 +3,11 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"charm.land/huh/v2"
+	"github.com/gomooth/mooth/internal/engineenable"
 	"github.com/gomooth/mooth/internal/newmod"
 	"github.com/spf13/cobra"
 )
@@ -26,7 +28,8 @@ var addConsumerCmd = &cobra.Command{
   mooth add-consumer demo --topic demo.events
   mooth add-consumer order --topic order.created --engine kafka --group order-recorder
 
-引擎合法值: redis(缺省), kafka, httpsqs, rabbitmq；--group 仅 kafka 引擎合法。
+引擎合法值: redis(缺省), kafka, httpsqs, rabbitmq（非 redis 引擎自动连带启用模板仓
+接线：go get + engines.go 注册块 + go mod tidy + 配置段）；--group 仅 kafka 引擎合法。
 topic 只能含小写字母数字与 . _ -（如 demo.events）。
 
 如果没有提供参数，将进入交互式模式询问参数。`,
@@ -44,6 +47,22 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 				fmt.Printf("❌ 交互式输入失败: %v\n", err)
 				os.Exit(1)
 			}
+		}
+
+		// 廉价校验前移（终审 I-1）：引擎连带启用会改写模板仓四处（go get +
+		// engines.go 插块 + tidy + config 追加），全部参数先经校验——非法引擎名/
+		// topic 字符集/--group 非 kafka/模块不存在在任何接线写入之前被拒（含非
+		// qst 根目录时非法引擎名不再误导报「非模板仓根」）
+		if err := prevalidateAdd(module, addConsumerTopic, addConsumerEngine, addConsumerGroup); err != nil {
+			fmt.Printf("❌ 参数校验失败: %v\n", err)
+			os.Exit(1)
+		}
+
+		// 引擎连带启用（B7）：引擎先行、模块文件后写——非 redis 引擎先接线模板仓，
+		// 失败即中止（模块侧未动）
+		if err := ensureEngineEnabled(addConsumerEngine); err != nil {
+			fmt.Printf("❌ 引擎连带启用失败: %v\n", err)
+			os.Exit(1)
 		}
 
 		opts := newmod.AddConsumerOptions{
@@ -65,7 +84,7 @@ func init() {
 	addConsumerCmd.Flags().StringVar(&addConsumerTopic, "topic", "",
 		"消费 topic（小写字母数字与 . _ -，如 demo.events）")
 	addConsumerCmd.Flags().StringVar(&addConsumerEngine, "engine", "",
-		"消费引擎: redis(缺省), kafka, httpsqs, rabbitmq")
+		"消费引擎: redis(缺省), kafka, httpsqs, rabbitmq（非 redis 时连带启用接线）")
 	addConsumerCmd.Flags().StringVar(&addConsumerGroup, "group", "",
 		"消费者组（仅 kafka 引擎合法）")
 }
@@ -162,4 +181,52 @@ func engineSummary(engine string) string {
 		return "redis(缺省)"
 	}
 	return engine
+}
+
+// prevalidateAdd 廉价参数校验前移（终审 I-1，add-consumer/add-producer 共用）：
+// 引擎连带启用（ensureEngineEnabled）会改写模板仓四处（go get + engines.go 插块 +
+// go mod tidy + 两 config 追加），校验必须先行——非法引擎名/topic 字符集/
+// --group 非 kafka/模块不存在在任何接线写入之前被拒。校验逻辑复用而非复制：
+// 引擎与 topic 复用 newmod 导出的 ResolveEngine/ValidateTopic（与模块侧生成
+// AddConsumer/AddProducer 同源同错误口径）；--group 仅 kafka 与模块存在性在
+// newmod 侧为内联检查（无可导出函数），此处 cmd 层薄实现、错误措辞对齐。
+// producer 无 --group（传空）。校验顺序与 AddConsumer 一致（引擎→group→topic→
+// 模块），错误优先级不因前移而漂移。
+func prevalidateAdd(module, topic, engine, group string) error {
+	eng, err := newmod.ResolveEngine(engine)
+	if err != nil {
+		return err
+	}
+	if group != "" && eng != "kafka" {
+		return fmt.Errorf("--group 仅 kafka 引擎合法（当前引擎 %s）", eng)
+	}
+	if err := newmod.ValidateTopic(topic); err != nil {
+		return err
+	}
+	if st, err := os.Stat(filepath.Join(newmod.DefaultModulesDir, module)); err != nil || !st.IsDir() {
+		return fmt.Errorf("模块 %s 不存在于 %s（先 mooth new-module 创建）",
+			module, filepath.Join(newmod.DefaultModulesDir, module))
+	}
+	return nil
+}
+
+// ensureEngineEnabled 引擎连带启用门（B7，add-consumer/add-producer 共用）：引擎
+// 非 redis（含交互式补齐值）时先读 cwd 下 engines.go 判断接线态（IsEnabled），
+// 未接线则 Enable(".") 连带启用（go get + engines.go 注册块 + go mod tidy + 配置段）。
+// engines.go 读不到（非模板仓根）时 redis 照常放行（前置短路）、非 redis 报错引导
+// 回 qst 仓根执行。引擎先行、模块文件后写：此处失败即中止，模块侧未动。
+func ensureEngineEnabled(engine string) error {
+	if engine == "" || engine == "redis" {
+		return nil // redis 为缺省引擎，模板已接线
+	}
+	src, err := os.ReadFile(engineenable.EnginesRelPath)
+	if err != nil {
+		return fmt.Errorf("当前目录读不到 %s（非模板仓根）: %w\n非 redis 引擎的连带启用须在 qst 仓根目录执行（mooth 不跨目录改模板仓）",
+			engineenable.EnginesRelPath, err)
+	}
+	if engineenable.IsEnabled(string(src), engine) {
+		return nil
+	}
+	fmt.Printf("🔗 引擎 %s 未接线，连带启用模板仓（go get + engines.go 注册块 + go mod tidy + 配置段）...\n", engine)
+	return engineenable.Enable(".", engine)
 }
