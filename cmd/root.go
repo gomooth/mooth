@@ -41,4 +41,5 @@ func init() {
 	rootCmd.AddCommand(newModuleCmd)
 	rootCmd.AddCommand(addFaceCmd)
 	rootCmd.AddCommand(addConsumerCmd)
+	rootCmd.AddCommand(addProducerCmd)
 }
