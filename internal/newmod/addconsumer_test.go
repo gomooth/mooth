@@ -294,6 +294,34 @@ func TestAddConsumerHandlerExists(t *testing.T) {
 	}
 }
 
+// TestAddConsumerConsecutiveSeparatorTopic 连写分隔符 topic（fix round 1）：
+// demo..events 与 demo.events 切词一致（同处理器文件 demo_events.go、同
+// DemoEventsHandler 符号）——第二次被「已存在」拒绝，不得产出 demo__events.go
+// 造成 consumer 包跨文件双重声明（gofmt 门只做逐文件语法校验，捕获不了）。
+func TestAddConsumerConsecutiveSeparatorTopic(t *testing.T) {
+	dir := t.TempDir()
+	renderConsumerBaseForTest(t, dir)
+
+	if err := AddConsumer(AddConsumerOptions{Module: "demo", Topic: "demo.events", ModulesDir: dir}); err != nil {
+		t.Fatalf("首次追加失败: %v", err)
+	}
+	err := AddConsumer(AddConsumerOptions{Module: "demo", Topic: "demo..events", ModulesDir: dir})
+	if err == nil || !strings.Contains(err.Error(), "已存在") {
+		t.Errorf("连写 topic 应报已存在（与 demo.events 同文件同符号），实际: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "demo", "consumer", "demo__events.go")); !os.IsNotExist(err) {
+		t.Errorf("不得产出 demo__events.go（切词分歧会致 consumer 包跨文件双重声明）")
+	}
+	// 连写名也不得产生第二条登记（拒绝发生在任何落盘之前）
+	module, err := os.ReadFile(filepath.Join(dir, "demo", "demo.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(module), `Name: "demo..events"`) || strings.Contains(string(module), `Topic: "demo..events"`) {
+		t.Errorf("连写 topic 不得产生第二条登记:\n%s", module)
+	}
+}
+
 // TestAddConsumerFreshTopics 基座无 consumer 面（topics.go 不存在）：经 topics.go.tmpl
 // 建骨架（模块演示常量 + topic 锚）后追加新常量；登记块、bridgeHandler 与 imports
 // （mq/consumer 一并新补）齐备。
@@ -348,13 +376,20 @@ func TestAddConsumerFreshTopics(t *testing.T) {
 	}
 }
 
-// TestTopicPascalSnake topic 标识与文件名转换契约（B4-B6 复用）。
+// TestTopicPascalSnake topic 标识与文件名转换契约（B4-B6 复用）。连写分隔符行
+// 钉死切词一致性（fix round 1）：TopicSnake 与 TopicPascal 同一 FieldsFunc 分段
+//（空段丢弃）——demo..events 两转换产出同一对词，不再分歧（分歧会致同符号
+// 跨文件双重声明）；单分隔符规范输入行为不变（golden 树对拍零 diff 兜底）。
 func TestTopicPascalSnake(t *testing.T) {
 	cases := []struct{ topic, pascal, snake string }{
 		{"demo.events", "DemoEvents", "demo_events"},
 		{"demo", "Demo", "demo"},
 		{"order.created", "OrderCreated", "order_created"},
 		{"a.b_c-d", "ABCD", "a_b_c_d"},
+		{"demo..events", "DemoEvents", "demo_events"},
+		{"demo--simple", "DemoSimple", "demo_simple"},
+		{"demo-_simple", "DemoSimple", "demo_simple"},
+		{"demo._-events", "DemoEvents", "demo_events"},
 	}
 	for _, c := range cases {
 		if got := TopicPascal(c.topic); got != c.pascal {

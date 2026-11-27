@@ -39,14 +39,16 @@ func TopicPascal(topic string) string {
 }
 
 // TopicSnake topic → 蛇形文件名："demo.events" → "demo_events"（分隔符统一 _，
-// consumer/<snake>.go 处理器文件名用）。
+// consumer/<snake>.go 处理器文件名用）。切词与 TopicPascal 同一 FieldsFunc 分段
+//（分隔符 . _ -、空段丢弃）再以 _ join——连写分隔符名（demo..events /
+// demo--simple）两转换产出同一对词，不再分歧；分歧会致同符号跨文件双重声明
+//（Pascal 段空丢弃、Snake 逐字符映射保留双下划线 → 文件名不同、函数名相同），
+// gofmt 门逐文件语法校验捕获不了。单分隔符规范输入行为不变。
 func TopicSnake(topic string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '.' || r == '-' {
-			return '_'
-		}
-		return r
-	}, topic)
+	segments := strings.FieldsFunc(topic, func(r rune) bool {
+		return r == '.' || r == '_' || r == '-'
+	})
+	return strings.Join(segments, "_")
 }
 
 // AppendTopicConst 在 topics 词汇表的锚行前追加 `Topic<Pascal> = "<topic>"` 常量：
