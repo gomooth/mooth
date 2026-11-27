@@ -1,0 +1,36 @@
+package attr
+
+{{- range .Enums}}
+// {{.Name}} {{.Comment}}
+type {{.Name}} {{.BaseType}}
+
+const (
+	{{- $enumName := .Name}}
+	{{- $baseType := .BaseType}}
+	{{- $isInt := or (eq $baseType "int8") (eq $baseType "int16") (eq $baseType "int32") (eq $baseType "int") (eq $baseType "int64") (eq $baseType "uint8") (eq $baseType "uint16") (eq $baseType "uint32") (eq $baseType "uint") (eq $baseType "uint64")}}
+	{{- if $isInt}}
+	{{- range $index, $value := .Values}}
+	{{- if eq $index 0}}
+	{{$value.Name}} {{$enumName}} = iota + {{$value.Value}} // {{$value.Label}}
+	{{- else}}
+	{{$value.Name}} // {{$value.Label}}
+	{{- end}}
+	{{- end}}
+	{{- else}}
+	{{- range $index, $value := .Values}}
+	{{$value.Name}} {{$enumName}} = {{$value.Value}} // {{$value.Label}}
+	{{- end}}
+	{{- end}}
+)
+
+func (t {{.Name}}) String() string {
+	switch t {
+	{{- range .Values}}
+	case {{.Name}}:
+		return "{{.Label}}"
+	{{- end}}
+	default:
+		return "未知"
+	}
+}
+{{- end}}

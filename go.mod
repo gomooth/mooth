@@ -1,6 +1,6 @@
 module github.com/gomooth/mooth
 
-go 1.23.4
+go 1.27
 
 require (
 	github.com/AlecAivazis/survey/v2 v2.3.7

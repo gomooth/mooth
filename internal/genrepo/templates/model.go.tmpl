@@ -1,0 +1,19 @@
+package model
+
+import (
+	{{- range .Imports}}
+	"{{.}}"
+	{{- end}}
+)
+
+// {{.StructName}} {{.TableComment}}
+type {{.StructName}} struct {
+	ID        uint           `gorm:"primaryKey"`
+	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	DeletedAt gorm.DeletedAt `gorm:"index"`
+
+	{{range .Fields}}
+	{{.FieldName}} {{.GoType}} `gorm:"column:{{.ColumnName}}"`
+	{{- end}}
+}

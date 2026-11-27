@@ -1,0 +1,20 @@
+package {{.FaceDir}}
+
+import (
+    "server-api/modules/{{.Module}}/{{.FaceDir}}/{{.Domain}}"
+
+    "github.com/gin-gonic/gin"
+)
+
+// register{{.ModuleTitle}} {{.Description}}路由分组（面内私有；由面包 main.go 的 NOTE 锚处调用）。
+func register{{.ModuleTitle}}(router gin.IRouter) {
+    api := {{.Domain}}.Controller{}
+    ra := router.Group("/{{.PluralModule}}")
+    {
+        {{if .Endpoints.paginate}}ra.GET("", api.Paginate){{end}}
+        {{if .Endpoints.create}}ra.POST("", api.Create){{end}}
+        {{if .Endpoints.detail}}ra.GET("/:id", api.Detail){{end}}
+        {{if .Endpoints.modify}}ra.PUT("/:id", api.Modify){{end}}
+        {{if .Endpoints.delete}}ra.DELETE("/:id", api.Delete){{end}}
+    }
+}

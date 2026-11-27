@@ -24,14 +24,25 @@ go build -o mooth .
 # 显示帮助信息
 mooth --help
 
-# 显示 apigen 子命令帮助
-mooth apigen --help
+# 显示版本（含模板结构配套版本）
+mooth --version
+
+# 显示 gen-api 子命令帮助
+mooth gen-api --help
 ```
 
 ### 子命令
 
-- [apigen](./docs/apigen.md) - 生成API代码
-- [repogen](./docs/repogen.md) - 生成数据库仓库代码 
+- [new-module](./docs/new-module.md) - 生成新领域模块（整棵子树 + 模块清单）
+- [add-face](./docs/new-module.md) - 给既有模块补面
+- [gen-api](./docs/gen-api.md) - 生成API代码
+- [gen-repo](./docs/gen-repo.md) - 生成数据库仓库代码
+
+### 版本配套
+
+mooth 与 [quick-server-template](https://github.com/gomooth/quick-server-template)
+**同版本配套发布**：`mooth --version` 输出的模板结构版本（如 `TEMPLATE_LAYOUT_V1`）
+须与模板仓 README 声明的配套版本一致；漂移由「生成物必须过模板仓守护测试」兜底。
 
 
 ## 开发
@@ -41,17 +52,25 @@ mooth apigen --help
 ```
 .
 ├── cmd/              # CLI命令
-│   ├── root.go      # 根命令
-│   ├── apigen.go    # apigen子命令
-│   └── repogen.go   # repogen子命令
+│   ├── root.go      # 根命令（含 --version 配套声明）
+│   ├── genapi.go     # gen-api子命令
+│   ├── genrepo.go    # gen-repo子命令
+│   ├── newmodule.go # new-module子命令
+│   └── addface.go   # add-face子命令
 ├── internal/         # 内部包
-│   ├── apigen/      # API生成器核心逻辑
+│   ├── newmod/      # 模块渲染/清单重生成/补面核心逻辑
+│   │   ├── templates/
+│   │   ├── command.go / render.go / ecode.go
+│   │   ├── manifest.go / addface.go
+│   ├── golden/      # 模板仓结构快照一致性哨兵
+│   ├── genapi/      # API生成器核心逻辑
 │   │   ├── templates
 │   │   └── generator.go
-│   └── repogen/     # 仓库代码生成器核心逻辑
+│   └── genrepo/     # 仓库代码生成器核心逻辑
 │       ├── schema/
 │       ├── templates/
 │       └── generator.go
+├── testdata/golden/ # golden fixture（模块快照 + 渲染定稿快照）
 ├── main.go          # 程序入口
 └── go.mod           # 依赖管理
 ```

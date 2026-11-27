@@ -1,0 +1,75 @@
+package cache
+
+import (
+	"context"
+	"server-api/internal/global"
+	"server-api/modules/{{.Module}}/internal/dao"
+	"server-api/modules/{{.Module}}/internal/filter"
+	"server-api/modules/{{.Module}}/internal/model"
+	"time"
+
+	"github.com/gomooth/pkg/framework/dbcache"
+	"github.com/gomooth/pkg/framework/dbquery"
+
+	"github.com/gomooth/xerror"
+)
+
+type I{{.StructName}}Cache interface {
+	Paginate(ctx context.Context, opt dbquery.IQuery[filter.{{.StructName}}]) ([]*model.{{.StructName}}, uint, error)
+	First(ctx context.Context, id uint) (*model.{{.StructName}}, error)
+	Clear(ctx context.Context) error
+}
+
+type {{.LowerStructName}}Cache struct {
+	name string
+}
+
+func New{{.StructName}}Cache() I{{.StructName}}Cache {
+	return &{{.LowerStructName}}Cache{
+		name: "{{.LowerTableName}}",
+	}
+}
+
+func (s *{{.LowerStructName}}Cache) getCacher() (dbcache.IDBCache[model.{{.StructName}}, filter.{{.StructName}}], error) {
+	cacheManager, err := global.StringCacheManager()
+	if err != nil {
+		return nil, err
+	}
+
+	return dbcache.New[model.{{.StructName}}, filter.{{.StructName}}](
+		s.name,
+		cacheManager,
+		dbcache.WithExpiration(time.Hour),
+	), nil
+}
+
+func (s *{{.LowerStructName}}Cache) Paginate(ctx context.Context, opt dbquery.IQuery[filter.{{.StructName}}]) ([]*model.{{.StructName}}, uint, error) {
+	cacher, err := s.getCacher()
+	if err != nil {
+		return nil, 0, err
+	}
+	return cacher.Paginate(ctx, opt, func(ctx context.Context) ([]*model.{{.StructName}}, uint, error) {
+		return dao.New{{.StructName}}().Paginate(ctx, opt)
+	})
+}
+
+func (s *{{.LowerStructName}}Cache) First(ctx context.Context, id uint) (*model.{{.StructName}}, error) {
+	if id == 0 {
+		return nil, xerror.New("id error")
+	}
+	cacher, err := s.getCacher()
+	if err != nil {
+		return nil, err
+	}
+	return cacher.First(ctx, id, func(ctx context.Context) (*model.{{.StructName}}, error) {
+		return dao.New{{.StructName}}().First(ctx, id)
+	})
+}
+
+func (s *{{.LowerStructName}}Cache) Clear(ctx context.Context) error {
+	cacher, err := s.getCacher()
+	if err != nil {
+		return err
+	}
+	return cacher.Clear(ctx)
+}

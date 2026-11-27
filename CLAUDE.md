@@ -8,25 +8,32 @@ Mooth 是一个 Go 语言编写的 CLI 工具，用于生成 [quick-server-templ
 
 ```
 mooth/
-├── cmd/
-│   ├── root.go          # 根命令定义
-│   └── apigen.go        # apigen 子命令实现
+├── cmd/                 # CLI 命令（动宾命名：gen-api / gen-repo / new-module / add-face）
+│   ├── root.go          # 根命令定义（--version 输出模板结构配套版本）
+│   ├── genapi.go        # gen-api 子命令
+│   ├── genrepo.go       # gen-repo 子命令
+│   ├── newmodule.go     # new-module 子命令
+│   └── addface.go       # add-face 子命令
 ├── internal/
-│   └── apigen/
-│       ├── generator.go # API 生成核心逻辑
-│       └── templates/   # 代码模板文件
+│   ├── genapi/          # API 生成核心逻辑（包名与命令名解耦）
+│   │   ├── generator.go
+│   │   └── templates/
+│   ├── genrepo/         # 仓库代码生成核心逻辑
+│   ├── newmod/          # 模块渲染/清单重生成/补面
+│   └── golden/          # 模板仓结构快照一致性哨兵
 ├── main.go              # 程序入口
 ├── go.mod               # Go 模块定义
+├── testdata/golden/     # golden fixture
 ├── docs/
-│   ├── apigen.md        # apigen 命令文档
+│   ├── gen-api.md       # gen-api 命令文档
 │   └── INSTALL.md       # 安装和使用说明
 └── LICENSE.md           # MIT 许可证
 ```
 
 ## 核心功能
 
-- [apigen](./docs/apigen.md) - 用于生成 `quick-server-template` 项目生成 API 代码
-- [repogen](./docs/repogen.md) - 用于根据 SQL Schema 生成 `quick-server-template` 项目的数据库仓库 repository 代码
+- [gen-api](./docs/gen-api.md) - 用于生成 `quick-server-template` 项目生成 API 代码
+- [gen-repo](./docs/gen-repo.md) - 用于根据 SQL Schema 生成 `quick-server-template` 项目的数据库仓库 repository 代码
 
 
 ## 开发指南
@@ -77,16 +84,16 @@ go build -o mooth .
 
 # 运行测试
 ./mooth --help
-./mooth apigen --help
+./mooth gen-api --help
 ```
 
 ### 功能测试
 ```bash
 # 测试交互式模式
-./mooth apigen
+./mooth gen-api
 
 # 测试命令行模式
-./mooth apigen -c admin -m test -e all
+./mooth gen-api -c admin -m test -e all
 ```
 
 ## 贡献指南
@@ -105,7 +112,7 @@ go build -o mooth .
 4. 添加相应的文档
 
 ### 修改模板
-1. 编辑 `internal/apigen/templates/` 中的模板文件
+1. 编辑 `internal/genapi/templates/` 中的模板文件
 2. 测试生成结果是否符合预期
 3. 确保向后兼容性
 

@@ -1,0 +1,68 @@
+package {{.Domain}}
+
+import (
+    "context"
+)
+
+// Service {{.Description}}能力包（面适配服务，spec §8/§9.1：只被 {{$.FaceDir}} import，
+// 能力包互不依赖；scope 由边缘构造）。
+type Service struct {
+}
+
+{{if .Endpoints.paginate}}
+func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity, uint, error) {
+    // TODO: 实现分页查询逻辑
+    // 1. 构建查询条件
+    // 2. 调用DAO层查询
+    // 3. 数据转换
+
+    return nil, 0, nil
+}
+{{end}}
+
+{{if .Endpoints.create}}
+func (s *Service) Create(ctx context.Context, in *CreateRequest) (*entity, error) {
+    // TODO: 实现创建逻辑
+    // 1. 参数验证
+    // 2. 数据转换
+    // 3. 调用DAO层保存
+    // 4. 返回结果
+
+    return nil, nil
+}
+{{end}}
+
+{{if .Endpoints.detail}}
+func (s *Service) First(ctx context.Context, id uint) (*entity, error) {
+    // TODO: 实现详情查询逻辑
+    // 1. 参数验证
+    // 2. 调用DAO层查询
+    // 3. 数据转换
+
+    return nil, nil
+}
+{{end}}
+
+{{if .Endpoints.modify}}
+func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*entity, error) {
+    // TODO: 实现修改逻辑
+    // 1. 参数验证
+    // 2. 查询现有记录
+    // 3. 更新字段
+    // 4. 调用DAO层保存
+    // 5. 返回结果
+
+    return nil, nil
+}
+{{end}}
+
+{{if .Endpoints.delete}}
+func (s *Service) Delete(ctx context.Context, id uint) error {
+    // TODO: 实现删除逻辑
+    // 1. 参数验证
+    // 2. 调用DAO层删除
+    // 3. 清理相关数据
+
+    return nil
+}
+{{end}}

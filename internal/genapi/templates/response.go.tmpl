@@ -1,0 +1,12 @@
+package {{.Domain}}
+
+import (
+    "github.com/gomooth/pkg/http/httpmodel"
+)
+
+// entity 响应模型（能力包私有，经 Controller 透传给 restful 框架）。
+type entity struct {
+    httpmodel.ResponseModel
+
+    // TODO: 添加响应字段
+}

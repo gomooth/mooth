@@ -26,8 +26,13 @@ go.work.sum
 .env
 
 .idea/
-.claude/*.local.json
-example/
-repository/
+
+.claude/*
+!.claude/rules
+# 仓根的脚手架测试残留（锚定根目录，勿吞 testdata/golden 下的 example 快照）
+
+/example/
+/repository/
+/test_output/
 mooth
 mooth-test
