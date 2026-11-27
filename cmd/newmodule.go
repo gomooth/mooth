@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
-	"github.com/AlecAivazis/survey/v2"
+	"charm.land/huh/v2"
 	"github.com/gomooth/mooth/internal/newmod"
 	"github.com/spf13/cobra"
 )
@@ -91,17 +92,22 @@ func init() {
 
 // promptForNewModuleArgs 交互式补齐模块名与面集合。
 func promptForNewModuleArgs(name *string) error {
-	questions := []*survey.Question{}
+	var (
+		faces  []string
+		fields []huh.Field
+	)
 
 	if *name == "" {
-		questions = append(questions, &survey.Question{
-			Name: "name",
-			Prompt: &survey.Input{
-				Message: "请输入模块名 (小写字母数字，如: order, approval):",
-				Help:    "模块名将成为包名与 modules/ 下的目录名",
-			},
-			Validate: survey.Required,
-		})
+		fields = append(fields, huh.NewInput().
+			Title("请输入模块名 (小写字母数字，如: order, approval):").
+			Description("模块名将成为包名与 modules/ 下的目录名").
+			Value(name).
+			Validate(func(s string) error {
+				if strings.TrimSpace(s) == "" {
+					return fmt.Errorf("模块名不能为空")
+				}
+				return nil
+			}))
 	}
 
 	if newModuleFaces == "" {
@@ -109,41 +115,29 @@ func promptForNewModuleArgs(name *string) error {
 		for i, f := range newmod.AllFaces {
 			faceOptions[i] = string(f)
 		}
-		questions = append(questions, &survey.Question{
-			Name: "faces",
-			Prompt: &survey.MultiSelect{
-				Message: "请选择模块的面（可多选）:",
-				Options: faceOptions,
-				Help:    "user/admin/openapi 为 HTTP 面；job 为定时任务与命令；consumer 为消息消费者",
-			},
-			Validate: survey.Required,
-		})
+		fields = append(fields, huh.NewMultiSelect[string]().
+			Title("请选择模块的面（可多选）:").
+			Description("user/admin/openapi 为 HTTP 面；job 为定时任务与命令；consumer 为消息消费者").
+			Options(huh.NewOptions(faceOptions...)...).
+			Value(&faces).
+			Validate(func(fs []string) error {
+				if len(fs) == 0 {
+					return fmt.Errorf("面集合不能为空")
+				}
+				return nil
+			}))
 	}
 
-	if len(questions) == 0 {
+	if len(fields) == 0 {
 		return nil
 	}
 
-	answers := struct {
-		Name  string   `survey:"name"`
-		Faces []string `survey:"faces"`
-	}{}
-	if err := survey.Ask(questions, &answers); err != nil {
+	if err := huh.NewForm(huh.NewGroup(fields...)).Run(); err != nil {
 		return err
 	}
 
-	if *name == "" {
-		*name = answers.Name
-	}
 	if newModuleFaces == "" {
-		faceStr := ""
-		for i, f := range answers.Faces {
-			if i > 0 {
-				faceStr += ","
-			}
-			faceStr += f
-		}
-		newModuleFaces = faceStr
+		newModuleFaces = strings.Join(faces, ",")
 	}
 	return nil
 }

@@ -3,8 +3,9 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 
-	"github.com/AlecAivazis/survey/v2"
+	"charm.land/huh/v2"
 	"github.com/gomooth/mooth/internal/newmod"
 	"github.com/spf13/cobra"
 )
@@ -65,17 +66,22 @@ func init() {
 
 // promptForAddFaceArgs 交互式补齐模块名与面。
 func promptForAddFaceArgs(module *string) error {
-	questions := []*survey.Question{}
+	var (
+		face   string
+		fields []huh.Field
+	)
 
 	if *module == "" {
-		questions = append(questions, &survey.Question{
-			Name: "module",
-			Prompt: &survey.Input{
-				Message: "请输入要补面的模块名 (modules/ 下已存在):",
-				Help:    "模块须已由 mooth new-module 创建",
-			},
-			Validate: survey.Required,
-		})
+		fields = append(fields, huh.NewInput().
+			Title("请输入要补面的模块名 (modules/ 下已存在):").
+			Description("模块须已由 mooth new-module 创建").
+			Value(module).
+			Validate(func(s string) error {
+				if strings.TrimSpace(s) == "" {
+					return fmt.Errorf("模块名不能为空")
+				}
+				return nil
+			}))
 	}
 
 	if addFaceName == "" {
@@ -83,33 +89,23 @@ func promptForAddFaceArgs(module *string) error {
 		for i, f := range newmod.AllFaces {
 			faceOptions[i] = string(f)
 		}
-		questions = append(questions, &survey.Question{
-			Name: "face",
-			Prompt: &survey.Select{
-				Message: "请选择要补的面:",
-				Options: faceOptions,
-				Help:    "user/admin/openapi 为 HTTP 面；job 为定时任务与命令；consumer 为消息消费者",
-			},
-			Validate: survey.Required,
-		})
+		fields = append(fields, huh.NewSelect[string]().
+			Title("请选择要补的面:").
+			Description("user/admin/openapi 为 HTTP 面；job 为定时任务与命令；consumer 为消息消费者").
+			Options(huh.NewOptions(faceOptions...)...).
+			Value(&face))
 	}
 
-	if len(questions) == 0 {
+	if len(fields) == 0 {
 		return nil
 	}
 
-	answers := struct {
-		Module string `survey:"module"`
-		Face   string `survey:"face"`
-	}{}
-	if err := survey.Ask(questions, &answers); err != nil {
+	if err := huh.NewForm(huh.NewGroup(fields...)).Run(); err != nil {
 		return err
 	}
-	if *module == "" {
-		*module = answers.Module
-	}
+
 	if addFaceName == "" {
-		addFaceName = answers.Face
+		addFaceName = face
 	}
 	return nil
 }

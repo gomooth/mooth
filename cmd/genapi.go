@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/AlecAivazis/survey/v2"
+	"charm.land/huh/v2"
 	"github.com/gomooth/mooth/internal/genapi"
 	"github.com/spf13/cobra"
 )
@@ -144,35 +144,28 @@ func generateAPI() error {
 
 // promptForMissingArgs 交互式询问缺失的参数
 func promptForMissingArgs() error {
-	questions := []*survey.Question{}
+	// 端点只在完全交互（客户端与模块都缺）且端点为默认值时询问；
+	// 该判定须在交互前固定，交互后 client/module 已被补齐
+	askEndpoint := client == "" && module == "" && endpoint == "all"
+
+	fields := []huh.Field{}
 
 	// 如果客户端为空，添加客户端选择问题
 	if client == "" {
-		questions = append(questions, &survey.Question{
-			Name: "client",
-			Prompt: &survey.Select{
-				Message: "请选择面端口 (admin: 管理端, user: 用户端, openapi: 三方开放面):",
-				Options: []string{"admin", "user", "openapi"},
-				Default: "admin",
-				Help:    "admin: 管理端, user: 用户端, openapi: 三方开放面",
-			},
-			Validate: survey.Required,
-		})
+		fields = append(fields, huh.NewSelect[string]().
+			Title("请选择面端口 (admin: 管理端, user: 用户端, openapi: 三方开放面):").
+			Description("admin: 管理端, user: 用户端, openapi: 三方开放面").
+			Options(huh.NewOptions("admin", "user", "openapi")...).
+			Value(&client))
 	}
 
 	// 如果模块为空，添加模块输入问题
 	if module == "" {
-		questions = append(questions, &survey.Question{
-			Name: "module",
-			Prompt: &survey.Input{
-				Message: "请输入目标模块树名 (modules/ 下已由 mooth new-module 创建，如: order, approval):",
-				Help:    "模块树名应为小写英文单词（如: order, approval）",
-			},
-			Validate: func(val interface{}) error {
-				str, ok := val.(string)
-				if !ok {
-					return fmt.Errorf("模块名称必须是字符串")
-				}
+		fields = append(fields, huh.NewInput().
+			Title("请输入目标模块树名 (modules/ 下已由 mooth new-module 创建，如: order, approval):").
+			Description("模块树名应为小写英文单词（如: order, approval）").
+			Value(&module).
+			Validate(func(str string) error {
 				if str == "" {
 					return fmt.Errorf("模块名称不能为空")
 				}
@@ -183,62 +176,23 @@ func promptForMissingArgs() error {
 					}
 				}
 				return nil
-			},
-		})
+			}))
 	}
 
 	// 如果客户端和模块都为空，添加端点选择问题（只有在交互式模式下才询问端点）
-	if client == "" && module == "" && endpoint == "all" {
-		questions = append(questions, &survey.Question{
-			Name: "endpoint",
-			Prompt: &survey.Select{
-				Message: "请选择端点类型 (all: 所有端点, read: 只读端点, write: 只写端点):",
-				Options: []string{"all", "read", "write"},
-				Default: "all",
-				Help:    "all: 所有端点, read: 只读端点, write: 只写端点",
-			},
-		})
+	if askEndpoint {
+		fields = append(fields, huh.NewSelect[string]().
+			Title("请选择端点类型 (all: 所有端点, read: 只读端点, write: 只写端点):").
+			Description("all: 所有端点, read: 只读端点, write: 只写端点").
+			Options(huh.NewOptions("all", "read", "write")...).
+			Value(&endpoint))
 	}
 
-	if len(questions) == 0 {
+	if len(fields) == 0 {
 		return nil
 	}
 
-	answers := struct {
-		Client   string `survey:"client"`
-		Module   string `survey:"module"`
-		Endpoint string `survey:"endpoint"`
-	}{}
-
-	// 设置现有值
-	if client != "" {
-		answers.Client = client
-	}
-	if module != "" {
-		answers.Module = module
-	}
-	if endpoint != "" && endpoint != "all" {
-		answers.Endpoint = endpoint
-	}
-
-	// 执行询问
-	if err := survey.Ask(questions, &answers); err != nil {
-		return err
-	}
-
-	// 更新变量
-	if client == "" {
-		client = answers.Client
-	}
-	if module == "" {
-		module = answers.Module
-	}
-	// 只有在交互式模式下才更新端点（即客户端和模块都为空时）
-	if client == "" && module == "" && endpoint == "all" {
-		endpoint = answers.Endpoint
-	}
-
-	return nil
+	return huh.NewForm(huh.NewGroup(fields...)).Run()
 }
 
 // getModuleDescription 根据模块名称获取中文描述

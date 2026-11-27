@@ -73,7 +73,7 @@ go mod tidy
 
 当前主要依赖：
 - `github.com/spf13/cobra`: CLI 框架
-- `github.com/AlecAivazis/survey/v2`: 交互式提示库
+- `charm.land/huh/v2`: 交互式提示库（charmbracelet/huh v2 的 vanity 模块路径）
 
 ## 测试和验证
 

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/AlecAivazis/survey/v2"
+	"charm.land/huh/v2"
 	"github.com/gomooth/mooth/internal/genrepo"
 	"github.com/gomooth/mooth/internal/genrepo/schema"
 	"github.com/spf13/cobra"
@@ -149,11 +149,10 @@ func promptForMissingRepogenArgs() error {
 
 	// 步骤0: 询问目标模块树名
 	if moduleName == "" {
-		modulePrompt := &survey.Input{
-			Message: "请输入目标模块树名 (modules/ 下已由 mooth new-module 创建):",
-			Help:    "生成物落 modules/<模块>/internal/{model,dao,cache,attr,filter}",
-		}
-		if err := survey.AskOne(modulePrompt, &moduleName); err != nil {
+		if err := huh.Run(huh.NewInput().
+			Title("请输入目标模块树名 (modules/ 下已由 mooth new-module 创建):").
+			Description("生成物落 modules/<模块>/internal/{model,dao,cache,attr,filter}").
+			Value(&moduleName)); err != nil {
 			return err
 		}
 	}
@@ -163,12 +162,11 @@ func promptForMissingRepogenArgs() error {
 	if sqlFile == "" && sqlContent == "" {
 		// 询问输入方式
 		inputType := ""
-		inputTypePrompt := &survey.Select{
-			Message: "请选择SQL输入方式:",
-			Options: []string{"SQL文件", "SQL内容"},
-			Help:    "SQL文件: 提供SQL文件路径; SQL内容: 直接输入SQL文本",
-		}
-		if err := survey.AskOne(inputTypePrompt, &inputType); err != nil {
+		if err := huh.Run(huh.NewSelect[string]().
+			Title("请选择SQL输入方式:").
+			Description("SQL文件: 提供SQL文件路径; SQL内容: 直接输入SQL文本").
+			Options(huh.NewOptions("SQL文件", "SQL内容")...).
+			Value(&inputType)); err != nil {
 			return err
 		}
 
@@ -241,11 +239,10 @@ func promptForMissingRepogenArgs() error {
 		if hasOnlyPlatform {
 			// SQL中没有指定数据库名，需要用户输入
 			fmt.Println("📝 SQL中没有指定数据库名，请输入数据库名称:")
-			dbInputPrompt := &survey.Input{
-				Message: "数据库名称:",
-				Help:    "例如: platform, user, order 等",
-			}
-			if err := survey.AskOne(dbInputPrompt, &selectedDB); err != nil {
+			if err := huh.Run(huh.NewInput().
+				Title("数据库名称:").
+				Description("例如: platform, user, order 等").
+				Value(&selectedDB)); err != nil {
 				return err
 			}
 
@@ -334,12 +331,11 @@ func promptForMissingRepogenArgs() error {
 				fmt.Printf("  [%d] %s\n", i, option)
 			}
 
-			dbPrompt := &survey.Select{
-				Message: "请选择要生成代码的数据库:",
-				Options: dbOptionsWithNotes,
-				Help:    "选择要为其生成repository代码的数据库",
-			}
-			if err := survey.AskOne(dbPrompt, &selectedDB); err != nil {
+			if err := huh.Run(huh.NewSelect[string]().
+				Title("请选择要生成代码的数据库:").
+				Description("选择要为其生成repository代码的数据库").
+				Options(huh.NewOptions(dbOptionsWithNotes...)...).
+				Value(&selectedDB)); err != nil {
 				return err
 			}
 
@@ -347,11 +343,10 @@ func promptForMissingRepogenArgs() error {
 			if selectedDB == "手动输入数据库名" {
 				// 用户选择手动输入
 				fmt.Println("📝 请输入数据库名称:")
-				dbInputPrompt := &survey.Input{
-					Message: "数据库名称:",
-					Help:    "例如: platform, user, order 等",
-				}
-				if err := survey.AskOne(dbInputPrompt, &selectedDB); err != nil {
+				if err := huh.Run(huh.NewInput().
+					Title("数据库名称:").
+					Description("例如: platform, user, order 等").
+					Value(&selectedDB)); err != nil {
 					return err
 				}
 
@@ -400,12 +395,11 @@ func promptForMissingRepogenArgs() error {
 		if len(tablesInDB) == 0 {
 			// 数据库没有从SQL解析到表信息，需要用户输入表名
 			fmt.Println("📝 数据库中没有从SQL解析到表信息，请输入表名:")
-			tableInputPrompt := &survey.Input{
-				Message: "表名（多个用逗号分隔）:",
-				Help:    "例如: user,order,product",
-			}
 			var tableInput string
-			if err := survey.AskOne(tableInputPrompt, &tableInput); err != nil {
+			if err := huh.Run(huh.NewInput().
+				Title("表名（多个用逗号分隔）:").
+				Description("例如: user,order,product").
+				Value(&tableInput)); err != nil {
 				return err
 			}
 
@@ -450,13 +444,12 @@ func promptForMissingRepogenArgs() error {
 				}
 			}
 
-			tablePrompt := &survey.MultiSelect{
-				Message: "请选择要生成代码的表 (空格选择/取消，回车确认):",
-				Options: tableOptionsWithNotes,
-				Help:    "选择要生成repository代码的表，可以多选",
-			}
 			var selectedOptions []string
-			if err := survey.AskOne(tablePrompt, &selectedOptions); err != nil {
+			if err := huh.Run(huh.NewMultiSelect[string]().
+				Title("请选择要生成代码的表 (空格选择/取消，回车确认):").
+				Description("选择要生成repository代码的表，可以多选").
+				Options(huh.NewOptions(tableOptionsWithNotes...)...).
+				Value(&selectedOptions)); err != nil {
 				return err
 			}
 
@@ -486,30 +479,28 @@ func promptForMissingRepogenArgs() error {
 
 	// 询问是否覆盖
 	if !overwrite {
-		overwriteQuestion := &survey.Confirm{
-			Message: "是否覆盖已存在的文件?",
-			Default: false,
-			Help:    "如果选择是，将覆盖已存在的文件；否则跳过已存在的文件",
-		}
-		if err := survey.AskOne(overwriteQuestion, &overwrite); err != nil {
+		if err := huh.Run(huh.NewConfirm().
+			Title("是否覆盖已存在的文件?").
+			Description("如果选择是，将覆盖已存在的文件；否则跳过已存在的文件").
+			Affirmative("是").
+			Negative("否").
+			Value(&overwrite)); err != nil {
 			return err
 		}
 	}
 
 	// 询问字段名格式
 	if fieldNamingStyle == "" {
-		var fieldNamingOptions = []string{
+		fieldNamingOptions := []string{
 			"upper-abbr (OrderID, APIKey)",
 			"lower-abbr (OrderId, ApiKey)",
 		}
 
-		var selectedFieldNaming string
-		fieldNamingPrompt := &survey.Select{
-			Message: "选择字段名格式:",
-			Options: fieldNamingOptions,
-			Default: fieldNamingOptions[0],
-		}
-		if err := survey.AskOne(fieldNamingPrompt, &selectedFieldNaming); err != nil {
+		selectedFieldNaming := fieldNamingOptions[0]
+		if err := huh.Run(huh.NewSelect[string]().
+			Title("选择字段名格式:").
+			Options(huh.NewOptions(fieldNamingOptions...)...).
+			Value(&selectedFieldNaming)); err != nil {
 			return fmt.Errorf("选择字段名格式失败: %v", err)
 		}
 
@@ -523,12 +514,12 @@ func promptForMissingRepogenArgs() error {
 
 	// 询问是否生成cache文件
 	if !generateCache {
-		cacheQuestion := &survey.Confirm{
-			Message: "是否生成cache文件?",
-			Default: false,
-			Help:    "cache文件用于缓存查询结果，提高性能",
-		}
-		if err := survey.AskOne(cacheQuestion, &generateCache); err != nil {
+		if err := huh.Run(huh.NewConfirm().
+			Title("是否生成cache文件?").
+			Description("cache文件用于缓存查询结果，提高性能").
+			Affirmative("是").
+			Negative("否").
+			Value(&generateCache)); err != nil {
 			return fmt.Errorf("询问是否生成cache失败: %v", err)
 		}
 	}
@@ -538,27 +529,27 @@ func promptForMissingRepogenArgs() error {
 
 // askForSQLFile 询问SQL文件路径
 func askForSQLFile() error {
-	sqlFileQuestion := &survey.Input{
-		Message: "请输入SQL文件路径:",
-		Help:    "包含CREATE TABLE语句的SQL文件路径",
-	}
-	return survey.AskOne(sqlFileQuestion, &sqlFile)
+	return huh.Run(huh.NewInput().
+		Title("请输入SQL文件路径:").
+		Description("包含CREATE TABLE语句的SQL文件路径").
+		Value(&sqlFile))
 }
 
 // askForSQLContent 询问SQL内容
 func askForSQLContent() error {
-	sqlContentQuestion := &survey.Multiline{
-		Message: "请输入SQL内容:",
-		Help:    "直接输入CREATE TABLE语句，可以多行输入",
-	}
-	return survey.AskOne(sqlContentQuestion, &sqlContent)
+	// 多行输入保留 huh 默认帮助条，换行键（alt+enter/ctrl+j）与编辑器键（ctrl+e）可被发现
+	return huh.NewForm(huh.NewGroup(
+		huh.NewText().
+			Title("请输入SQL内容:").
+			Description("直接输入CREATE TABLE语句，可以多行输入").
+			Value(&sqlContent),
+	)).Run()
 }
 
 // askForTableNames 询问表名列表
 func askForTableNames() error {
-	tableNamesQuestion := &survey.Input{
-		Message: "请输入表名（多个用逗号分隔）:",
-		Help:    "例如: user,order,product",
-	}
-	return survey.AskOne(tableNamesQuestion, &tableNames)
+	return huh.Run(huh.NewInput().
+		Title("请输入表名（多个用逗号分隔）:").
+		Description("例如: user,order,product").
+		Value(&tableNames))
 }
