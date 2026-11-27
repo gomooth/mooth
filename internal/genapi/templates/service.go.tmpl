@@ -2,6 +2,7 @@ package {{.Domain}}
 
 import (
     "context"
+    "log/slog"
 )
 
 // Service {{.Description}}能力包（面适配服务，spec §8/§9.1：只被 {{$.FaceDir}} import，
@@ -15,6 +16,10 @@ func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity,
     // 1. 构建查询条件
     // 2. 调用DAO层查询
     // 3. 数据转换
+
+    // 示范：业务日志一律 slog.*Context 形态（ctx 携带链路 span，trace_id 随行输出）；
+    // 按需改写或删除（删本行需同步删 log/slog import），不要退回 slog.Info（无 ctx 丢链路）
+    slog.InfoContext(ctx, "{{.Domain}} paginate", "request", in)
 
     return nil, 0, nil
 }

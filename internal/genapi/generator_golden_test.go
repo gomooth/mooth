@@ -89,6 +89,11 @@ func TestGenerateAPITargetsModuleLayout(t *testing.T) {
 		if !strings.Contains(src, "type Service struct") {
 			t.Errorf("能力包 Service 应导出（被面 import）:\n%s", src)
 		}
+		// trace 配套（log-trace 交付）：骨架应示范 *Context 日志形态，
+		// 填肉者的参考锚点——避免无示范时随手写 slog.Info 丢链路
+		if !strings.Contains(src, "slog.InfoContext") {
+			t.Errorf("service 骨架应含 *Context 日志形态示范:\n%s", src)
+		}
 	} else {
 		t.Errorf("读 service 失败: %v", err)
 	}
