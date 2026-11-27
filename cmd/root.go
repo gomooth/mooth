@@ -42,4 +42,5 @@ func init() {
 	rootCmd.AddCommand(addFaceCmd)
 	rootCmd.AddCommand(addConsumerCmd)
 	rootCmd.AddCommand(addProducerCmd)
+	rootCmd.AddCommand(addJobCmd)
 }
