@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/gomooth/mooth/internal/anchor"
@@ -43,6 +44,10 @@ func AddFace(opts AddFaceOptions) error {
 	root := filepath.Join(dir, opts.Module)
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
 		return fmt.Errorf("模块 %s 不存在于 %s（先 mooth new-module 创建）", opts.Module, root)
+	}
+	// V3 形态前置拒绝（Task 8 接线）：任何面文件渲染/登记补丁之前拦截
+	if err := EnsureV4Module(root); err != nil {
+		return err
 	}
 	if err := checkFaceAbsent(root, opts.Module, opts.Face); err != nil {
 		return err
@@ -267,9 +272,15 @@ func appendImport(src, imp string) (string, error) {
 	return strings.Join(out, "\n"), nil
 }
 
+// registerMethodAnchorRe V4 生命周期方法形态的 Register 声明行（module 接收者，
+// 指针/值接收均可）——回退链末段的插入锚。V3 包级函数形态不再兼容命中：各
+// add* 入口经 EnsureV4Module 前置拒绝 V3，回退链不与其共存（旧字面匹配已删）。
+var registerMethodAnchorRe = regexp.MustCompile(`(?m)^func \(\w+ \*?module\) Register\(\) \{`)
+
 // insertBeforeAnchor 在登记锚行前插入块（B2 起分 kind 锚）。回退链：
-// 首命中的 kind 锚行前 → 旧单锚行前 → `func Register() {` 行后；都无则报错。
-// 锚查找与插入几何经 internal/anchor 共享原语（engineenable 同源，防语义分叉）。
+// 首命中的 kind 锚行前 → 旧单锚行前 → V4 Register 方法（module 接收者）声明行后；
+// 都无则报错。锚查找与插入几何经 internal/anchor 共享原语（engineenable 同源，
+// 防语义分叉）。
 func insertBeforeAnchor(src, block string, anchors ...string) (string, error) {
 	if out, ok := anchor.InsertBefore(src, block, anchors...); ok {
 		return out, nil
@@ -277,12 +288,10 @@ func insertBeforeAnchor(src, block string, anchors ...string) (string, error) {
 	if out, ok := anchor.InsertBefore(src, block, anchorLegacy); ok {
 		return out, nil
 	}
-	lines := strings.Split(src, "\n")
-	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "func Register() {") {
-			// 块落 Register 函数体首（行后），几何与锚前插入同一
-			return anchor.InsertBeforeIndex(src, i+1, block), nil
-		}
+	if loc := registerMethodAnchorRe.FindStringIndex(src); loc != nil {
+		// 块落 Register 方法体首（命中行后），几何与锚前插入同一
+		line := strings.Count(src[:loc[0]], "\n")
+		return anchor.InsertBeforeIndex(src, line+1, block), nil
 	}
-	return "", fmt.Errorf("模块装配文件无登记锚点也无 Register 函数，无法插入登记（请手工登记后重跑 mooth 重生成清单）")
+	return "", fmt.Errorf("模块装配文件无登记锚点也无 Register 方法，无法插入登记（请手工登记后重跑 mooth 重生成清单）")
 }

@@ -1,7 +1,62 @@
 # new-module / add-face 命令文档
 
 给 [quick-server-template](https://github.com/gomooth/quick-server-template)（领域模块化单体结构，
-`TEMPLATE_LAYOUT_V3`）生成领域模块与模块内资产。
+`TEMPLATE_LAYOUT_V4`）生成领域模块与模块内资产。
+
+## V3→V4
+
+**TEMPLATE_LAYOUT_V3 旧形态模块**的迁移配方（模块根 `<name>.go`，三步纯机械）：
+
+1. **Register/Release 方法化**：加私有 `type module struct{}`，两个函数改为它的
+   接收器方法（函数体不动，`// NOTE:` 锚随方法体平移）。Release 需带 ctx 才满足
+   `fwmod.IModule` 接口：
+
+   ```go
+   type module struct{}
+
+   func (m *module) Register() {
+       // ...原 Register 函数体不动...
+   }
+
+   func (m *module) Release(ctx context.Context) error {
+       return nil
+   }
+   ```
+
+2. **删自挂释放链行**：删掉 Register 尾部这两行——释放改由清单集中挂链
+   （LIFO 语义与改造前逐模块自挂完全一致）：
+
+   ```go
+   // 模块资源释放挂进 global 释放链（LIFO）
+   global.RegisterRelease(func(_ context.Context) error { return Release() })
+   ```
+
+3. **加 import 与模块实例标记**（清单唯一消费；缺任一相位方法即编译失败）：
+
+   ```go
+   fwmod "github.com/gomooth/framework/module"
+
+   var Module fwmod.IModule = &module{}
+   ```
+
+三步之外两条连带清理（漏改会在配方自带的 `go build` 验证步编译失败）：
+
+- **global import 孤儿**：删自挂释放链行后，模块根若无其他 `global.` 使用点（如
+  account 的 dbPrecheck），连带删除该 import——先例：example 删、account 保留
+- **既有测试裸调用点**：包内测试 `Register()` → `Module.Register()`；外部测试包
+  `example.Register()` → `example.Module.Register()`（先例：migrate_test.go / example_test.go）
+
+全部 V3 模块迁完后，经 `mooth new-module` / `mooth add-face`（任一触发清单重生成的
+操作）重生成 `modules/modules.go`——V4 清单持有各模块 `Module` 实例，循环装配
+Register、集中挂链 Release。清单为 mooth 独占维护文件，勿手改。完成后
+`go build ./... && go test ./...` 验证。
+
+**硬报错行为**：mooth 各命令（new-module / add-face / add-consumer / add-producer /
+add-job / add-cmd）检测到 V3 形态模块即**拒绝操作**——检测判据：模块根包有
+`Register` 函数/方法声明而无 `var Module` 标记即判 V3（含迁移半途误删标记行的情形），
+报错点名模块并指向本节，**不静默清退**（静默清退会无声丢掉该模块的路由/任务/命令/
+消费者登记）。非模块目录（两者皆无）不受影响。自动迁移命令 `mooth migrate` 为
+对外开放前置项，现阶段配方级迁移。
 
 ## new-module：生成新领域模块
 
@@ -56,7 +111,7 @@ mooth add-face approval --face admin
 
 ## 模板仓侧配套
 
-- 版本配套见模板仓 README「所需 mooth 版本」（`TEMPLATE_LAYOUT_V3`，两仓同步发版）
+- 版本配套见模板仓 README「所需 mooth 版本」（`TEMPLATE_LAYOUT_V4`，两仓同步发版）
 - 生成物必须过模板仓守护测试（`go test ./internal/archtest/`）——两仓漂移的兜底红线
 
 ## 与 gen-api / gen-repo 的衔接

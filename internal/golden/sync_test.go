@@ -78,14 +78,18 @@ func TestGoldenManifestMatchesTemplate(t *testing.T) {
 }
 
 // TestGoldenAccountSanitized account 为脱敏最小样例（不与模板仓 diff）：
-// 必须保留 Register 装配入口（供清单重生成扫描）与 5xxx 号段 README 声明（供号段扫描）。
+// 必须保留 var Module V4 标记（供清单重生成扫描，发现正则 `var Module <别名>.IModule`）
+// 与 5xxx 号段 README 声明（供号段扫描）。
 func TestGoldenAccountSanitized(t *testing.T) {
 	facade, err := os.ReadFile(filepath.Join(fixtureRoot, "account", "facade.go"))
 	if err != nil {
 		t.Fatalf("读脱敏 account 失败: %v", err)
 	}
-	if !bytes.Contains(facade, []byte("func Register()")) {
-		t.Error("脱敏 account 缺少 Register 装配入口（清单重生成扫描依赖它）")
+	if !bytes.Contains(facade, []byte("var Module fwmod.IModule")) {
+		t.Error("脱敏 account 缺少 var Module V4 标记（清单重生成扫描依赖它）")
+	}
+	if !bytes.Contains(facade, []byte("func (m *module) Register()")) {
+		t.Error("脱敏 account 缺少 module 生命周期 Register 方法（V4 装配入口）")
 	}
 
 	readme, err := os.ReadFile(filepath.Join(fixtureRoot, "account", "README.md"))

@@ -92,17 +92,17 @@ func TestAddFaceHTTPFace(t *testing.T) {
 	if !strings.Contains(src, "NOTE: 新面登记加在此处之前") {
 		t.Errorf("kind 锚应保留（后续补面依赖）:\n%s", src)
 	}
-	// 补面登记必须插在释放链登记之前（NOTE 锚语义：释放链收尾）
-	if strings.Index(src, "registry.RegisterRoutes(registry.PortAdmin") > strings.Index(src, "global.RegisterRelease") {
-		t.Errorf("补面登记应插在释放链登记之前:\n%s", src)
+	// 补面登记必须插在 registerMigration() 之前（V4 方法体尾段语义：迁移收尾）
+	if strings.Index(src, "registry.RegisterRoutes(registry.PortAdmin") > strings.Index(src, "registerMigration()") {
+		t.Errorf("补面登记应插在 registerMigration() 之前:\n%s", src)
 	}
 
-	// 清单应含 demo（重生成执行）
+	// 清单应含 demo（重生成执行：V4 形态经 var Module 切片装配）
 	manifest, err := os.ReadFile(filepath.Join(dir, "modules.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(manifest), "demo.Register()") {
+	if !strings.Contains(string(manifest), "demo.Module,") {
 		t.Errorf("清单应登记 demo:\n%s", manifest)
 	}
 }
@@ -233,14 +233,15 @@ func TestAddFaceCommentedImportNotSkipped(t *testing.T) {
 	}
 	renderModuleForTest(t, dir)
 
-	// 模拟手改：import 块里留一行被注释掉的 consumer import
+	// 模拟手改：import 块里留一行被注释掉的 consumer import（V4 基座的 registry
+	// import 行前插）
 	path := filepath.Join(dir, "demo", "demo.go")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	patched := strings.Replace(string(data), "\t\"server-api/internal/global\"",
-		"\t// \"server-api/modules/demo/consumer\"\n\n\t\"server-api/internal/global\"", 1)
+	patched := strings.Replace(string(data), "\t\"server-api/internal/registry\"",
+		"\t// \"server-api/modules/demo/consumer\"\n\n\t\"server-api/internal/registry\"", 1)
 	if patched == string(data) {
 		t.Fatal("测试锚点未命中，检查基座渲染输出")
 	}
@@ -277,14 +278,15 @@ func hasRealImportLine(src, imp string) bool {
 }
 
 // TestAddFaceJobRequiresCore 非 mooth 生成的模块（无 internal/core）补 job 面
-// 必须报错（I1 附带：core.RunX 引用不存在的包）。
+// 必须报错（I1 附带：core.RunX 引用不存在的包；fixture 为 V4 形态——先过
+// EnsureV4Module 门禁再触发 core 守卫）。
 func TestAddFaceJobRequiresCore(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "handmade"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "handmade", "handmade.go"),
-		[]byte("package handmade\n\nfunc Register() {}\n"), 0o644); err != nil {
+		[]byte(v4StubSrc("handmade")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -298,13 +300,15 @@ func TestAddFaceJobRequiresCore(t *testing.T) {
 }
 
 // TestInsertBeforeAnchor 插入回退链（Review Focus #2：锚缺失走回退链）：
-// 首命中 kind 锚行前 → 旧单锚行前 → `func Register() {` 行后 → 都无报错。
-// 注释化的锚（`// // NOTE: ...`）不得误命中（I1 同精神，行级 trimmed 前缀匹配）。
+// 首命中 kind 锚行前 → 旧单锚行前 → V4 Register 方法（module 接收者）声明行后 →
+// 都无报错。V3 包级 `func Register() {` 形态不再回退命中（EnsureV4Module 前置
+// 拒绝后不共存）。注释化的锚（`// // NOTE: ...`）不得误命中（I1 同精神，行级
+// trimmed 前缀匹配）。
 func TestInsertBeforeAnchor(t *testing.T) {
 	block := "\tregistry.RegisterJob(registry.Job{\n\t\tRun: core.RunDemo,\n\t})\n\n"
 
 	t.Run("kind 锚行前", func(t *testing.T) {
-		src := "func Register() {\n\tregisterMigration()\n\n\t// NOTE: 新任务登记加在此处之前\n}\n"
+		src := "func (m *module) Register() {\n\tregisterMigration()\n\n\t// NOTE: 新任务登记加在此处之前\n}\n"
 		out, err := insertBeforeAnchor(src, block, anchorJob)
 		if err != nil {
 			t.Fatal(err)
@@ -315,7 +319,7 @@ func TestInsertBeforeAnchor(t *testing.T) {
 	})
 
 	t.Run("旧单锚回退（含尾注）", func(t *testing.T) {
-		src := "func Register() {\n\tregisterMigration()\n\n\t// NOTE: 新面/新任务的登记加在此处之前（保持释放链登记收尾）\n}\n"
+		src := "func (m *module) Register() {\n\tregisterMigration()\n\n\t// NOTE: 新面/新任务的登记加在此处之前（保持释放链登记收尾）\n}\n"
 		out, err := insertBeforeAnchor(src, block, anchorJob)
 		if err != nil {
 			t.Fatal(err)
@@ -327,7 +331,7 @@ func TestInsertBeforeAnchor(t *testing.T) {
 
 	t.Run("注释化锚不误命中", func(t *testing.T) {
 		// 注释化的 kind 锚必须被跳过 → 回退命中后面的旧单锚（块插在两锚之间之后）
-		src := "func Register() {\n\t// // NOTE: 新任务登记加在此处之前\n\n\t// NOTE: 新面/新任务的登记加在此处之前\n}\n"
+		src := "func (m *module) Register() {\n\t// // NOTE: 新任务登记加在此处之前\n\n\t// NOTE: 新面/新任务的登记加在此处之前\n}\n"
 		out, err := insertBeforeAnchor(src, block, anchorJob)
 		if err != nil {
 			t.Fatal(err)
@@ -339,21 +343,30 @@ func TestInsertBeforeAnchor(t *testing.T) {
 		}
 	})
 
-	t.Run("Register 行后回退", func(t *testing.T) {
-		src := "func Register() {\n\tregisterMigration()\n}\n"
+	t.Run("Register 方法行后回退", func(t *testing.T) {
+		src := "func (m *module) Register() {\n\tregisterMigration()\n}\n"
 		out, err := insertBeforeAnchor(src, block, anchorConsumer)
 		if err != nil {
 			t.Fatal(err)
 		}
-		idxFunc, idxBlock, idxMigrate := strings.Index(out, "func Register() {"), strings.Index(out, "RegisterJob"), strings.Index(out, "registerMigration()")
+		idxFunc, idxBlock, idxMigrate := strings.Index(out, "func (m *module) Register() {"), strings.Index(out, "RegisterJob"), strings.Index(out, "registerMigration()")
 		if idxBlock < idxFunc || idxBlock > idxMigrate || idxBlock < 0 {
-			t.Errorf("锚全缺时应插在 Register 函数体首:\n%s", out)
+			t.Errorf("锚全缺时应插在 Register 方法体首:\n%s", out)
+		}
+	})
+
+	t.Run("V3 包级函数形态不回退", func(t *testing.T) {
+		// V3 包级 func Register() 形态已被各 add* 入口的 EnsureV4Module 前置拒绝，
+		// 回退链不再兼容命中（不共存）——锚全缺时直接报错
+		src := "func Register() {\n\tregisterMigration()\n}\n"
+		if _, err := insertBeforeAnchor(src, block, anchorConsumer); err == nil {
+			t.Error("V3 包级 Register 函数形态不应回退命中（前置拒绝后不共存），应报错")
 		}
 	})
 
 	t.Run("无锚无 Register 报错", func(t *testing.T) {
 		if _, err := insertBeforeAnchor("package demo\n", block, anchorJob); err == nil {
-			t.Error("无锚点也无 Register 函数应报错")
+			t.Error("无锚点也无 Register 方法应报错")
 		}
 	})
 }

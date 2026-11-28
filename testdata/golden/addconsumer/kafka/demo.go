@@ -5,15 +5,19 @@ package demo
 import (
 	"context"
 
-	"server-api/internal/global"
 	"server-api/internal/mqhelper"
 	"server-api/internal/registry"
 	"server-api/modules/demo/consumer"
 	"server-api/modules/demo/internal/core"
+
+	fwmod "github.com/gomooth/framework/module"
 )
 
+// module 模块生命周期协议实现（私有；装配清单经 Module 消费其两个相位）。
+type module struct{}
+
 // Register 装配入口：登记面/任务/命令/消费者（由 modules/modules.go 清单调用）。
-func Register() {
+func (m *module) Register() {
 
 	// 消费者示例：redis 引擎声明（引擎由 [consumer].engine 决定，业务处理在面 consumer/）
 	registry.RegisterConsumer(registry.Consumer{
@@ -36,12 +40,12 @@ func Register() {
 	// NOTE: 新消费者登记加在此处之前
 
 	registerMigration()
-
-	// 模块资源释放挂进 global 释放链（LIFO）
-	global.RegisterRelease(func(_ context.Context) error { return Release() })
 }
 
 // Release 释放模块资源（当前无模块级资源）。
-func Release() error {
+func (m *module) Release(ctx context.Context) error {
 	return nil
 }
+
+// Module 模块生命周期实例（清单唯一消费；本行即编译期闭环点：缺任一方法编译失败）。
+var Module fwmod.IModule = &module{}

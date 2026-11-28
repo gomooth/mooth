@@ -69,7 +69,7 @@ func TestAddCmd(t *testing.T) {
 	if got := strings.Count(msrc, "registry.RegisterCommand("); got != 1 {
 		t.Errorf("命令登记应恰 1 处，实际 %d 处:\n%s", got, msrc)
 	}
-	// context 模板已在（RegisterRelease 引用），补齐不得重复
+	// context 模板已在（V4 Release 方法 ctx 引用），补齐不得重复
 	if got := strings.Count(msrc, `"context"`); got != 1 {
 		t.Errorf(`"context" import 应恰 1 处，实际 %d 处:\n%s`, got, msrc)
 	}
@@ -77,8 +77,8 @@ func TestAddCmd(t *testing.T) {
 	if strings.Index(msrc, `Name: "demo-simple"`) > strings.Index(msrc, "// NOTE: 新命令登记加在此处之前") {
 		t.Errorf("追加登记应插在命令锚行之前:\n%s", msrc)
 	}
-	// 既有装配内容不丢（迁移登记与释放链保留）
-	for _, want := range []string{"registerMigration()", "global.RegisterRelease("} {
+	// 既有装配内容不丢（V4 形态：迁移登记、Release 方法与 var Module 标记保留）
+	for _, want := range []string{"registerMigration()", "func (m *module) Release(ctx context.Context) error", "var Module fwmod.IModule"} {
 		if !strings.Contains(msrc, want) {
 			t.Errorf("既有装配内容不得丢失 %q:\n%s", want, msrc)
 		}
@@ -247,14 +247,15 @@ func TestAddCmdModuleMissing(t *testing.T) {
 }
 
 // TestAddCmdRequiresCore 非 mooth 生成的模块（无 internal/core）追加命令必须
-// 报错点名（命令体落 core；对齐 TestAddJobRequiresCore 先例）。
+// 报错点名（命令体落 core；对齐 TestAddJobRequiresCore 先例；fixture 为 V4
+// 形态——先过 EnsureV4Module 门禁再触发 core 守卫）。
 func TestAddCmdRequiresCore(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "handmade"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "handmade", "handmade.go"),
-		[]byte("package handmade\n\nfunc Register() {}\n"), 0o644); err != nil {
+		[]byte(v4StubSrc("handmade")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

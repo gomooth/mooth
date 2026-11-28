@@ -44,6 +44,10 @@ func AddCmd(opts AddCmdOptions) (skippedRegistration bool, err error) {
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
 		return false, fmt.Errorf("模块 %s 不存在于 %s（先 mooth new-module 创建）", opts.Module, root)
 	}
+	// V3 形态前置拒绝（Task 8 接线）：任何命令体文件/登记落盘之前拦截
+	if err := EnsureV4Module(root); err != nil {
+		return false, err
+	}
 	if err := EnsureCorePackage(root); err != nil {
 		return false, err
 	}

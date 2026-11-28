@@ -208,14 +208,15 @@ func TestAddConsumerModuleMissing(t *testing.T) {
 }
 
 // TestAddConsumerRequiresCore 非 mooth 生成的模块（无 internal/core）追加消费者
-// 必须报错点名（topic 常量落 core；对齐 TestAddFaceJobRequiresCore 先例）。
+// 必须报错点名（topic 常量落 core；对齐 TestAddFaceJobRequiresCore 先例；fixture
+// 为 V4 形态——先过 EnsureV4Module 门禁再触发 core 守卫）。
 func TestAddConsumerRequiresCore(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "handmade"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "handmade", "handmade.go"),
-		[]byte("package handmade\n\nfunc Register() {}\n"), 0o644); err != nil {
+		[]byte(v4StubSrc("handmade")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -225,6 +226,64 @@ func TestAddConsumerRequiresCore(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "internal/core") {
 		t.Errorf("错误应点名 internal/core 缺失，实际: %v", err)
+	}
+}
+
+// TestAddConsumerRejectsV3 V3 形态前置拒绝（EnsureV4Module 接线，Task 8）：
+// 模块砍掉 var Module 行（Register 方法在——迁移半途形态）→ AddConsumer 硬报错
+// 点名模块（V3 文案），且拒绝发生在任何落盘之前——consumer 处理器文件未生成、
+// topics 词汇表零改动、模块装配文件逐字节保持砍行后原样（登记未插入）。
+func TestAddConsumerRejectsV3(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	renderConsumerBaseForTest(t, dir)
+
+	// 砍成 V3 形态：删 var Module 行（Register 方法声明保留）
+	target := filepath.Join(dir, "demo", "demo.go")
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutated, dropped := dropModuleVarLine(string(data))
+	if !dropped {
+		t.Fatal("基座 demo.go 应含 var Module 行（构造 V3 形态的前提）")
+	}
+	if err := os.WriteFile(target, []byte(mutated), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	topicsPath := filepath.Join(dir, "demo", "internal", "core", "topics.go")
+	topicsBefore, err := os.ReadFile(topicsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = AddConsumer(AddConsumerOptions{Module: "demo", Topic: "v3.topic", ModulesDir: dir})
+	if err == nil {
+		t.Fatal("V3 形态模块追加消费者必须硬报错，不应成功返回")
+	}
+	assertV3Error(t, err, "demo")
+
+	// consumer 处理器文件未生成
+	if _, err := os.Stat(filepath.Join(dir, "demo", "consumer", "v3_topic.go")); !os.IsNotExist(err) {
+		t.Errorf("V3 拒绝路径不得生成 consumer/v3_topic.go 处理器")
+	}
+	// topics 词汇表零改动（TopicV3Topic 常量未追加）
+	topicsAfter, err := os.ReadFile(topicsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(topicsBefore) != string(topicsAfter) {
+		t.Errorf("V3 拒绝路径不得改动 topics.go:\n%s", topicsAfter)
+	}
+	// 模块装配文件逐字节保持砍行后原样（登记未插入）
+	after, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != mutated {
+		t.Errorf("V3 拒绝路径不得改动模块装配文件:\n%s", after)
 	}
 }
 

@@ -45,7 +45,7 @@ mooth gen-api --help
 ### 版本配套
 
 mooth 与 [quick-server-template](https://github.com/gomooth/quick-server-template)
-**同版本配套发布**：`mooth --version` 输出的模板结构版本（如 `TEMPLATE_LAYOUT_V3`）
+**同版本配套发布**：`mooth --version` 输出的模板结构版本（如 `TEMPLATE_LAYOUT_V4`）
 须与模板仓 README 声明的配套版本一致；漂移由「生成物必须过模板仓守护测试」兜底。
 
 

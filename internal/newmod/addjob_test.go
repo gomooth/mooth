@@ -73,8 +73,8 @@ func TestAddJob(t *testing.T) {
 	if strings.Index(msrc, `Name: "demo.cleanup"`) > strings.Index(msrc, "// NOTE: 新任务登记加在此处之前") {
 		t.Errorf("追加登记应插在任务锚行之前:\n%s", msrc)
 	}
-	// 既有装配内容不丢（迁移登记与释放链保留）
-	for _, want := range []string{"registerMigration()", "global.RegisterRelease("} {
+	// 既有装配内容不丢（V4 形态：迁移登记、Release 方法与 var Module 标记保留）
+	for _, want := range []string{"registerMigration()", "func (m *module) Release(ctx context.Context) error", "var Module fwmod.IModule"} {
 		if !strings.Contains(msrc, want) {
 			t.Errorf("既有装配内容不得丢失 %q:\n%s", want, msrc)
 		}
@@ -248,14 +248,15 @@ func TestAddJobModuleMissing(t *testing.T) {
 }
 
 // TestAddJobRequiresCore 非 mooth 生成的模块（无 internal/core）追加任务必须
-// 报错点名（任务函数落 core；对齐 TestAddFaceJobRequiresCore 先例）。
+// 报错点名（任务函数落 core；对齐 TestAddFaceJobRequiresCore 先例；fixture 为
+// V4 形态——先过 EnsureV4Module 门禁再触发 core 守卫）。
 func TestAddJobRequiresCore(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "handmade"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "handmade", "handmade.go"),
-		[]byte("package handmade\n\nfunc Register() {}\n"), 0o644); err != nil {
+		[]byte(v4StubSrc("handmade")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
