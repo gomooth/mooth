@@ -8,8 +8,8 @@ import (
 )
 
 // TestGenerateAPITargetsModuleLayout apigen 输出必须全部落在新模块结构内（Review Focus #5：
-// 旧 internal/app/... 路径不得残留）——controller/request/response/service/route 五件
-// 分别落面包子目录、能力包子目录与面包分组文件。
+// 旧 internal/app/... 路径不得残留）——controller/request/response/service 落域子目录
+// 与能力包子目录，route 落域包 router.go（域内聚布局，TEMPLATE_LAYOUT_V3）。
 func TestGenerateAPITargetsModuleLayout(t *testing.T) {
 	root := t.TempDir()
 	wd, err := os.Getwd()
@@ -49,17 +49,18 @@ func TestGenerateAPITargetsModuleLayout(t *testing.T) {
 		filepath.Join("modules", "order", "internal", "service", "user", "product", "service.go"),
 		filepath.Join("modules", "order", "internal", "service", "user", "product", "request.go"),
 		filepath.Join("modules", "order", "internal", "service", "user", "product", "response.go"),
-		filepath.Join("modules", "order", "userapi", "product.go"),
+		filepath.Join("modules", "order", "userapi", "product", "router.go"),
 	}
 	for _, rel := range mustExist {
 		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
 			t.Errorf("apigen 应生成 %s: %v", rel, err)
 		}
 	}
-	// 旧结构路径不得出现（Review Focus #5）
+	// 旧结构路径不得出现（Review Focus #5；含 V2 面包分组文件形态）
 	for _, old := range []string{
 		filepath.Join("internal", "app"),
 		filepath.Join("repository"),
+		filepath.Join("modules", "order", "userapi", "product.go"),
 	} {
 		if _, err := os.Stat(filepath.Join(root, old)); err == nil {
 			t.Errorf("旧结构目录 %s 不应出现", old)
@@ -98,14 +99,14 @@ func TestGenerateAPITargetsModuleLayout(t *testing.T) {
 		t.Errorf("读 service 失败: %v", err)
 	}
 
-	route, err := os.ReadFile(filepath.Join(root, "modules", "order", "userapi", "product.go"))
+	route, err := os.ReadFile(filepath.Join(root, "modules", "order", "userapi", "product", "router.go"))
 	if err == nil {
 		src := string(route)
-		if !strings.Contains(src, "package userapi") {
-			t.Errorf("route 分组文件包名应为 userapi（面包）:\n%s", src)
+		if !strings.Contains(src, "package product") {
+			t.Errorf("route 分组文件包名应为 product（域包）:\n%s", src)
 		}
-		if !strings.Contains(src, "func registerProduct(") {
-			t.Errorf("route 应暴露 registerProduct 分组注册函数:\n%s", src)
+		if !strings.Contains(src, "func Register(") {
+			t.Errorf("route 应导出 Register 分组注册函数:\n%s", src)
 		}
 	} else {
 		t.Errorf("读 route 失败: %v", err)

@@ -6,7 +6,7 @@ Demo 领域模块（mooth new-module 生成，spec §8 模块解剖）。
 
 ## 消费者
 
-- redis 引擎消费 `demo` topic（处理在 consumer/ 面包）
+- redis 引擎消费 `demo` topic（处理在 consumer/ 面根包）
 
 ## 解剖
 

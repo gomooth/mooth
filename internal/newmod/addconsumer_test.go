@@ -377,7 +377,7 @@ func TestAddConsumerFreshTopics(t *testing.T) {
 
 // TestTopicPascalSnake topic 标识与文件名转换契约（B4-B6 复用）。连写分隔符行
 // 钉死切词一致性（fix round 1）：TopicSnake 与 TopicPascal 同一 FieldsFunc 分段
-//（空段丢弃）——demo..events 两转换产出同一对词，不再分歧（分歧会致同符号
+// （空段丢弃）——demo..events 两转换产出同一对词，不再分歧（分歧会致同符号
 // 跨文件双重声明）；单分隔符规范输入行为不变（golden 树对拍零 diff 兜底）。
 func TestTopicPascalSnake(t *testing.T) {
 	cases := []struct{ topic, pascal, snake string }{

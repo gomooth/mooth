@@ -33,7 +33,7 @@ func TestLineIndex(t *testing.T) {
 }
 
 // TestInsertBefore 插入几何：块插锚行前、块尾 TrimRight、块与锚行间留一空行
-//（gofmt 稳定）、插入点前既有空行原样保留；无锚命中 ok=false 且原文不动。
+// （gofmt 稳定）、插入点前既有空行原样保留；无锚命中 ok=false 且原文不动。
 func TestInsertBefore(t *testing.T) {
 	src := "func Register() {\n\n\t// NOTE: 新任务登记加在此处之前\n}\n"
 	block := "\tregistry.RegisterJob(x)\n\n"

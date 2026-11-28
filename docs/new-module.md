@@ -1,7 +1,7 @@
 # new-module / add-face 命令文档
 
 给 [quick-server-template](https://github.com/gomooth/quick-server-template)（领域模块化单体结构，
-`TEMPLATE_LAYOUT_V2`）生成领域模块与模块内资产。
+`TEMPLATE_LAYOUT_V3`）生成领域模块与模块内资产。
 
 ## new-module：生成新领域模块
 
@@ -27,9 +27,9 @@ mooth new-module approval --faces user,admin,job --ecode-start 7
 ### 生成物解剖（spec §8）
 
 - `<name>.go` / `facade.go` / `migrate.go`：模块根（Register 装配、跨模块只读契约、迁移登记）
-- HTTP 面（user/admin/openapi）：`<face>/`（面包，controller 与路由挂载）+ `internal/service/<face>/`（能力包）
+- HTTP 面（user/admin/openapi）：`<face>/`（面壳 main.go + 域子包 router/controller）+ `internal/service/<face>/`（能力包）
 - job 面：定时任务与命令登记在模块根 `Register()`
-- consumer 面：`consumer/` 面包（引擎无关的处理器声明）
+- consumer 面：`consumer/` 面根包平铺（引擎无关的处理器声明）
 - `internal/{core,model,dao,cache,attr,filter,ecode}`：模块私有资产
 - `langs/`（zh-CN/en-US）与 `README.md`（首部 `ecode: Nxxx` 号段声明）
 - 重生成后的 `modules/modules.go`
@@ -46,7 +46,7 @@ mooth add-face demo --face consumer
 mooth add-face approval --face admin
 ```
 
-补面会：渲染该面的文件（面包 + 能力包）、在模块根 `Register()` 的 `NOTE` 锚前追加登记
+补面会：渲染该面的文件（面壳 + 能力包）、在模块根 `Register()` 的 `NOTE` 锚前追加登记
 （既有手改内容不重排）、同步重生成模块清单。模块不存在 / 面已存在 / 非法面名时报错退出。
 
 ## 模块内追加：add-consumer / add-producer / add-job / add-cmd
@@ -56,7 +56,7 @@ mooth add-face approval --face admin
 
 ## 模板仓侧配套
 
-- 版本配套见模板仓 README「所需 mooth 版本」（`TEMPLATE_LAYOUT_V2`，两仓同步发版）
+- 版本配套见模板仓 README「所需 mooth 版本」（`TEMPLATE_LAYOUT_V3`，两仓同步发版）
 - 生成物必须过模板仓守护测试（`go test ./internal/archtest/`）——两仓漂移的兜底红线
 
 ## 与 gen-api / gen-repo 的衔接
@@ -68,4 +68,4 @@ mooth gen-api -c user -m order -d product -e all      # modules/order/userapi/pr
 mooth gen-repo -m order -s schema.sql -d platform -t products  # modules/order/internal/{model,dao,...}
 ```
 
-gen-api 生成的路由分组函数（`register<Domain>`）需在面包 `main.go` 的 `NOTE` 锚处手工调用挂载。
+gen-api 生成的域路由（`<domain>.Register`）需在面壳 `main.go` 的 `NOTE` 锚处 import + 手工调用挂载。

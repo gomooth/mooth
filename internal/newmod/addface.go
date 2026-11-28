@@ -28,7 +28,7 @@ type AddFaceOptions struct {
 	ModulesDir string // 目标 modules 目录；空串按 DefaultModulesDir
 }
 
-// AddFace 给既有模块补面（M5）：渲染该面的文件（面包 + 能力包，复用 M3 面渲染），
+// AddFace 给既有模块补面（M5）：渲染该面的文件（面壳 + 能力包，复用 M3 面渲染），
 // 在模块根 <name>.go 的 Register 内按分 kind NOTE 锚点追加登记（回退链兼容旧单锚，
 // 既有手改内容不重排），同步重生成模块清单。模块不存在 / 面已存在 / 非法面名 → error。
 func AddFace(opts AddFaceOptions) error {

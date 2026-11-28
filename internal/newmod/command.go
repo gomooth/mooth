@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Face 模块面：面包集合的合法值（Global Constraints：user/admin/openapi/job/consumer）。
+// Face 模块面：合法面集合（Global Constraints：user/admin/openapi/job/consumer）。
 type Face string
 
 // 合法面集合。
@@ -39,7 +39,7 @@ const DefaultModulesDir = "modules"
 
 // TemplateLayoutVersion 生成的模块结构版本（与 quick-server-template 配套发布，
 // spec §10：mooth 与模板同版本配套，漂移由「生成物必须过守护测试」兜底）。
-const TemplateLayoutVersion = "TEMPLATE_LAYOUT_V2"
+const TemplateLayoutVersion = "TEMPLATE_LAYOUT_V3"
 
 // Options new-module 命令参数（M2：仅参数层，渲染由 M3 的 Render 消费）。
 type Options struct {

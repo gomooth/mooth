@@ -22,7 +22,7 @@ type APIInfo struct {
 	FaceDir      string          // 面目录名（user→userapi 等，自动生成）
 }
 
-// faceDirs 面端口 → 面包目录名映射。
+// faceDirs 面端口 → 面壳目录名映射。
 var faceDirs = map[string]string{
 	"user":    "userapi",
 	"admin":   "adminapi",
@@ -30,7 +30,7 @@ var faceDirs = map[string]string{
 }
 
 // GenerateAPI 生成完整的API代码（新模块结构，spec §8）：
-// controller 落 modules/<m>/<face>/<domain>/（面包域子目录），
+// controller/router 落 modules/<m>/<face>/<domain>/（域目录），
 // service/request/response 落 modules/<m>/internal/service/<face>/<domain>/（能力包），
 // route 分组文件落 modules/<m>/<face>/<domain>.go（package <face>）。
 func GenerateAPI(info APIInfo) error {
@@ -75,20 +75,20 @@ func GenerateAPI(info APIInfo) error {
 
 	// 检查目录是否存在，如果存在则警告
 	if _, err := os.Stat(apiDir); !os.IsNotExist(err) {
-		fmt.Printf("警告: 面包域目录已存在: %s\n", relativePath(apiDir))
+		fmt.Printf("警告: 域目录已存在: %s\n", relativePath(apiDir))
 		fmt.Println("将覆盖现有文件...")
 	} else {
 		if err := os.MkdirAll(apiDir, 0755); err != nil {
-			return fmt.Errorf("创建面包域目录失败: %v", err)
+			return fmt.Errorf("创建域目录失败: %v", err)
 		}
-		fmt.Printf("创建面包域目录: %s\n", relativePath(apiDir))
+		fmt.Printf("创建域目录: %s\n", relativePath(apiDir))
 	}
 	if err := os.MkdirAll(svcDir, 0755); err != nil {
 		return fmt.Errorf("创建能力包目录失败: %v", err)
 	}
 	fmt.Printf("能力包目录: %s\n", relativePath(svcDir))
 
-	// 生成控制器文件（面包）
+	// 生成控制器文件（域目录）
 	controllerContent, err := generateController(info)
 	if err != nil {
 		return fmt.Errorf("生成控制器失败: %v", err)
@@ -132,17 +132,17 @@ func GenerateAPI(info APIInfo) error {
 	}
 	fmt.Printf("生成响应结构文件: %s\n", relativePath(responsePath))
 
-	// 生成路由分组文件（面包，package <face>）
+	// 生成路由分组文件（域包，package <domain>，导出 Register）
 	routeContent, err := generateRoute(info)
 	if err != nil {
 		return fmt.Errorf("生成路由文件失败: %v", err)
 	}
-	routePath := filepath.Join(projectRoot, "modules", info.Module, faceDir, info.Domain+".go")
+	routePath := filepath.Join(apiDir, "router.go")
 	if err := generateFile(routePath, routeContent); err != nil {
 		return err
 	}
 	fmt.Printf("生成路由文件: %s\n", relativePath(routePath))
-	fmt.Println("（请在面包 main.go 的 NOTE 锚处调用 register" + info.ModuleTitle + " 挂载分组）")
+	fmt.Println("（请在面壳 main.go 的 NOTE 锚处 import 并调用 " + info.Domain + ".Register 挂载分组）")
 
 	fmt.Println("✅ API代码生成完成！")
 

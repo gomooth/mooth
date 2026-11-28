@@ -1,11 +1,11 @@
 # gen-api - 生成 API 代码
 
 在既有领域模块的面内生成业务域代码（动宾命名：`gen` + `api`）。产物落
-quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V2`，spec §8）：
+quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V3`，spec §8）：
 
-- controller 落 `modules/<m>/<face>/<domain>/`（面包域子目录）
+- controller/router 落 `modules/<m>/<face>/<domain>/`（域目录，域内聚）
 - service/request/response 落 `modules/<m>/internal/service/<face>/<domain>/`（能力包）
-- 路由分组文件落 `modules/<m>/<face>/<domain>.go`（`register<Domain>` 面内私有函数）
+- 路由分组落 `modules/<m>/<face>/<domain>/router.go`（`package <domain>`，导出 `Register(gin.IRouter)`）
 
 ## 使用
 
@@ -33,7 +33,7 @@ mooth gen-api -c user -m order -d product -e read
 
 ### 面端口选择
 
-| 端口 | 面包 | 服务对象 |
+| 端口 | 面壳 | 服务对象 |
 |------|------|---------|
 | `user` | `userapi`（:8000） | 登录用户（JWT + 角色） |
 | `admin` | `adminapi`（:8001） | 管理后台（ToB 运营） |
@@ -52,9 +52,9 @@ mooth gen-api -c user -m order -d product -e read
 ```
 modules/order/
 ├── userapi/
-│   ├── product/
-│   │   └── controller.go        # Controller（薄：参数解析与响应封装）
-│   └── product.go               # registerProduct 路由分组（package userapi）
+│   └── product/                 # 域目录（域内聚）
+│       ├── router.go            # Register 路由分组（package product，导出）
+│       └── controller.go        # Controller（薄：参数解析与响应封装）
 └── internal/service/user/product/
     ├── service.go               # Service（能力包，导出）
     ├── request.go               # PaginateRequest / CreateRequest / ModifyRequest
@@ -63,15 +63,19 @@ modules/order/
 
 ## 路由挂载（手工一步）
 
-路由分组函数不会自动注入——在面包 `main.go` 的 `NOTE` 锚处手工调用：
+域 `Register` 不会自动注入——在面壳 `main.go` 的 `NOTE` 锚处 import + 调用：
 
 ```go
 // modules/order/userapi/main.go
+import "server-api/modules/order/userapi/product"
+
 func Register(router *gin.Engine) {
-	// NOTE: 受保护路由分组在此注册
-	registerProduct(router)
+	// NOTE: 域 Register 在此组合（import + 调用）
+	product.Register(router)
 }
 ```
+
+openapi 面新域须自行挂鉴权（`mw.Auth()`，`mw = modules/<m>/internal/middleware/openapi`——account 的先例；该包 mooth 不生成、R2 又禁跨模块 import account，新模块须参照 account 的实现自建）。
 
 ## 校验行为
 
