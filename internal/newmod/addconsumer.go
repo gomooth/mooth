@@ -27,7 +27,7 @@ func AddConsumer(opts AddConsumerOptions) error {
 		return err
 	}
 	if opts.Group != "" && engine != "kafka" {
-		return fmt.Errorf("--group 仅 kafka 引擎合法（当前引擎 %s）", engine)
+		return fmt.Errorf("--kafka-group 需 --engine kafka（当前引擎 %s）", engine)
 	}
 	if err := ValidateTopic(opts.Topic); err != nil {
 		return err

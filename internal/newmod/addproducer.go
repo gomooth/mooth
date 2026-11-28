@@ -2,10 +2,11 @@ package newmod
 
 import (
 	"fmt"
-	"go/format"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/anchor"
 )
 
 // anchorProducer producer.go 的发送函数追加锚（producer.go.tmpl 生成；新发送
@@ -107,28 +108,21 @@ func appendProducerFunc(path, module, topic, pascal string) error {
 	}
 
 	block := producerFuncBlock(module, topic, pascal)
-	lines := strings.Split(src, "\n")
-	if anchorIdx := anchorLineIndex(lines, anchorProducer); anchorIdx >= 0 {
-		blockLines := strings.Split(strings.TrimRight(block, "\n"), "\n")
-		out := make([]string, 0, len(lines)+len(blockLines)+2)
-		out = append(out, lines[:anchorIdx]...)
-		out = append(out, blockLines...)
-		out = append(out, "") // 块与锚行之间留一空行（gofmt 稳定）
-		out = append(out, lines[anchorIdx:]...)
-		src = strings.Join(out, "\n")
+	// producer 锚在则锚前插入；无锚手写文件——函数落文件尾（不破坏既有内容）
+	if out, ok := anchor.InsertBefore(src, block, anchorProducer); ok {
+		src = out
 	} else {
-		// 无锚手写文件：函数落文件尾（不破坏既有内容）
 		if !strings.HasSuffix(src, "\n") {
 			src += "\n"
 		}
 		src += block
 	}
 
-	formatted, err := format.Source([]byte(src))
+	formatted, err := anchor.Format(src)
 	if err != nil {
-		return fmt.Errorf("追加发送函数后 producer 语法非法（拒绝落盘）: %w\n--- 改写后 ---\n%s", err, src)
+		return fmt.Errorf("追加发送函数后 producer 语法非法（拒绝落盘）: %w", err)
 	}
-	return os.WriteFile(path, formatted, 0o644)
+	return os.WriteFile(path, []byte(formatted), 0o644)
 }
 
 // producerFuncBlock Publish<Pascal> 发送函数块（对齐 qst example 范本 PublishTest：

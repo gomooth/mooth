@@ -5,10 +5,11 @@ package newmod
 
 import (
 	"fmt"
-	"go/format"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/anchor"
 )
 
 // anchorTopic topics 词汇表的追加锚（topics.go.tmpl 生成；新 topic 常量插在锚行之前，
@@ -69,25 +70,21 @@ func AppendTopicConst(topicsPath, topic string) error {
 	block := fmt.Sprintf("// Topic%s %s topic（模块消息词汇表：消费与生产共享）。\n\nconst Topic%s = %q\n",
 		pascal, topic, pascal, topic)
 
-	lines := strings.Split(src, "\n")
-	if anchorLineIndex(lines, anchorTopic) >= 0 {
-		src, err = insertBeforeAnchor(src, block, anchorTopic)
-		if err != nil {
-			return err
-		}
+	// 词汇表锚在则锚前插入；手写词汇表可能无锚——常量落文件尾（不破坏既有内容）
+	if out, ok := anchor.InsertBefore(src, block, anchorTopic); ok {
+		src = out
 	} else {
-		// 手写词汇表可能无锚：常量落文件尾
 		if !strings.HasSuffix(src, "\n") {
 			src += "\n"
 		}
 		src += block
 	}
 
-	formatted, err := format.Source([]byte(src))
+	formatted, err := anchor.Format(src)
 	if err != nil {
-		return fmt.Errorf("追加 topic 常量后 topics 语法非法（拒绝落盘）: %w\n--- 改写后 ---\n%s", err, src)
+		return fmt.Errorf("追加 topic 常量后 topics 语法非法（拒绝落盘）: %w", err)
 	}
-	return os.WriteFile(topicsPath, formatted, 0o644)
+	return os.WriteFile(topicsPath, []byte(formatted), 0o644)
 }
 
 // EnsureCorePackage 模块 internal/core 包存在性守卫（topic 常量与任务/命令入口的
@@ -141,11 +138,11 @@ func patchModuleFile(path string, imports []string, block, mark string, anchors 
 		}
 	}
 
-	formatted, err := format.Source([]byte(src))
+	formatted, err := anchor.Format(src)
 	if err != nil {
-		return fmt.Errorf("补登记后模块装配文件语法非法（拒绝落盘）: %w\n--- 改写后 ---\n%s", err, src)
+		return fmt.Errorf("补登记后模块装配文件语法非法（拒绝落盘）: %w", err)
 	}
-	return os.WriteFile(path, formatted, 0o644)
+	return os.WriteFile(path, []byte(formatted), 0o644)
 }
 
 // containsMark 幂等标记匹配：标记两端为标识符字符时要求边界——防前缀误命中

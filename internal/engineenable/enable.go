@@ -2,11 +2,12 @@ package engineenable
 
 import (
 	"fmt"
-	"go/format"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/anchor"
 )
 
 // 锚点（跨仓契约，A2 定）——与 qst engines.go 现行锚文本逐字；消费锚在首个
@@ -44,8 +45,10 @@ func containsLineMark(src, mark string) bool {
 
 // InsertEngineBlocks 在 engines.go 源文本插引擎注册块（纯函数，落盘归 Enable）：
 // 消费块插消费锚前、生产块插生产锚前，import 行按 gomooth/mq 家族路径序落位。
-// 锚缺失报错（模板非 V2 或被手改——连带启用依赖锚点插入）；已含该引擎注册报错
-// （明确不重复）；结果经 gofmt（format.Source）校验并规范化后返回（语法破坏不返回）。
+// 锚查找与插入经 internal/anchor 共享原语（newmod 同源，防语义分叉）。锚缺失
+// 报错（模板非 V2 或被手改——连带启用依赖锚点插入）；已含该引擎注册报错
+// （明确不重复）；结果经 gofmt（anchor.Format）校验并规范化后返回（语法破坏
+// 不返回）。
 func InsertEngineBlocks(src, engine string) (string, error) {
 	if _, ok := Drivers[engine]; !ok {
 		return "", fmt.Errorf("引擎 %q 无注册块（可连带启用: kafka, httpsqs, rabbitmq；redis 为缺省已接线）", engine)
@@ -58,53 +61,24 @@ func InsertEngineBlocks(src, engine string) (string, error) {
 	}
 
 	var err error
-	src, err = insertBeforeAnchorLine(src, consumeBlocks[engine], anchorConsume)
-	if err != nil {
-		return "", err
+	src, ok := anchor.InsertBefore(src, consumeBlocks[engine], anchorConsume)
+	if !ok {
+		return "", fmt.Errorf("engines.go 无锚点 %q（模板非 V2 或被手改；连带启用依赖锚点插入，请恢复模板锚点或手工接线）", anchorConsume)
 	}
-	src, err = insertBeforeAnchorLine(src, produceBlocks[engine], anchorProduce)
-	if err != nil {
-		return "", err
+	src, ok = anchor.InsertBefore(src, produceBlocks[engine], anchorProduce)
+	if !ok {
+		return "", fmt.Errorf("engines.go 无锚点 %q（模板非 V2 或被手改；连带启用依赖锚点插入，请恢复模板锚点或手工接线）", anchorProduce)
 	}
 	src, err = insertEngineImport(src, engine)
 	if err != nil {
 		return "", err
 	}
 
-	formatted, err := format.Source([]byte(src))
+	formatted, err := anchor.Format(src)
 	if err != nil {
-		return "", fmt.Errorf("插 %s 注册块后 engines.go 语法非法（拒绝返回）: %w\n--- 改写后 ---\n%s", engine, err, src)
+		return "", fmt.Errorf("插 %s 注册块后 engines.go 语法非法（拒绝返回）: %w", engine, err)
 	}
-	return string(formatted), nil
-}
-
-// insertBeforeAnchorLine 锚行前插入块（行级 trimmed 前缀匹配锚——I1 先例：全文
-// 子串会被含锚文本的行误命中；锚缺失即报错）。块与锚行间留一空行、锚前既有空行
-// 保留——插入序向下积累，锚恒为已注册区末行（gofmt 稳定）。
-func insertBeforeAnchorLine(src, block, anchor string) (string, error) {
-	lines := strings.Split(src, "\n")
-	idx := anchorLineIndex(lines, anchor)
-	if idx < 0 {
-		return "", fmt.Errorf("engines.go 无锚点 %q（模板非 V2 或被手改；连带启用依赖锚点插入，请恢复模板锚点或手工接线）", anchor)
-	}
-	blockLines := strings.Split(strings.TrimRight(block, "\n"), "\n")
-	out := make([]string, 0, len(lines)+len(blockLines)+1)
-	out = append(out, lines[:idx]...)
-	out = append(out, blockLines...)
-	out = append(out, "")
-	out = append(out, lines[idx:]...)
-	return strings.Join(out, "\n"), nil
-}
-
-// anchorLineIndex 首个行级 trimmed 前缀匹配锚的行号（无匹配返回 -1；前缀匹配
-// 兼容锚行尾注，注释化的锚不以锚文本开头不误命中）。
-func anchorLineIndex(lines []string, anchor string) int {
-	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), anchor) {
-			return i
-		}
-	}
-	return -1
+	return formatted, nil
 }
 
 // insertEngineImport 在 import 块的 gomooth/mq 驱动家族中按 import 路径序插入

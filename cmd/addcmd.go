@@ -55,7 +55,7 @@ var addCmdCmd = &cobra.Command{
 		}
 		fmt.Printf("✅ 模块 %s 已追加一次性命令 %s（core 命令体与 Register 登记，清单不受影响）\n", opts.Module, opts.Name)
 		if skipped {
-			fmt.Printf("⚠️  注意：模块已有同名登记（本次跳过插入），新生成的 Run 函数未被接线——请核验既有登记的 Run 字段\n")
+			warnOrphanRegistration()
 		}
 	},
 }

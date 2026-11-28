@@ -2,8 +2,6 @@ package example_test
 
 import (
 	"context"
-	"log"
-	"os"
 	"testing"
 
 	"server-api/internal/registry"
@@ -15,15 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMain(m *testing.M) {
-	if err := testhelper.SetupTest(); err != nil {
-		log.Printf("skip example tests: setup failed: %v", err)
-		os.Exit(0)
-	}
-	code := m.Run()
-	testhelper.Cleanup()
-	os.Exit(code)
-}
+func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTest) }
 
 // TestCommandsRegisteredViaManifest 验证清单装配的命令链路（终审 Important #2：
 // 计划 Task 15 Step 3 的测试）。example-simple 经 registry 执行、

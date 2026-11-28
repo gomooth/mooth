@@ -58,7 +58,7 @@ spec 为 cron 调度表达式，非空即可（语法不强校验，运行期 cr
 		}
 		fmt.Printf("✅ 模块 %s 已追加定时任务 %s（core 任务函数与 Register 登记已就位，清单不受影响）\n", opts.Module, opts.Name)
 		if skipped {
-			fmt.Printf("⚠️  注意：模块已有同名登记（本次跳过插入），新生成的 Run 函数未被接线——请核验既有登记的 Run 字段\n")
+			warnOrphanRegistration()
 		}
 	},
 }
@@ -68,6 +68,14 @@ func init() {
 		"任务名（模块.动作，小写字母数字与点，如 demo.cleanup）")
 	addJobCmd.Flags().StringVar(&addJobSpec, "spec", "",
 		"cron 调度表达式（如 \"*/10 * * * *\"；非空即可，运行期兜底校验）")
+}
+
+// warnOrphanRegistration 孤儿登记警告（add-job/add-cmd 共用——收敛前两处
+// 逐字重复）：模块已有同名登记、本次跳过插入时，新生成的 Run 函数未被接线，
+// 需人工核验既有登记的 Run 字段（措辞与 docs/module-additions.md 的孤儿路径
+// 说明一致）。
+func warnOrphanRegistration() {
+	fmt.Printf("⚠️  注意：模块已有同名登记（本次跳过插入），新生成的 Run 函数未被接线——请核验既有登记的 Run 字段\n")
 }
 
 // promptForAddJob 交互式补齐模块（Select 扫 modules/ 目录）、任务名（Input）、

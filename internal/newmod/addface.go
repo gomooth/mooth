@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/anchor"
 )
 
 // 分 kind 登记锚点（module.go.tmpl 生成；对应 kind 的新登记插在锚行之前，GC 逐字）。
@@ -267,45 +269,20 @@ func appendImport(src, imp string) (string, error) {
 
 // insertBeforeAnchor 在登记锚行前插入块（B2 起分 kind 锚）。回退链：
 // 首命中的 kind 锚行前 → 旧单锚行前 → `func Register() {` 行后；都无则报错。
-// 锚匹配用行级 trimmed 前缀（I1 先例：全文子串会被含锚文本的行误命中）。
+// 锚查找与插入几何经 internal/anchor 共享原语（engineenable 同源，防语义分叉）。
 func insertBeforeAnchor(src, block string, anchors ...string) (string, error) {
+	if out, ok := anchor.InsertBefore(src, block, anchors...); ok {
+		return out, nil
+	}
+	if out, ok := anchor.InsertBefore(src, block, anchorLegacy); ok {
+		return out, nil
+	}
 	lines := strings.Split(src, "\n")
-	anchorIdx := anchorLineIndex(lines, anchors...)
-	if anchorIdx < 0 {
-		anchorIdx = anchorLineIndex(lines, anchorLegacy)
-	}
-	if anchorIdx < 0 {
-		for i, line := range lines {
-			if strings.HasPrefix(strings.TrimSpace(line), "func Register() {") {
-				anchorIdx = i + 1
-				break
-			}
-		}
-	}
-	if anchorIdx < 0 {
-		return "", fmt.Errorf("模块装配文件无登记锚点也无 Register 函数，无法插入登记（请手工登记后重跑 mooth 重生成清单）")
-	}
-
-	blockLines := strings.Split(strings.TrimRight(block, "\n"), "\n")
-	out := make([]string, 0, len(lines)+len(blockLines)+2)
-	out = append(out, lines[:anchorIdx]...)
-	out = append(out, blockLines...)
-	out = append(out, "") // 块与锚行之间留一空行（gofmt 稳定）
-	out = append(out, lines[anchorIdx:]...)
-	return strings.Join(out, "\n"), nil
-}
-
-// anchorLineIndex 首个行级 trimmed 前缀匹配任一锚的行号；无匹配返回 -1。
-// 前缀匹配兼容旧模板锚行的尾注（如「（保持释放链登记收尾）」）；
-// 注释化的锚（`// // NOTE: ...`）trimmed 后不以锚文本开头，不误命中。
-func anchorLineIndex(lines []string, anchors ...string) int {
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		for _, anchor := range anchors {
-			if strings.HasPrefix(trimmed, anchor) {
-				return i
-			}
+		if strings.HasPrefix(strings.TrimSpace(line), "func Register() {") {
+			// 块落 Register 函数体首（行后），几何与锚前插入同一
+			return anchor.InsertBeforeIndex(src, i+1, block), nil
 		}
 	}
-	return -1
+	return "", fmt.Errorf("模块装配文件无登记锚点也无 Register 函数，无法插入登记（请手工登记后重跑 mooth 重生成清单）")
 }

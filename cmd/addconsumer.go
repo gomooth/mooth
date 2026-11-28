@@ -13,9 +13,9 @@ import (
 )
 
 var (
-	addConsumerTopic  string
-	addConsumerEngine string
-	addConsumerGroup  string
+	addConsumerTopic      string
+	addConsumerEngine     string
+	addConsumerKafkaGroup string
 )
 
 var addConsumerCmd = &cobra.Command{
@@ -26,10 +26,11 @@ var addConsumerCmd = &cobra.Command{
 
 示例:
   mooth add-consumer demo --topic demo.events
-  mooth add-consumer order --topic order.created --engine kafka --group order-recorder
+  mooth add-consumer order --topic order.created --engine kafka --kafka-group order-recorder
 
 引擎合法值: redis(缺省), kafka, httpsqs, rabbitmq（非 redis 引擎自动连带启用模板仓
-接线：go get + engines.go 注册块 + go mod tidy + 配置段）；--group 仅 kafka 引擎合法。
+接线：go get + engines.go 注册块 + go mod tidy + 配置段）；--kafka-group 需
+--engine kafka（名即规则：该参数仅 kafka 有效）。
 topic 只能含小写字母数字与 . _ -（如 demo.events）。
 
 如果没有提供参数，将进入交互式模式询问参数。`,
@@ -51,9 +52,9 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 
 		// 廉价校验前移（终审 I-1）：引擎连带启用会改写模板仓四处（go get +
 		// engines.go 插块 + tidy + config 追加），全部参数先经校验——非法引擎名/
-		// topic 字符集/--group 非 kafka/模块不存在在任何接线写入之前被拒（含非
-		// qst 根目录时非法引擎名不再误导报「非模板仓根」）
-		if err := prevalidateAdd(module, addConsumerTopic, addConsumerEngine, addConsumerGroup); err != nil {
+		// topic 字符集/--kafka-group 配非 kafka 引擎/模块不存在在任何接线写入
+		// 之前被拒（含非 qst 根目录时非法引擎名不再误导报「非模板仓根」）
+		if err := prevalidateAdd(module, addConsumerTopic, addConsumerEngine, addConsumerKafkaGroup); err != nil {
 			fmt.Printf("❌ 参数校验失败: %v\n", err)
 			os.Exit(1)
 		}
@@ -69,7 +70,7 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 			Module: module,
 			Topic:  addConsumerTopic,
 			Engine: addConsumerEngine,
-			Group:  addConsumerGroup,
+			Group:  addConsumerKafkaGroup,
 		}
 		fmt.Printf("开始追加消费者:\n  模块: %s\n  topic: %s\n  引擎: %s\n", opts.Module, opts.Topic, engineSummary(opts.Engine))
 		if err := newmod.AddConsumer(opts); err != nil {
@@ -85,12 +86,12 @@ func init() {
 		"消费 topic（小写字母数字与 . _ -，如 demo.events）")
 	addConsumerCmd.Flags().StringVar(&addConsumerEngine, "engine", "",
 		"消费引擎: redis(缺省), kafka, httpsqs, rabbitmq（非 redis 时连带启用接线）")
-	addConsumerCmd.Flags().StringVar(&addConsumerGroup, "group", "",
-		"消费者组（仅 kafka 引擎合法）")
+	addConsumerCmd.Flags().StringVar(&addConsumerKafkaGroup, "kafka-group", "",
+		"kafka 消费者组（需 --engine kafka；名即规则——仅 kafka 有效）")
 }
 
 // promptForAddConsumer 交互式补齐模块（Select 扫 modules/ 目录）、引擎（Select，
-// redis 缺省）、topic（Input）；engine=kafka 且未给 group 时二次表单补 group。
+// redis 缺省）、topic（Input）；engine=kafka 且未给 kafka group 时二次表单补齐。
 func promptForAddConsumer(module *string) error {
 	var (
 		engine string
@@ -149,11 +150,11 @@ func promptForAddConsumer(module *string) error {
 		addConsumerEngine = engine
 	}
 
-	// kafka 时补 group（依赖引擎答案，二次表单）
-	if addConsumerEngine == "kafka" && addConsumerGroup == "" {
+	// kafka 时补 consumer group（依赖引擎答案，二次表单；仅此时询问）
+	if addConsumerEngine == "kafka" && addConsumerKafkaGroup == "" {
 		if err := huh.NewForm(huh.NewGroup(huh.NewInput().
 			Title("请输入 consumer group (kafka 消费组，可留空):").
-			Value(&addConsumerGroup))).Run(); err != nil {
+			Value(&addConsumerKafkaGroup))).Run(); err != nil {
 			return err
 		}
 	}
@@ -186,19 +187,20 @@ func engineSummary(engine string) string {
 // prevalidateAdd 廉价参数校验前移（终审 I-1，add-consumer/add-producer 共用）：
 // 引擎连带启用（ensureEngineEnabled）会改写模板仓四处（go get + engines.go 插块 +
 // go mod tidy + 两 config 追加），校验必须先行——非法引擎名/topic 字符集/
-// --group 非 kafka/模块不存在在任何接线写入之前被拒。校验逻辑复用而非复制：
-// 引擎与 topic 复用 newmod 导出的 ResolveEngine/ValidateTopic（与模块侧生成
-// AddConsumer/AddProducer 同源同错误口径）；--group 仅 kafka 与模块存在性在
-// newmod 侧为内联检查（无可导出函数），此处 cmd 层薄实现、错误措辞对齐。
-// producer 无 --group（传空）。校验顺序与 AddConsumer 一致（引擎→group→topic→
-// 模块），错误优先级不因前移而漂移。
-func prevalidateAdd(module, topic, engine, group string) error {
+// --kafka-group 配非 kafka 引擎/模块不存在在任何接线写入之前被拒。校验逻辑
+// 复用而非复制：引擎与 topic 复用 newmod 导出的 ResolveEngine/ValidateTopic
+// （与模块侧生成 AddConsumer/AddProducer 同源同错误口径）；--kafka-group 规则
+// （kafka-group 属 add-consumer）与模块存在性在 newmod 侧为内联检查（无可导出
+// 函数），此处 cmd 层薄实现、错误措辞对齐。producer 无 --kafka-group（传空）。
+// 校验顺序与 AddConsumer 一致（引擎→kafka-group→topic→模块），错误优先级
+// 不因前移而漂移。
+func prevalidateAdd(module, topic, engine, kafkaGroup string) error {
 	eng, err := newmod.ResolveEngine(engine)
 	if err != nil {
 		return err
 	}
-	if group != "" && eng != "kafka" {
-		return fmt.Errorf("--group 仅 kafka 引擎合法（当前引擎 %s）", eng)
+	if kafkaGroup != "" && eng != "kafka" {
+		return fmt.Errorf("--kafka-group 需 --engine kafka（当前引擎 %s）", eng)
 	}
 	if err := newmod.ValidateTopic(topic); err != nil {
 		return err

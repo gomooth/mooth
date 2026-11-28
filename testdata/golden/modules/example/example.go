@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"server-api/internal/global"
 	"server-api/internal/mqhelper"
 	"server-api/internal/registry"
 	"server-api/modules/account"
@@ -56,6 +57,9 @@ func Register() {
 	// NOTE: 新任务登记加在此处之前
 	// NOTE: 新命令登记加在此处之前
 	// NOTE: 新消费者登记加在此处之前
+
+	// 模块资源释放挂进 global 释放链（LIFO）
+	global.RegisterRelease(func(_ context.Context) error { return Release() })
 }
 
 // RunExample 定时任务入口（cron 包装由 crontab 运行器统一处理）。
@@ -72,5 +76,10 @@ func runCommon(ctx context.Context) error {
 	}
 
 	slog.DebugContext(ctx, "example job, only print")
+	return nil
+}
+
+// Release 释放模块资源（当前无模块级资源）。
+func Release() error {
 	return nil
 }

@@ -48,8 +48,8 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 		}
 
 		// 廉价校验前移（终审 I-1）：引擎连带启用会改写模板仓四处，全部参数先经
-		// 校验（生产端无 --group，传空）——非法引擎名/topic 字符集/模块不存在在
-		// 任何接线写入之前被拒
+		// 校验（生产端无 --kafka-group，传空）——非法引擎名/topic 字符集/模块
+		// 不存在在任何接线写入之前被拒
 		if err := prevalidateAdd(module, addProducerTopic, addProducerEngine, ""); err != nil {
 			fmt.Printf("❌ 参数校验失败: %v\n", err)
 			os.Exit(1)

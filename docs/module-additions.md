@@ -11,7 +11,7 @@
 
 ```bash
 mooth add-consumer demo --topic demo.events
-mooth add-consumer order --topic order.created --engine kafka --group order-recorder
+mooth add-consumer order --topic order.created --engine kafka --kafka-group order-recorder
 ```
 
 | 参数 | 说明 |
@@ -19,7 +19,7 @@ mooth add-consumer order --topic order.created --engine kafka --group order-reco
 | `<module>` | 目标模块名（`modules/` 下已存在） |
 | `--topic` | 消费 topic：小写字母数字与 `. _ -`（如 `demo.events`） |
 | `--engine` | 消费引擎：`redis`（缺省）/ `kafka` / `httpsqs` / `rabbitmq` |
-| `--group` | 消费者组（仅 kafka 引擎合法） |
+| `--kafka-group` | kafka 消费者组（需 `--engine kafka`——名即规则，仅 kafka 有效） |
 
 生成物：面 `consumer/<topic_snake>.go` 引擎无关 handler、`internal/core` 词汇表
 topic 常量（已存在复用）、模块根 `Register()` 的 `RegisterConsumer` 登记
@@ -29,8 +29,8 @@ topic 常量（已存在复用）、模块根 `Register()` 的 `RegisterConsumer
 `go get <mq-驱动仓>@固定版本` + `internal/server/queuer/engines.go` 注册块（消费与
 生产两块，锚点插入）+ `go mod tidy` + `storage/config/config{.example,}.toml`
 配置段。只接线不切引擎——`[consumer].engine` / `[producer].engine` 为部署决策，
-需自行修改。参数校验（引擎名 / topic 字符集 / group 规则 / 模块存在）先于接线
-执行——非法参数不会改写模板仓。
+需自行修改。参数校验（引擎名 / topic 字符集 / kafka-group 规则 / 模块存在）先于
+接线执行——非法参数不会改写模板仓。
 
 幂等语义：handler 文件已存在即报错拒绝（不覆盖）；模块文件已引用
 `core.Topic<Pascal>` 则跳过登记插入（不重复）。
@@ -42,7 +42,7 @@ mooth add-producer demo --topic demo.events
 mooth add-producer order --topic order.created --engine kafka
 ```
 
-参数同 add-consumer（无 `--group`）。生成物：`internal/core/producer.go` 薄发送
+参数同 add-consumer（无 `--kafka-group`）。生成物：`internal/core/producer.go` 薄发送
 函数（`Publish<Pascal>(ctx, data)`）与词汇表 topic 常量（已存在复用）。生产端无
 Register 登记——引擎选择归 `[producer]` 配置（显式必填）。`--engine` 连带启用同上
 （含校验前移）。

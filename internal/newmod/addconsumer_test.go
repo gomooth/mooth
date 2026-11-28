@@ -236,7 +236,7 @@ func TestAddConsumerInvalidEngine(t *testing.T) {
 	}
 }
 
-// TestAddConsumerGroupNonKafka --group 仅 kafka 引擎合法。
+// TestAddConsumerGroupNonKafka --kafka-group 需 --engine kafka。
 func TestAddConsumerGroupNonKafka(t *testing.T) {
 	err := AddConsumer(AddConsumerOptions{Module: "demo", Topic: "demo.events", Engine: "redis", Group: "g", ModulesDir: t.TempDir()})
 	if err == nil || !strings.Contains(err.Error(), "kafka") {
