@@ -9,12 +9,11 @@ import (
 	"fmt"
 	"log/slog"
 
+	"server-api/internal/mqhelper"
 	"server-api/internal/registry"
 	"server-api/modules/account"
 	"server-api/modules/example/consumer"
 	"server-api/modules/example/internal/core"
-
-	"github.com/gomooth/mq"
 )
 
 // Register 装配入口：登记本模块的任务/命令/消费者（由 modules/modules.go 清单调用）。
@@ -50,7 +49,7 @@ func Register() {
 	registry.RegisterConsumer(registry.Consumer{
 		Engine: "redis",
 		Topic:  core.TopicTest,
-		Handle: bridgeHandler(consumer.TestHandler),
+		Handle: mqhelper.BridgeHandler(consumer.TestHandler),
 	})
 
 	// NOTE: 新面登记加在此处之前
@@ -74,11 +73,4 @@ func runCommon(ctx context.Context) error {
 
 	slog.DebugContext(ctx, "example job, only print")
 	return nil
-}
-
-// bridgeHandler 将 mq.IHandler 适配为 registry 的归一化 Handle 签名。
-func bridgeHandler(h mq.IHandler) func(ctx context.Context, topic string, payload []byte) error {
-	return func(ctx context.Context, topic string, payload []byte) error {
-		return h.Handle(ctx, mq.Message{Data: payload, Queue: topic})
-	}
 }

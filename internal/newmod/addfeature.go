@@ -115,8 +115,9 @@ func ResolveEngine(engine string) (string, error) {
 // patchModuleFile 模块根 <name>.go 的通用登记补丁（add-face 自 B3 起与 add-consumer
 // 等增量命令共用）：import 行级补齐（hasImportLine/appendImport）→ 登记块插锚行前
 // （insertBeforeAnchor 回退链；mark 已在则跳过，边界匹配防前缀误命中）→
-// bridgeHandler 按需追加 → gofmt 校验落盘（语法破坏即报错，不落盘）。
-func patchModuleFile(path string, imports []string, block, mark string, anchors []string, withBridge bool) error {
+// gofmt 校验落盘（语法破坏即报错，不落盘）。consumer 登记的 Handle 经
+// mqhelper.BridgeHandler 平台适配器（qst internal/mqhelper），模块不自带桥。
+func patchModuleFile(path string, imports []string, block, mark string, anchors []string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("读模块装配文件失败: %w", err)
@@ -138,10 +139,6 @@ func patchModuleFile(path string, imports []string, block, mark string, anchors 
 		if err != nil {
 			return err
 		}
-	}
-
-	if withBridge && !strings.Contains(src, "func bridgeHandler(") {
-		src += "\n" + bridgeHandlerSrc
 	}
 
 	formatted, err := format.Source([]byte(src))

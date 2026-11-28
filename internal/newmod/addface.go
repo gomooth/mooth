@@ -78,7 +78,7 @@ func AddFace(opts AddFaceOptions) error {
 		}
 	}
 
-	// 2. 模块根 Register 追加登记（import + 登记块 + consumer 的 bridgeHandler）
+	// 2. 模块根 Register 追加登记（import + 登记块）
 	if err := patchModuleRegister(root, ctx, opts.Face); err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func faceDirName(face Face) string {
 }
 
 // patchModuleRegister 在模块根 <name>.go 追加面登记：import 块尾插 import、
-// 分 kind 锚行前插登记块（回退链见 insertBeforeAnchor）；consumer 面补 bridgeHandler。
+// 分 kind 锚行前插登记块（回退链见 insertBeforeAnchor）。
 // 改写后经 gofmt 校验（语法破坏即报错，不落盘）。B3 起通用补丁引擎沉淀于
 // patchModuleFile（addfeature.go，与 add-consumer 等增量命令共用）。
 func patchModuleRegister(root string, ctx renderCtx, face Face) error {
@@ -126,7 +126,6 @@ func patchModuleRegister(root string, ctx renderCtx, face Face) error {
 		faceRegisterBlock(ctx, face),
 		blockRegisterMark(face, ctx),
 		faceAnchors(face),
-		face == FaceConsumer,
 	)
 }
 
@@ -161,7 +160,7 @@ func faceImports(ctx renderCtx, face Face) []string {
 			"context",
 			ctx.ModuleImportPath("consumer"),
 			ctx.ModuleImportPath("internal/core"),
-			"github.com/gomooth/mq",
+			"server-api/internal/mqhelper",
 		)
 	}
 	if info, ok := httpFaces[face]; ok {
@@ -203,7 +202,7 @@ func faceRegisterBlock(ctx renderCtx, face Face) string {
 		sb.WriteString("\tregistry.RegisterConsumer(registry.Consumer{\n")
 		sb.WriteString("\t\tEngine: \"redis\",\n")
 		fmt.Fprintf(&sb, "\t\tTopic:  core.Topic%s,\n", ctx.Title)
-		fmt.Fprintf(&sb, "\t\tHandle: bridgeHandler(consumer.%sHandler),\n", ctx.Title)
+		fmt.Fprintf(&sb, "\t\tHandle: mqhelper.BridgeHandler(consumer.%sHandler),\n", ctx.Title)
 		sb.WriteString("\t})\n\n")
 	}
 	return sb.String()
@@ -223,15 +222,6 @@ func blockRegisterMark(face Face, ctx renderCtx) string {
 	}
 	return ""
 }
-
-// bridgeHandlerSrc consumer 面的适配器函数源码（module.go.tmpl 同款）。
-const bridgeHandlerSrc = `// bridgeHandler 将 mq.IHandler 适配为 registry 的归一化 Handle 签名。
-func bridgeHandler(h mq.IHandler) func(ctx context.Context, topic string, payload []byte) error {
-	return func(ctx context.Context, topic string, payload []byte) error {
-		return h.Handle(ctx, mq.Message{Data: payload, Queue: topic})
-	}
-}
-`
 
 // hasImportLine 行级 import 判断：非注释、trim 后恰为带引号的 import 路径
 // （I1：全文子串会被注释里的路径误命中，导致真实 import 追加被跳过）。

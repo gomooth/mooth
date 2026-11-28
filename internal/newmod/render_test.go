@@ -89,7 +89,7 @@ func TestRenderFaceComposition(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Topic:  core.TopicDemo,",
-		"Handle: bridgeHandler(consumer.DemoHandler),",
+		"Handle: mqhelper.BridgeHandler(consumer.DemoHandler),",
 		"// NOTE: 新面登记加在此处之前",
 		"// NOTE: 新任务登记加在此处之前",
 		"// NOTE: 新命令登记加在此处之前",

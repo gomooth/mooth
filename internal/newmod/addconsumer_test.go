@@ -20,8 +20,8 @@ func renderConsumerBaseForTest(t *testing.T, dir string) {
 // TestAddConsumer happy path（redis 缺省引擎、consumer 面单基座）：
 // 产 consumer/<snake>.go 处理器（含 <Pascal>Handler）；topics.go 锚前追加
 // Topic<Pascal> 常量（既有常量与锚保留）；Register 登记块（Engine/Topic:
-// core.Topic<Pascal>/Handle: bridgeHandler(consumer.<Pascal>Handler)）插
-// 分 kind 锚行之前，imports 与 bridgeHandler 补齐。
+// core.Topic<Pascal>/Handle: mqhelper.BridgeHandler(consumer.<Pascal>Handler)）插
+// 分 kind 锚行之前，imports 补齐（mqhelper 平台适配器，模块不自带桥）。
 func TestAddConsumer(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -65,7 +65,7 @@ func TestAddConsumer(t *testing.T) {
 	for _, want := range []string{
 		`Engine: "redis",`,
 		"Topic:  core.TopicDemoEvents,",
-		"Handle: bridgeHandler(consumer.DemoEventsHandler),",
+		"Handle: mqhelper.BridgeHandler(consumer.DemoEventsHandler),",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("Register 登记应含 %q:\n%s", want, src)
@@ -74,11 +74,11 @@ func TestAddConsumer(t *testing.T) {
 	if got := strings.Count(src, "registry.RegisterConsumer("); got != 2 {
 		t.Errorf("consumer 登记应恰有 2 处（面示例+追加），实际 %d 处:\n%s", got, src)
 	}
-	if !strings.Contains(src, "func bridgeHandler(") {
-		t.Errorf("bridgeHandler 适配器应存在:\n%s", src)
+	if strings.Contains(src, "func bridgeHandler(") {
+		t.Errorf("模块不得自带局部 bridgeHandler（已上收 mqhelper 平台适配器）:\n%s", src)
 	}
-	if !strings.Contains(src, `"server-api/modules/demo/consumer"`) || !strings.Contains(src, `"github.com/gomooth/mq"`) {
-		t.Errorf("应补齐 consumer 与 mq import:\n%s", src)
+	if !strings.Contains(src, `"server-api/modules/demo/consumer"`) || !strings.Contains(src, `"server-api/internal/mqhelper"`) {
+		t.Errorf("应补齐 consumer 与 mqhelper import:\n%s", src)
 	}
 	// 追加登记应插在消费者分 kind 锚行之前
 	if strings.Index(src, "core.TopicDemoEvents") > strings.Index(src, "// NOTE: 新消费者登记加在此处之前") {
@@ -124,7 +124,7 @@ func TestAddConsumerKafkaGroup(t *testing.T) {
 		`Engine: "kafka",`,
 		"Topic:  core.TopicOrderCreated,",
 		`Group:  "order-recorder",`,
-		"Handle: bridgeHandler(consumer.OrderCreatedHandler),",
+		"Handle: mqhelper.BridgeHandler(consumer.OrderCreatedHandler),",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("kafka 登记应含 %q:\n%s", want, src)
@@ -134,7 +134,7 @@ func TestAddConsumerKafkaGroup(t *testing.T) {
 
 // TestAddConsumerIdempotent 幂等：二次执行零新增——处理器文件已存在即拒绝（模块
 // 装配文件零改动）；处理器被手删后重跑，登记以 core.Topic<Pascal> 引用为标记跳过
-// 插入（不重复登记、不重复常量、不重复 bridgeHandler）。
+// 插入（不重复登记、不重复常量）。
 func TestAddConsumerIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -183,8 +183,8 @@ func TestAddConsumerIdempotent(t *testing.T) {
 	if got := strings.Count(src, "registry.RegisterConsumer("); got != 2 {
 		t.Errorf("consumer 登记应恰 2 处，实际 %d 处:\n%s", got, src)
 	}
-	if got := strings.Count(src, "func bridgeHandler("); got != 1 {
-		t.Errorf("bridgeHandler 应恰 1 处，实际 %d 处:\n%s", got, src)
+	if got := strings.Count(src, "func bridgeHandler("); got != 0 {
+		t.Errorf("模块不应再含局部 bridgeHandler，实际 %d 处:\n%s", got, src)
 	}
 	topics, err := os.ReadFile(filepath.Join(dir, "demo", "internal", "core", "topics.go"))
 	if err != nil {
@@ -323,8 +323,8 @@ func TestAddConsumerConsecutiveSeparatorTopic(t *testing.T) {
 }
 
 // TestAddConsumerFreshTopics 基座无 consumer 面（topics.go 不存在）：经 topics.go.tmpl
-// 建骨架（模块演示常量 + topic 锚）后追加新常量；登记块、bridgeHandler 与 imports
-// （mq/consumer 一并新补）齐备。
+// 建骨架（模块演示常量 + topic 锚）后追加新常量；登记块与 imports
+// （mqhelper/consumer 一并新补）齐备。
 func TestAddConsumerFreshTopics(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -361,10 +361,9 @@ func TestAddConsumerFreshTopics(t *testing.T) {
 	src := string(module)
 	for _, want := range []string{
 		"Topic:  core.TopicDemoEvents,",
-		"Handle: bridgeHandler(consumer.DemoEventsHandler),",
-		"func bridgeHandler(",
+		"Handle: mqhelper.BridgeHandler(consumer.DemoEventsHandler),",
 		`"server-api/modules/demo/consumer"`,
-		`"github.com/gomooth/mq"`,
+		`"server-api/internal/mqhelper"`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("模块装配文件应含 %q:\n%s", want, src)
@@ -544,7 +543,7 @@ var goldenAddConsumerDir = filepath.Join("..", "..", "testdata", "golden", "addc
 
 // TestAddConsumerGolden 三场景对拍生成物（先例：TestRenderGolden）：
 // redis——consumer 面单基座追加（常量锚前追加路径）；kafka——group 登记形态；
-// fresh——job 面单基座（topics.go 经模板新建 + bridgeHandler/imports 新补路径）。
+// fresh——job 面单基座（topics.go 经模板新建 + mqhelper/consumer imports 新补路径）。
 func TestAddConsumerGolden(t *testing.T) {
 	cases := []struct {
 		name  string

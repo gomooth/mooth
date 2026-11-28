@@ -108,8 +108,8 @@ func TestAddFaceHTTPFace(t *testing.T) {
 }
 
 // TestAddFaceConsumer 补 consumer 面（B2 新形态）：consumer/<name>.go 处理器 +
-// internal/core/topics.go 词汇表 + Register 登记（Topic 引 core.Topic<Title>）+
-// bridgeHandler 适配器 + import。
+// internal/core/topics.go 词汇表 + Register 登记（Topic 引 core.Topic<Title>、
+// Handle 经 mqhelper.BridgeHandler 平台适配器）+ import。
 func TestAddFaceConsumer(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -153,14 +153,14 @@ func TestAddFaceConsumer(t *testing.T) {
 	if !strings.Contains(src, "Topic:  core.TopicDemo,") {
 		t.Errorf("consumer 登记应引用 core.TopicDemo:\n%s", src)
 	}
-	if !strings.Contains(src, "bridgeHandler(consumer.DemoHandler)") {
+	if !strings.Contains(src, "mqhelper.BridgeHandler(consumer.DemoHandler)") {
 		t.Errorf("consumer 登记应引用 handler:\n%s", src)
 	}
-	if !strings.Contains(src, "func bridgeHandler(") {
-		t.Errorf("bridgeHandler 适配器应追加:\n%s", src)
+	if strings.Contains(src, "func bridgeHandler(") {
+		t.Errorf("模块不得自带局部 bridgeHandler（已上收 mqhelper 平台适配器）:\n%s", src)
 	}
-	if !strings.Contains(src, "\"server-api/modules/demo/consumer\"") || !strings.Contains(src, "\"github.com/gomooth/mq\"") || !strings.Contains(src, "\"server-api/modules/demo/internal/core\"") {
-		t.Errorf("应追加 consumer、core 与 mq import:\n%s", src)
+	if !strings.Contains(src, "\"server-api/modules/demo/consumer\"") || !strings.Contains(src, "\"server-api/internal/mqhelper\"") || !strings.Contains(src, "\"server-api/modules/demo/internal/core\"") {
+		t.Errorf("应追加 consumer、core 与 mqhelper import:\n%s", src)
 	}
 	// consumer 登记应插在分 kind 锚行之前（registerMigration 之前、释放链收尾语义）
 	if strings.Index(src, "registry.RegisterConsumer(") > strings.Index(src, "// NOTE: 新消费者登记加在此处之前") {

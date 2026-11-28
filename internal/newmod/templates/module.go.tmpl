@@ -9,6 +9,9 @@ import (
 {{- end}}
 
 	"server-api/internal/global"
+{{- if .HasConsumer}}
+	"server-api/internal/mqhelper"
+{{- end}}
 	"server-api/internal/registry"
 {{- if or .HasJob .HasConsumer}}
 	"server-api/modules/{{.Name}}/internal/core"
@@ -18,8 +21,6 @@ import (
 {{- end}}
 {{- if .HasConsumer}}
 	"server-api/modules/{{.Name}}/consumer"
-
-	"github.com/gomooth/mq"
 {{- end}}
 )
 
@@ -54,7 +55,7 @@ func Register() {
 	registry.RegisterConsumer(registry.Consumer{
 		Engine: "redis",
 		Topic:  core.Topic{{$.Title}},
-		Handle: bridgeHandler(consumer.{{$.Title}}Handler),
+		Handle: mqhelper.BridgeHandler(consumer.{{$.Title}}Handler),
 	})
 {{- end}}
 
@@ -73,12 +74,3 @@ func Register() {
 func Release() error {
 	return nil
 }
-{{- if .HasConsumer}}
-
-// bridgeHandler 将 mq.IHandler 适配为 registry 的归一化 Handle 签名。
-func bridgeHandler(h mq.IHandler) func(ctx context.Context, topic string, payload []byte) error {
-	return func(ctx context.Context, topic string, payload []byte) error {
-		return h.Handle(ctx, mq.Message{Data: payload, Queue: topic})
-	}
-}
-{{- end}}

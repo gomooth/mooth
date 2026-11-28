@@ -82,7 +82,6 @@ func AddJob(opts AddJobOptions) (skippedRegistration bool, err error) {
 		block,
 		mark,
 		[]string{anchorJob},
-		false,
 	)
 	return skippedRegistration, err
 }

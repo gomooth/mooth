@@ -19,8 +19,8 @@ type AddConsumerOptions struct {
 // AddConsumer 给既有模块追加一个消费者（topic 级，B3）：产 consumer/<snake>.go
 // 引擎无关处理器（consumer_topic.go.tmpl，已存在报错不覆盖）；topics.go 不存在时
 // 经 topics.go.tmpl 建骨架，常量经 AppendTopicConst 锚前追加（幂等）；Register 登记块
-// 插消费者分 kind 锚前（insertBeforeAnchor 回退链），imports 与 bridgeHandler 复用
-// add-face 补丁机制；登记以 core.Topic<Pascal> 引用为标记幂等。全程 gofmt 校验。
+// 插消费者分 kind 锚前（insertBeforeAnchor 回退链），imports 复用 add-face 补丁机制；
+// 登记以 core.Topic<Pascal> 引用为标记幂等。全程 gofmt 校验。
 func AddConsumer(opts AddConsumerOptions) error {
 	engine, err := ResolveEngine(opts.Engine)
 	if err != nil {
@@ -77,14 +77,13 @@ func AddConsumer(opts AddConsumerOptions) error {
 		return err
 	}
 
-	// 4. Register 登记（imports + 块 + bridgeHandler；core.Topic<Pascal> 引用已在则跳过插入）
+	// 4. Register 登记（imports + 块；core.Topic<Pascal> 引用已在则跳过插入）
 	block := consumerRegisterBlock(opts.Topic, engine, opts.Group, pascal)
 	return patchModuleFile(filepath.Join(root, opts.Module+".go"),
 		faceImports(modCtx, FaceConsumer),
 		block,
 		"core.Topic"+pascal,
 		[]string{anchorConsumer},
-		true,
 	)
 }
 
@@ -103,7 +102,7 @@ func consumerRegisterBlock(topic, engine, group, pascal string) string {
 	if group != "" {
 		fmt.Fprintf(&sb, "\t\tGroup:  %q,\n", group)
 	}
-	fmt.Fprintf(&sb, "\t\tHandle: bridgeHandler(consumer.%sHandler),\n", pascal)
+	fmt.Fprintf(&sb, "\t\tHandle: mqhelper.BridgeHandler(consumer.%sHandler),\n", pascal)
 	sb.WriteString("\t})\n\n")
 	return sb.String()
 }

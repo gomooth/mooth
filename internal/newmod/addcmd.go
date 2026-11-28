@@ -81,7 +81,6 @@ func AddCmd(opts AddCmdOptions) (skippedRegistration bool, err error) {
 		block,
 		mark,
 		[]string{anchorCmd},
-		false,
 	)
 	return skippedRegistration, err
 }
