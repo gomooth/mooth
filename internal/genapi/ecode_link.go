@@ -1,0 +1,129 @@
+package genapi
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"golang.org/x/tools/imports"
+)
+
+// ecodeNewCodeRe ecode 文件中 xcode 构造调用的字面量码号（NewWithMessage 与
+// NewWithHTTPStatus 首参即码——account vars.go 先例；非字面量（变量间接）不匹配）。
+var ecodeNewCodeRe = regexp.MustCompile(`(?:NewWithMessage|NewWithHTTPStatus)\(\s*(\d+)`)
+
+// ecodeNoteAnchor ecode.go 的 NOTE 锚（newmod ecode.go.tmpl 产物自带；
+// 新码插在锚之后——与模块内各注册函数 NOTE 锚同语义）。
+const ecodeNoteAnchor = "// NOTE: 模块业务错误码"
+
+// appendDomainEcode gen-api ecode 联动之码侧（spec §5.2）：在模块
+// modules/<m>/internal/ecode/ecode.go 的 NOTE 锚后追加域 NotFound 码，
+// 返回该码号（langs 词条插入消费）。
+//
+// 码表与幂等扫描覆盖 internal/ecode/*.go 全目录（与 archtest 词条守护同口径
+// ——终审 Minor #4 修复：旁文件加码时码号分配同样看全）；追加只落主文件
+// ecode.go。
+//
+// 幂等：目录内任一文件的非注释行含 <title>NotFound 标识符即零改动——同行可提
+// 字面量码号则返回之（覆盖场景重跑安全）；非字面量形态（变量间接等）报错指路，
+// 绝不追加重复声明。锚缺失 / 主文件缺失 / 码表无字面量均报错指路，绝不猜——与
+// ecode 号段分配同一哲学。改写经 imports.Process（goimports 口径，
+// mount.go 同款）规范化后落盘，失败拒写。
+func appendDomainEcode(projectRoot, module, title string) (int, error) {
+	path := filepath.Join(projectRoot, "modules", module, "internal", "ecode", "ecode.go")
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return 0, fmt.Errorf("读取 %s 失败（new-module 产物应含 ecode.go；手删过的模块请手工补建或手工加码）: %w", path, err)
+	}
+	orig := string(src)
+
+	// 全目录扫描：internal/ecode/*.go 的代码行（主文件在前，旁文件按名序）
+	files, err := filepath.Glob(filepath.Join(filepath.Dir(path), "*.go"))
+	if err != nil {
+		return 0, fmt.Errorf("扫描 %s 失败: %w", filepath.Dir(path), err)
+	}
+	var codeLines []string
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return 0, fmt.Errorf("读取 %s 失败: %w", f, err)
+		}
+		codeLines = append(codeLines, splitCodeLines(string(data))...)
+	}
+
+	// 幂等检测（标识符存在性先行，与码号提取分两步——终审 Important #1）：
+	// 非注释行含 <title>NotFound 即视为已存在（跳注释行，containsMountedLine
+	// 同款判据——防注释示例误报）；已存在且同行可提字面量码号 → 返回既有码号；
+	// 已存在但提不出（变量间接/无同行构造）→ 报错指路，绝不追加重复声明后报成功
+	for _, line := range codeLines {
+		if !containsIdent(line, title+"NotFound") {
+			continue
+		}
+		m := ecodeNewCodeRe.FindStringSubmatch(line)
+		if m == nil {
+			return 0, fmt.Errorf("%s 已存在但为非字面量形态（无法提取码号联动词条），拒绝追加；请保持 xcode.NewWithMessage(N, ...) 字面量形态后重跑，或手工登记模块 langs/ 词条", title+"NotFound")
+		}
+		code, err := strconv.Atoi(m[1])
+		if err != nil {
+			return 0, fmt.Errorf("%s 已存在但码号解析失败（请保持 NewWithMessage(N, ...) 字面量形态）: %w", title+"NotFound", err)
+		}
+		fmt.Printf("ecode 已含 %s（%d），跳过追加: %s\n", title+"NotFound", code, relativePath(path))
+		return code, nil
+	}
+
+	// 码号分配：扫全目录非注释行字面量码取 max+1（不猜号段，从现状推导）
+	maxCode := 0
+	for _, line := range codeLines {
+		if m := ecodeNewCodeRe.FindStringSubmatch(line); m != nil {
+			if c, err := strconv.Atoi(m[1]); err == nil && c > maxCode {
+				maxCode = c
+			}
+		}
+	}
+	if maxCode == 0 {
+		return 0, fmt.Errorf("%s 无字面量错误码（xcode.NewWithMessage(N, ...) 形态），无法推导下一码号（不猜）；请手工在 NOTE 锚后加 %s 码后再重跑", filepath.Dir(path), title+"NotFound")
+	}
+	next := maxCode + 1
+
+	// 锚点插入：NOTE 锚后（insertAfterNoteBlock 复用，锚缺失报错指路）
+	block := fmt.Sprintf("\tvar %sNotFound = xcode.NewWithMessage(%d, %q)", title, next, "记录不存在")
+	mounted, ok := insertAfterNoteBlock(orig, block, ecodeNoteAnchor)
+	if !ok {
+		// 报错示例去掉块缩进（\t 是锚后插入的函数体级缩进先例，顶层声明本身无缩进）
+		return 0, fmt.Errorf("%s 缺少锚 %q，须手工加码（在锚注释后加 %s，并同步登记模块 langs/ 词条后再重跑）",
+			path, ecodeNoteAnchor, strings.TrimLeft(block, "\t"))
+	}
+
+	// goimports 规范化：改写的可能是用户手改过的既有文件（mount.go 同款正则）
+	processed, err := imports.Process(path, []byte(mounted), nil)
+	if err != nil {
+		return 0, fmt.Errorf("%s 改写后规范化失败（校验拒写，未落盘）: %w", path, err)
+	}
+	if err := os.WriteFile(path, processed, 0o644); err != nil {
+		return 0, fmt.Errorf("写入 %s 失败: %w", path, err)
+	}
+	fmt.Printf("ecode 已追加 %s（%d）: %s\n", title+"NotFound", next, relativePath(path))
+	return next, nil
+}
+
+// splitCodeLines 按行拆分，剔除空行与注释行（码表与幂等扫描只认代码行）。
+func splitCodeLines(src string) []string {
+	var lines []string
+	for _, line := range strings.Split(src, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// containsIdent 行内含标识符（轻量包含即可——幂等判据是防重复追加，
+// 注释行已剔除，误报面仅剩字符串字面量，可忽略）。
+func containsIdent(line, ident string) bool {
+	return strings.Contains(line, ident)
+}

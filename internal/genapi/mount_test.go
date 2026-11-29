@@ -78,6 +78,8 @@ func setupMountProjectAt(t *testing.T, shellContent, faceDir string) string {
 	if err := os.MkdirAll(filepath.Join(root, "modules", "order", faceDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// D 波：GenerateAPI 的 ecode/langs 联动要求模块资产在位（new-module 产物形态）
+	seedEcodeAndLangs(t, root, "order")
 	if shellContent != "" {
 		if err := os.WriteFile(filepath.Join(root, "modules", "order", faceDir, "main.go"), []byte(shellContent), 0o644); err != nil {
 			t.Fatal(err)

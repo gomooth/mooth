@@ -1,7 +1,7 @@
 # new-module / add-face / 模块生命周期命令文档
 
 给 [quick-server-template](https://github.com/gomooth/quick-server-template)（领域模块化单体结构，
-`TEMPLATE_LAYOUT_V4`）生成领域模块与模块内资产，以及模块退役与装配清单修复。
+`TEMPLATE_LAYOUT_V5`）生成领域模块与模块内资产，以及模块退役与装配清单修复。
 
 ## V3→V4
 
@@ -87,6 +87,10 @@ mooth new-module approval --faces user,admin,job --ecode-start 7
 - consumer 面：`consumer/` 面根包平铺（引擎无关的处理器声明）
 - `internal/{core,model,dao,cache,attr,filter,ecode}`：模块私有资产
 - `langs/`（zh-CN/en-US）与 `README.md`（首部 `ecode: Nxxx` 号段声明）
+- `<模块>_test.go`：纯单测范本（RegisterAll 幂等 + Facade 单例；job 面断言骨架
+  命令、consumer 面断言登记项）。**write-once 语义**：`add-face`/`add-consumer`
+  不回写本文件——它是「教形态」的范本而非装配守护，克隆者在文件上手写扩展；
+  面增量后对应断言不自动出现属预期（装配完整性由清单与 archtest 兜底）
 - 重生成后的 `modules/modules.go`
 
 ### 号段自动分配
@@ -150,7 +154,7 @@ mooth regen-manifest
 
 ## 模板仓侧配套
 
-- 版本配套见模板仓 README「所需 mooth 版本」（`TEMPLATE_LAYOUT_V4`，两仓同步发版）
+- 版本配套见模板仓 README「所需 mooth 版本」（`TEMPLATE_LAYOUT_V5`，两仓同步发版）
 - 生成物必须过模板仓守护测试（`go test ./internal/archtest/`）——两仓漂移的兜底红线
 
 ## 与 gen-api / gen-repo 的衔接

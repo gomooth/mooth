@@ -26,6 +26,7 @@ func TestGenerateAPIProductsFormatted(t *testing.T) {
 
 	// 预建目标模块树 + 面壳（模块存在性与面壳存在性校验要求）
 	writeFreshShell(t, root, "order", "userapi")
+	seedEcodeAndLangs(t, root, "order")
 
 	info := APIInfo{
 		Port:        "user",
@@ -93,6 +94,7 @@ func TestGenerateAPIServiceImportConditional(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeFreshShell(t, root, "order", "userapi")
+		seedEcodeAndLangs(t, root, "order")
 		if err := GenerateAPI(info); err != nil {
 			t.Fatalf("GenerateAPI 失败: %v", err)
 		}
@@ -151,6 +153,7 @@ func TestGenerateAPIPresetsImportUsage(t *testing.T) {
 			}
 			defer os.Chdir(wd) //nolint:errcheck
 			writeFreshShell(t, root, "order", "userapi")
+			seedEcodeAndLangs(t, root, "order")
 			if err := GenerateAPI(APIInfo{
 				Port:        "user",
 				Module:      "order",

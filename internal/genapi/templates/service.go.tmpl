@@ -45,6 +45,9 @@ func (s *Service) First(ctx context.Context, id uint) (*entity, error) {
 	// 1. 参数验证
 	// 2. 调用DAO层查询
 	// 3. 数据转换
+	// 业务错误示范（import "server-api/modules/{{.Module}}/internal/ecode" 后可用，
+	// 码与词条由 gen-api 自动联动登记）:
+	//   return nil, xerror.WithXCode(ecode.{{.ModuleTitle}}NotFound)
 
 	return nil, nil
 }

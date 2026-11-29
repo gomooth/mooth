@@ -1,7 +1,7 @@
 # gen-api - 生成 API 代码
 
 在既有领域模块的面内生成业务域代码（动宾命名：`gen` + `api`）。产物落
-quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V4`，spec §8）：
+quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V5`，spec §8）：
 
 - controller/router 落 `modules/<m>/<face>/<domain>/`（域目录，域内聚）
 - service/request/response 落 `modules/<m>/internal/service/<face>/<domain>/`（能力包）
@@ -78,6 +78,30 @@ router 内部已 `Group("/<复数>")`，路径 `/products`）；挂载后手工�
 
 openapi 面新域：完整签名鉴权已随 protected 组默认生效（`account.Facade.OpenapiAuth()`）；
 凭证类端点（仅 AppID）域内经 `account.Facade.OpenapiAuthWithoutSign()` 显式组合。
+
+## 可跑骨架
+
+产物开箱全链路可跑（无 not implement 炸点）：controller 的 create/modify 在
+bind 后即调 `in.Validate()`；`Validate()` 空实现 `return nil`（无字段=无校验的
+合理默认，加字段后在函数体首行 TODO 填校验逻辑）；service 的 `First` 注释含
+`xerror.WithXCode(ecode.<Title>NotFound)` 业务错误示范（码与词条由联动自动登记）。
+
+## ecode/langs 联动（命令内闭环）
+
+域产物落盘后自动登记联动资产（D 波：产物即教程——用户看到的第一处业务代码
+就是「码 + 词条 + WithXCode」三件套的正确用法）：
+
+- `internal/ecode/ecode.go`：NOTE 锚后追加 `var <Title>NotFound =
+  xcode.NewWithMessage(<next>, "记录不存在")`，码号扫既有字面量码取 max+1
+- `langs/*.json`：插词条 `<code>: "记录不存在"`（zh-*）/ `"record not found"`
+  （其他语言），按键字典序写回、2 空格缩进——**glob 驱动，有几个语言文件写
+  几个**（将来加 zh-HK 自动覆盖）
+
+幂等与报错不猜（与号段分配同一哲学）：`<Title>NotFound` 已存在跳过追加（返回
+既有码号）、词条键已存在跳过（不覆盖手写文案）；`ecode.go` 缺失 / NOTE 锚被
+手删 / langs 目录缺失 / 码表无字面量码 → 报错指路（手工加码或补建），绝不
+静默创建。NotFound 码**无条件追加**（不按 detail 端点裁剪）——码与词条互相
+一致即满足 archtest 词条对拍守护，未引用的码是域 CRUD 的自然资产。
 
 ## 校验行为
 

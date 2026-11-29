@@ -1,0 +1,51 @@
+// 纯单测范本：零 setup、不读配置、不碰 storage（三档测试约定，范本见模板仓
+// modules/example）。write-once 语义：add-face/add-consumer 不回写本文件，
+// 克隆者在此文件上手写扩展。
+package {{.Name}}_test
+
+import (
+{{- if .HasJob}}
+	"context"
+{{- end}}
+	"testing"
+{{- if or .HasJob .HasConsumer}}
+
+	"server-api/internal/registry"
+{{- end}}
+
+	"server-api/modules"
+	"server-api/modules/{{.Name}}"
+
+	"github.com/stretchr/testify/assert"
+{{- if .HasJob}}
+	"github.com/stretchr/testify/require"
+{{- end}}
+)
+
+// TestModuleRegisteredViaManifest 验证清单装配链路：RegisterAll 幂等、
+// Facade 单例就位{{if .HasJob}}、骨架命令可执行{{end}}{{if .HasConsumer}}、消费者登记可见{{end}}。
+func TestModuleRegisteredViaManifest(t *testing.T) {
+	modules.RegisterAll()
+	modules.RegisterAll() // 幂等：重复登记不 panic
+
+	assert.NotNil(t, {{.Name}}.Facade)
+{{- if .HasJob}}
+
+	// job 面骨架自带命令：-mode=cmd -cmd.name={{.Name}}-simple
+	cmd, ok := registry.CommandByName("{{.Name}}-simple")
+	require.True(t, ok, "{{.Name}}-simple 应经清单注册")
+	assert.NoError(t, cmd.Run(context.Background(), map[string]string{}))
+{{- end}}
+{{- if .HasConsumer}}
+
+	// consumer 面登记项可见（topic 值即模块名，见 internal/core/topics.go）
+	{{.Name}}.Module.Register()
+	found := false
+	for _, c := range registry.Consumers() {
+		if c.Engine == "redis" && c.Topic == "{{.Name}}" {
+			found = true
+		}
+	}
+	assert.True(t, found, "{{.Name}} 应登记 redis 消费者（topic={{.Name}}）")
+{{- end}}
+}

@@ -85,6 +85,7 @@ func Render(opts Options) error {
 		{tmpl: "facade.go.tmpl", rel: "facade.go"},
 		{tmpl: "migrate.go.tmpl", rel: "migrate.go"},
 		{tmpl: "README.md.tmpl", rel: "README.md"},
+		{tmpl: "module_test.go.tmpl", rel: opts.Name + "_test.go"},
 		{tmpl: "core.go.tmpl", rel: "internal/core/core.go"},
 		{tmpl: "model.go.tmpl", rel: "internal/model/model.go"},
 		{tmpl: "dao.go.tmpl", rel: "internal/dao/dao.go"},

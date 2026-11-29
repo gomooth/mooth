@@ -1,13 +1,9 @@
 package {{.Domain}}
-
+{{if .Endpoints.paginate}}
 import (
-	{{- if .Endpoints.paginate}}
 	"github.com/gomooth/pkg/http/httpmodel"
-	{{- end}}
-	{{- if or .Endpoints.create .Endpoints.modify}}
-	"github.com/gomooth/xerror"
-	{{- end}}
 )
+{{end}}
 
 {{if .Endpoints.paginate}}
 // PaginateRequest 分页查询参数。
@@ -25,8 +21,8 @@ type CreateRequest struct {
 }
 
 func (in *CreateRequest) Validate() error {
-	// TODO: 实现验证逻辑
-	return xerror.New("not implement")
+	// TODO: 添加字段后在此实现校验（简单类型校验；数据依赖校验落能力包）
+	return nil
 }
 {{end}}
 
@@ -45,7 +41,7 @@ func (in *ModifyRequest) Validate() error {
 	}
 	{{end}}
 
-	// TODO: 实现验证逻辑
-	return xerror.New("not implement")
+	// TODO: 添加字段后在此实现校验（简单类型校验；数据依赖校验落能力包）
+	return nil
 }
 {{end}}

@@ -42,7 +42,10 @@ func (c *Controller) Create(ctx *gin.Context) {
 		return
 	}
 
-	// TODO: 请求校验（简单类型校验留在面，数据依赖校验落能力包）
+	if err := in.Validate(); nil != err {
+		rru.WithError(err)
+		return
+	}
 
 	entity, err := new(svc.Service).Create(ctx, &in)
 	if nil != err {
@@ -78,6 +81,11 @@ func (c *Controller) Modify(ctx *gin.Context) {
 
 	var in svc.ModifyRequest
 	if err := ctx.ShouldBindJSON(&in); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	if err := in.Validate(); nil != err {
 		rru.WithError(err)
 		return
 	}

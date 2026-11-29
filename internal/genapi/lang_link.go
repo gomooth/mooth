@@ -1,0 +1,107 @@
+package genapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// langsZhCNMsg / langsOtherMsg 域 NotFound 词条文案（spec §5.2：zh-* 前缀语言
+// 中文文案，其余语言英文——零配置覆盖现状语言集合，新语言文件出现即自动登记）。
+const (
+	langsZhCNMsg  = "记录不存在"
+	langsOtherMsg = "record not found"
+	langsEOFTail  = "\n" // 序列化产物末尾换行（与模块 langs 现产物字节形态一致）
+)
+
+// insertLangEntries gen-api ecode 联动之词条侧（spec §5.2）：向模块
+// modules/<m>/langs/*.json 插入码 <code> 的词条（glob 驱动——有几个语言文件
+// 写几个）。
+//
+// 幂等：键已存在跳过该文件（不覆盖手写文案）。归一：读经 Unmarshal、写按键
+// 字典序 + 2 空格缩进 + 末尾换行（手写乱序形态归一到约定，语义不丢）。
+// langs 目录不存在报错指路，不静默创建。
+func insertLangEntries(projectRoot, module string, code int) error {
+	langsDir := filepath.Join(projectRoot, "modules", module, "langs")
+	if _, err := os.Stat(langsDir); err != nil {
+		return fmt.Errorf("模块 %s 缺少 langs 目录（%s；new-module 产物恒有，手删过的模块请手工登记词条），无法联动词条", module, langsDir)
+	}
+
+	files, err := filepath.Glob(filepath.Join(langsDir, "*.json"))
+	if err != nil {
+		return fmt.Errorf("扫描 %s 失败: %w", langsDir, err)
+	}
+	if len(files) == 0 {
+		return fmt.Errorf("模块 %s 的 langs 目录无 json 语言文件（%s），无法联动词条", module, langsDir)
+	}
+
+	key := strconv.Itoa(code)
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return fmt.Errorf("读取 %s 失败: %w", file, err)
+		}
+		entries := map[string]string{}
+		if err := json.Unmarshal(data, &entries); err != nil {
+			return fmt.Errorf("解析 %s 失败（应为 {\"<码>\": \"<文案>\"} 的 json 对象）: %w", file, err)
+		}
+		if _, exists := entries[key]; exists {
+			fmt.Printf("词条 %s 已存在于 %s，跳过（不覆盖手写文案）\n", key, relativePath(file))
+			continue
+		}
+
+		lang := strings.TrimSuffix(filepath.Base(file), ".json")
+		msg := langsOtherMsg
+		if strings.HasPrefix(lang, "zh-") || lang == "zh" {
+			msg = langsZhCNMsg
+		}
+		entries[key] = msg
+
+		out, err := marshalLangEntries(entries)
+		if err != nil {
+			return fmt.Errorf("序列化 %s 失败: %w", file, err)
+		}
+		if err := os.WriteFile(file, out, 0o644); err != nil {
+			return fmt.Errorf("写入 %s 失败: %w", file, err)
+		}
+		fmt.Printf("词条 %s 已插入 %s\n", key, relativePath(file))
+	}
+	return nil
+}
+
+// marshalLangEntries 按键字典序序列化为 2 空格缩进 + 末尾换行的 json 对象。
+// 不依赖 encoding/json 的 map 输出序（实现细节），显式有序键逐条拼接。
+func marshalLangEntries(entries map[string]string) ([]byte, error) {
+	var buf strings.Builder
+	buf.WriteString("{\n")
+	keys := make([]string, 0, len(entries))
+	for k := range entries {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for i, k := range keys {
+		kb, err := json.Marshal(k)
+		if err != nil {
+			return nil, err
+		}
+		vb, err := json.Marshal(entries[k])
+		if err != nil {
+			return nil, err
+		}
+		buf.WriteString("  ")
+		buf.Write(kb)
+		buf.WriteString(": ")
+		buf.Write(vb)
+		if i < len(keys)-1 {
+			buf.WriteString(",")
+		}
+		buf.WriteString("\n")
+	}
+	buf.WriteString("}")
+	buf.WriteString(langsEOFTail)
+	return []byte(buf.String()), nil
+}

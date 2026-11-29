@@ -152,6 +152,16 @@ func GenerateAPI(info APIInfo) error {
 	}
 	fmt.Printf("生成路由文件: %s\n", relativePath(routePath))
 
+	// D 波：ecode/langs 联动（域五文件落盘后、面壳挂载前）——域 NotFound 码
+	// 与词条自动登记，产物即教程；幂等（同域重跑零重复追加）
+	code, err := appendDomainEcode(projectRoot, info.Module, info.ModuleTitle)
+	if err != nil {
+		return err
+	}
+	if err := insertLangEntries(projectRoot, info.Module, code); err != nil {
+		return err
+	}
+
 	// A2：面壳自动挂载（幂等；锚缺失/同包名冲突报错指路，产物不回滚；
 	// B 波：默认挂受保护组 protected，--public 显式公开；V4 形态面壳触发升级门禁）
 	if err := mountDomain(projectRoot, info.Module, faceDir, info.Domain, info.Public); err != nil {
