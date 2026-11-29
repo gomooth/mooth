@@ -13,17 +13,30 @@ import (
 
 // faceInfo HTTP 面渲染信息（user/admin/openapi）。
 type faceInfo struct {
-	Dir      string // 面目录与包名（如 userapi）
-	Port     string // registry 端口常量名（如 PortUser）
-	PortDesc string // 端口描述（如 用户端）
-	Service  string // 能力包目录与包名（如 user）
+	Dir       string // 面目录与包名（如 userapi）
+	Port      string // registry 端口常量名（如 PortUser）
+	PortDesc  string // 端口描述（如 用户端）
+	Service   string // 能力包目录与包名（如 user）
+	GuardCall string // 受保护组 guard 工厂调用串（B 波 spec D2：account facade 出口，模板生成 import + 组合）
 }
 
 // httpFaces 面名到渲染信息的映射（顺序即生成顺序）。
 var httpFaces = map[Face]faceInfo{
-	FaceUser:    {Dir: "userapi", Port: "PortUser", PortDesc: "用户端", Service: "user"},
-	FaceAdmin:   {Dir: "adminapi", Port: "PortAdmin", PortDesc: "管理端", Service: "admin"},
-	FaceOpenAPI: {Dir: "openapi", Port: "PortOpenAPI", PortDesc: "三方开放面", Service: "openapi"},
+	FaceUser:    {Dir: "userapi", Port: "PortUser", PortDesc: "用户端", Service: "user", GuardCall: "account.Facade.UserGuard()"},
+	FaceAdmin:   {Dir: "adminapi", Port: "PortAdmin", PortDesc: "管理端", Service: "admin", GuardCall: "account.Facade.AdminGuard()"},
+	FaceOpenAPI: {Dir: "openapi", Port: "PortOpenAPI", PortDesc: "三方开放面", Service: "openapi", GuardCall: "account.Facade.OpenapiAuth()"},
+}
+
+// GuardCall 面目录 → facade guard 调用串（单一权威：模板接线与 genapi 门禁
+// 报错示例同源——终审 Minor #6，防两处字符串漂移）。未知面返回空串
+// （genapi 侧上游 faceDirs 白名单已拦，此处防御性）。
+func GuardCall(faceDir string) string {
+	for _, info := range httpFaces {
+		if info.Dir == faceDir {
+			return info.GuardCall
+		}
+	}
+	return ""
 }
 
 // renderCtx 模板渲染上下文（单一数据源，全部模板共用）。

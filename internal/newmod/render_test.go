@@ -225,3 +225,20 @@ func copyTree(src, dst string) error {
 		return os.WriteFile(target, data, 0o644)
 	})
 }
+
+// TestGuardCallFaceDir GuardCall 单一权威导出（终审 Minor #6）：面目录 →
+// facade guard 调用串，与 httpFaces 模板接线同源——genapi 门禁报错示例
+// 引用它，防两处字符串漂移（guardCall 错拼事故的根因闭环）。
+func TestGuardCallFaceDir(t *testing.T) {
+	cases := []struct{ faceDir, want string }{
+		{"userapi", "account.Facade.UserGuard()"},
+		{"adminapi", "account.Facade.AdminGuard()"},
+		{"openapi", "account.Facade.OpenapiAuth()"},
+		{"unknown", ""}, // 未知面返回空串（调用方上游白名单已拦，防御性）
+	}
+	for _, c := range cases {
+		if got := GuardCall(c.faceDir); got != c.want {
+			t.Errorf("GuardCall(%q) = %q, 期望 %q", c.faceDir, got, c.want)
+		}
+	}
+}

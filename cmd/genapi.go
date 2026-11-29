@@ -15,6 +15,7 @@ var (
 	module   string // 目标模块树名（modules/<m>）
 	domain   string // 业务域（modules/<m>/<face>/<domain>/；空 = 与模块同名）
 	endpoint string
+	public   bool // --public：显式公开（挂裸 router；缺省挂受保护组 protected——fail-secure）
 )
 
 var genAPICmd = &cobra.Command{
@@ -67,6 +68,7 @@ func init() {
 	genAPICmd.Flags().StringVarP(&module, "module", "m", "", "目标模块树名（modules/<m>，mooth new-module 创建）")
 	genAPICmd.Flags().StringVarP(&domain, "domain", "d", "", "业务域（modules/<m>/<face>/<domain>/；缺省与模块同名）")
 	genAPICmd.Flags().StringVarP(&endpoint, "endpoint", "e", "all", "端点类型: all/read/write")
+	genAPICmd.Flags().BoolVarP(&public, "public", "", false, "挂公开组（默认挂受保护组 protected——B 波 fail-secure 默认）")
 
 	// 不再标记为必填参数，因为有交互式模式
 }
@@ -136,6 +138,7 @@ func generateAPI() error {
 		Domain:      domain,
 		Description: getModuleDescription(domain),
 		Endpoints:   endpoints,
+		Public:      public,
 	}
 
 	// 调用生成器

@@ -10,6 +10,8 @@ import (
 
 	"server-api/modules/account"
 
+	"github.com/gin-gonic/gin"
+
 	fwmod "github.com/gomooth/framework/module"
 
 	"github.com/stretchr/testify/assert"
@@ -42,3 +44,12 @@ func (s *facadeStub) HasAnyRole(_ context.Context, _ int64, _ ...string) (bool, 
 	return false, nil
 }
 func (s *facadeStub) RoleName(_ uint8) string { return "user" }
+
+// 鉴权组合件工厂（B 波接口扩员——替身返回空链：runCommon 类用例不挂路由）。
+func (s *facadeStub) UserGuard() []gin.HandlerFunc              { return nil }
+func (s *facadeStub) AdminGuard() []gin.HandlerFunc             { return nil }
+func (s *facadeStub) OpenapiAuth() []gin.HandlerFunc            { return nil }
+func (s *facadeStub) OpenapiAuthWithoutSign() []gin.HandlerFunc { return nil }
+func (s *facadeStub) ParseOpenAPP(_ context.Context) (account.OpenAPPBrief, error) {
+	return account.OpenAPPBrief{}, nil
+}

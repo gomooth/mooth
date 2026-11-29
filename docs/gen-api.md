@@ -63,16 +63,21 @@ modules/order/
 
 ## 面壳自动挂载（命令内闭环）
 
-域产物落盘后自动改写面壳 `main.go`：追加 import 与 `product.Register(router)`
+域产物落盘后自动改写面壳 `main.go`：追加 import 与 `product.Register(protected)`
 调用（NOTE 锚注释块之后插入），改写后经 goimports 规范化。幂等——重跑检测到
-已挂载即跳过，面壳手改内容零丢失。挂载为 `Register(router)` 直挂（域 router
-内部已 `Group("/<复数>")`）；如需模块前缀分组/版本中间件，挂载后手工调整
+已挂载即跳过，面壳手改内容零丢失。**默认挂受保护组 protected**（B 波 fail-secure：
+V5 面壳自带 `protected := router.Group("/<模块>", account.Facade.<Guard>()...)`，
+域路由整体过 JWT/AppID 链）；显式公开端点用 `--public` 旗标挂裸 `router`（域
+router 内部已 `Group("/<复数>")`，路径 `/products`）；挂载后手工调整分组
 （后续重跑不触碰手改形态）。
 
 报错不猜：模块无该面（面壳 main.go 缺失）→ 指路 `mooth add-face`，零目录残留；
-面壳 NOTE 锚缺失 → 给两行手工挂载示例；同包名冲突 → 指路手工别名挂载。
+面壳 NOTE 锚缺失 → 给两行手工挂载示例；同包名冲突 → 指路手工别名挂载；
+**V4 形态面壳（无 protected 组）→ 硬报错给两行升级示例**（`--public` 同样
+触发——门禁是面壳形态检测，绝不静默降级挂裸 router）。
 
-openapi 面新域须自行挂鉴权（`mw.Auth()`，`mw = modules/<m>/internal/middleware/openapi`——account 的先例；该包 mooth 不生成、R2 又禁跨模块 import account，新模块须参照 account 的实现自建）。
+openapi 面新域：完整签名鉴权已随 protected 组默认生效（`account.Facade.OpenapiAuth()`）；
+凭证类端点（仅 AppID）域内经 `account.Facade.OpenapiAuthWithoutSign()` 显式组合。
 
 ## 校验行为
 

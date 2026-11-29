@@ -21,6 +21,7 @@ type APIInfo struct {
 	PluralModule string          // 域复数形式（路由路径，自动生成）
 	ModuleTitle  string          // 域首字母大写（自动生成）
 	FaceDir      string          // 面目录名（user→userapi 等，自动生成）
+	Public       bool            // --public：显式公开（挂裸 router；缺省 false=挂受保护组 protected——fail-secure）
 }
 
 // faceDirs 面端口 → 面壳目录名映射。
@@ -151,8 +152,9 @@ func GenerateAPI(info APIInfo) error {
 	}
 	fmt.Printf("生成路由文件: %s\n", relativePath(routePath))
 
-	// A2：面壳自动挂载（幂等；锚缺失/同包名冲突报错指路，产物不回滚）
-	if err := mountDomain(projectRoot, info.Module, faceDir, info.Domain); err != nil {
+	// A2：面壳自动挂载（幂等；锚缺失/同包名冲突报错指路，产物不回滚；
+	// B 波：默认挂受保护组 protected，--public 显式公开；V4 形态面壳触发升级门禁）
+	if err := mountDomain(projectRoot, info.Module, faceDir, info.Domain, info.Public); err != nil {
 		return err
 	}
 
