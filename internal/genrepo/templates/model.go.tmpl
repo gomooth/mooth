@@ -1,9 +1,10 @@
 package model
 
 import (
-	{{- range .Imports}}
-	"{{.}}"
-	{{- end}}
+{{range .StdImports}}	"{{.}}"
+{{end}}
+{{range .ThirdImports}}	"{{.}}"
+{{end}}
 )
 
 // {{.StructName}} {{.TableComment}}

@@ -3,6 +3,7 @@ package genapi
 import (
 	"bytes"
 	"fmt"
+	"go/format"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -67,6 +68,13 @@ func GenerateAPI(info APIInfo) error {
 	// 目标模块树必须已存在（I3：typo 静默生成孤儿树——无 Register、不进清单、不可编译）
 	if _, err := os.Stat(filepath.Join(projectRoot, "modules", info.Module)); err != nil {
 		return fmt.Errorf("模块 %s 不存在于 modules/ 下（先用 mooth new-module %s 创建）", info.Module, info.Module)
+	}
+
+	// 面壳存在性校验（A2：模块无该面时先 add-face——校验先于任何目录创建，
+	// 报错后零残留；现状缺口：此前 MkdirAll 会静默创建孤儿面目录）
+	shellPath := filepath.Join(projectRoot, "modules", info.Module, faceDir, "main.go")
+	if _, err := os.Stat(shellPath); err != nil {
+		return fmt.Errorf("模块 %s 无 %s 面壳（modules/%s/%s/main.go 不存在），先用 mooth add-face %s --face %s", info.Module, faceDir, info.Module, faceDir, info.Module, info.Port)
 	}
 
 	// 目录路径（新模块结构）
@@ -142,7 +150,11 @@ func GenerateAPI(info APIInfo) error {
 		return err
 	}
 	fmt.Printf("生成路由文件: %s\n", relativePath(routePath))
-	fmt.Println("（请在面壳 main.go 的 NOTE 锚处 import 并调用 " + info.Domain + ".Register 挂载分组）")
+
+	// A2：面壳自动挂载（幂等；锚缺失/同包名冲突报错指路，产物不回滚）
+	if err := mountDomain(projectRoot, info.Module, faceDir, info.Domain); err != nil {
+		return err
+	}
 
 	fmt.Println("✅ API代码生成完成！")
 
@@ -232,7 +244,8 @@ func relativePath(fullPath string) string {
 	return relPath
 }
 
-// generateFile 生成文件
+// generateFile 生成文件（A1：落盘前 gofmt 规范化，产物即 make fmt 等价形态；
+// 模板渲染语法破坏即校验拒写——报错带文件名，不落盘）
 func generateFile(filePath, content string) error {
 	// 确保目录存在
 	dir := filepath.Dir(filePath)
@@ -240,8 +253,13 @@ func generateFile(filePath, content string) error {
 		return fmt.Errorf("创建目录失败: %v", err)
 	}
 
+	formatted, err := format.Source([]byte(content))
+	if err != nil {
+		return fmt.Errorf("格式化 %s 失败（模板渲染产物语法破坏，不落盘）: %w", filePath, err)
+	}
+
 	// 写入文件
-	if err := os.WriteFile(filePath, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(filePath, formatted, 0644); err != nil {
 		return fmt.Errorf("写入文件失败: %v", err)
 	}
 

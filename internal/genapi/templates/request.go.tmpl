@@ -1,47 +1,51 @@
 package {{.Domain}}
 
 import (
-    "github.com/gomooth/pkg/http/httpmodel"
-    "github.com/gomooth/xerror"
+	{{- if .Endpoints.paginate}}
+	"github.com/gomooth/pkg/http/httpmodel"
+	{{- end}}
+	{{- if or .Endpoints.create .Endpoints.modify}}
+	"github.com/gomooth/xerror"
+	{{- end}}
 )
 
 {{if .Endpoints.paginate}}
 // PaginateRequest 分页查询参数。
 type PaginateRequest struct {
-    httpmodel.SearchRequest
+	httpmodel.SearchRequest
 
-    // TODO: 添加查询字段
+	// TODO: 添加查询字段
 }
 {{end}}
 
 {{if .Endpoints.create}}
 // CreateRequest 创建参数。
 type CreateRequest struct {
-    // TODO: 添加创建字段
+	// TODO: 添加创建字段
 }
 
 func (in *CreateRequest) Validate() error {
-    // TODO: 实现验证逻辑
-    return xerror.New("not implement")
+	// TODO: 实现验证逻辑
+	return xerror.New("not implement")
 }
 {{end}}
 
 {{if .Endpoints.modify}}
 // ModifyRequest 修改参数（复用创建参数的字段与校验）。
 type ModifyRequest struct {
-    {{if .Endpoints.create}}CreateRequest{{else}}// TODO: 添加修改字段{{end}}
+	{{if .Endpoints.create}}CreateRequest{{else}}// TODO: 添加修改字段{{end}}
 
-    // TODO: 添加修改特定字段
+	// TODO: 添加修改特定字段
 }
 
 func (in *ModifyRequest) Validate() error {
-    {{if .Endpoints.create}}
-    if err := in.CreateRequest.Validate(); nil != err {
-        return err
-    }
-    {{end}}
+	{{if .Endpoints.create}}
+	if err := in.CreateRequest.Validate(); nil != err {
+		return err
+	}
+	{{end}}
 
-    // TODO: 实现验证逻辑
-    return xerror.New("not implement")
+	// TODO: 实现验证逻辑
+	return xerror.New("not implement")
 }
 {{end}}

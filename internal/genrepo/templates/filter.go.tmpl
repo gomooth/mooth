@@ -1,10 +1,11 @@
 package filter
 
-{{if .Imports}}
+{{if or .StdImports .ThirdImports}}
 import (
-	{{- range .Imports}}
-	"{{.}}"
-	{{- end}}
+{{range .StdImports}}	"{{.}}"
+{{end}}
+{{range .ThirdImports}}	"{{.}}"
+{{end}}
 )
 {{end}}
 

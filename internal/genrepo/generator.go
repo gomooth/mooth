@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"text/template"
 
@@ -62,6 +63,8 @@ type TemplateData struct {
 	HasFilter       bool
 	HasCustomTypes  bool
 	Imports         []string
+	StdImports      []string // std 组（模板两组渲染，A1 分组口径；Imports 保留供 dao/cache 旧模板）
+	ThirdImports    []string // 第三方组
 	Enums           []EnumData
 }
 
@@ -271,6 +274,18 @@ func GenerateRepositoryMultiDB(config MultiDBGeneratorConfig) error {
 		}
 	}
 
+	// A3：迁移自动登记（幂等；锚缺失报错给插入行文本，migrate.go 缺失报错指路）
+	entries := make([]migrationEntry, 0, len(tablesToGenerate))
+	for _, table := range tablesToGenerate {
+		entries = append(entries, migrationEntry{
+			StructName:   schema.TableNameToStructName(table.Name),
+			TableComment: table.Comment,
+		})
+	}
+	if err := registerMigrations(config.Module, entries); err != nil {
+		return err
+	}
+
 	fmt.Println("✅ 仓库代码生成完成！")
 	return nil
 }
@@ -389,7 +404,45 @@ func (g *Generator) prepareTemplateData(table schema.Table) TemplateData {
 
 	data.Enums = enums
 
+	// std/第三方两组（A1：model/filter 模板分组渲染，goimports 口径）
+	data.StdImports, data.ThirdImports = splitImports(data.Imports)
+
 	return data
+}
+
+// splitImports 按 goimports 分组口径切分 import 路径。std 判据：首段为纯 ASCII
+// 字母——std 库路径段永远纯字母（time/context/fmt）；域名首段必含点
+// （gorm.io、github.com）、本地路径首段可含连字符（server-api）皆入第三方组。
+// 调用域不变量：mooth 生成物 import 仅此三类，出现新形态时此处须先扩测试。
+func splitImports(paths []string) (std, third []string) {
+	std, third = []string{}, []string{}
+	for _, p := range paths {
+		first := p
+		if i := strings.Index(p, "/"); i >= 0 {
+			first = p[:i]
+		}
+		if isASCIILetters(first) {
+			std = append(std, p)
+		} else {
+			third = append(third, p)
+		}
+	}
+	sort.Strings(std)
+	sort.Strings(third)
+	return std, third
+}
+
+// isASCIILetters 纯 ASCII 字母段判定（std 路径段形态）。
+func isASCIILetters(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return false
+		}
+	}
+	return true
 }
 
 // prepareFieldData 准备字段数据
@@ -789,6 +842,9 @@ func (g *Generator) prepareFilterTemplateData(data TemplateData) TemplateData {
 
 	// 设置filter文件的导入包
 	filterData.Imports = filterImports
+
+	// std/第三方两组（A1：filter 模板分组渲染）
+	filterData.StdImports, filterData.ThirdImports = splitImports(filterImports)
 
 	return filterData
 }

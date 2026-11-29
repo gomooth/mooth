@@ -1,8 +1,10 @@
 package {{.Domain}}
 
 import (
-    "context"
-    "log/slog"
+	"context"
+	{{- if .Endpoints.paginate}}
+	"log/slog"
+	{{- end}}
 )
 
 // Service {{.Description}}能力包（面适配服务，spec §8/§9.1：只被 {{$.FaceDir}} import，
@@ -12,62 +14,62 @@ type Service struct {
 
 {{if .Endpoints.paginate}}
 func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity, uint, error) {
-    // TODO: 实现分页查询逻辑
-    // 1. 构建查询条件
-    // 2. 调用DAO层查询
-    // 3. 数据转换
+	// TODO: 实现分页查询逻辑
+	// 1. 构建查询条件
+	// 2. 调用DAO层查询
+	// 3. 数据转换
 
-    // 示范：业务日志一律 slog.*Context 形态（ctx 携带链路 span，trace_id 随行输出）；
-    // 按需改写或删除（删本行需同步删 log/slog import），不要退回 slog.Info（无 ctx 丢链路）
-    slog.InfoContext(ctx, "{{.Domain}} paginate", "request", in)
+	// 示范：业务日志一律 slog.*Context 形态（ctx 携带链路 span，trace_id 随行输出）；
+	// 按需改写或删除（删本行需同步删 log/slog import），不要退回 slog.Info（无 ctx 丢链路）
+	slog.InfoContext(ctx, "{{.Domain}} paginate", "request", in)
 
-    return nil, 0, nil
+	return nil, 0, nil
 }
 {{end}}
 
 {{if .Endpoints.create}}
 func (s *Service) Create(ctx context.Context, in *CreateRequest) (*entity, error) {
-    // TODO: 实现创建逻辑
-    // 1. 参数验证
-    // 2. 数据转换
-    // 3. 调用DAO层保存
-    // 4. 返回结果
+	// TODO: 实现创建逻辑
+	// 1. 参数验证
+	// 2. 数据转换
+	// 3. 调用DAO层保存
+	// 4. 返回结果
 
-    return nil, nil
+	return nil, nil
 }
 {{end}}
 
 {{if .Endpoints.detail}}
 func (s *Service) First(ctx context.Context, id uint) (*entity, error) {
-    // TODO: 实现详情查询逻辑
-    // 1. 参数验证
-    // 2. 调用DAO层查询
-    // 3. 数据转换
+	// TODO: 实现详情查询逻辑
+	// 1. 参数验证
+	// 2. 调用DAO层查询
+	// 3. 数据转换
 
-    return nil, nil
+	return nil, nil
 }
 {{end}}
 
 {{if .Endpoints.modify}}
 func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*entity, error) {
-    // TODO: 实现修改逻辑
-    // 1. 参数验证
-    // 2. 查询现有记录
-    // 3. 更新字段
-    // 4. 调用DAO层保存
-    // 5. 返回结果
+	// TODO: 实现修改逻辑
+	// 1. 参数验证
+	// 2. 查询现有记录
+	// 3. 更新字段
+	// 4. 调用DAO层保存
+	// 5. 返回结果
 
-    return nil, nil
+	return nil, nil
 }
 {{end}}
 
 {{if .Endpoints.delete}}
 func (s *Service) Delete(ctx context.Context, id uint) error {
-    // TODO: 实现删除逻辑
-    // 1. 参数验证
-    // 2. 调用DAO层删除
-    // 3. 清理相关数据
+	// TODO: 实现删除逻辑
+	// 1. 参数验证
+	// 2. 调用DAO层删除
+	// 3. 清理相关数据
 
-    return nil
+	return nil
 }
 {{end}}

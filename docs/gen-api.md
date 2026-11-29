@@ -61,19 +61,16 @@ modules/order/
     └── response.go              # entity（能力包私有）
 ```
 
-## 路由挂载（手工一步）
+## 面壳自动挂载（命令内闭环）
 
-域 `Register` 不会自动注入——在面壳 `main.go` 的 `NOTE` 锚处 import + 调用：
+域产物落盘后自动改写面壳 `main.go`：追加 import 与 `product.Register(router)`
+调用（NOTE 锚注释块之后插入），改写后经 goimports 规范化。幂等——重跑检测到
+已挂载即跳过，面壳手改内容零丢失。挂载为 `Register(router)` 直挂（域 router
+内部已 `Group("/<复数>")`）；如需模块前缀分组/版本中间件，挂载后手工调整
+（后续重跑不触碰手改形态）。
 
-```go
-// modules/order/userapi/main.go
-import "server-api/modules/order/userapi/product"
-
-func Register(router *gin.Engine) {
-	// NOTE: 域 Register 在此组合（import + 调用）
-	product.Register(router)
-}
-```
+报错不猜：模块无该面（面壳 main.go 缺失）→ 指路 `mooth add-face`，零目录残留；
+面壳 NOTE 锚缺失 → 给两行手工挂载示例；同包名冲突 → 指路手工别名挂载。
 
 openapi 面新域须自行挂鉴权（`mw.Auth()`，`mw = modules/<m>/internal/middleware/openapi`——account 的先例；该包 mooth 不生成、R2 又禁跨模块 import account，新模块须参照 account 的实现自建）。
 
@@ -82,3 +79,4 @@ openapi 面新域须自行挂鉴权（`mw.Auth()`，`mw = modules/<m>/internal/m
 - 面端口不在白名单 → 报错并列出合法值
 - `--module` / `--domain` 为非法标识符（大写、连字符、数字开头等）→ 拒绝（与小写字母数字规则一致）
 - `modules/<m>` 不存在 → 拒绝并提示先 `mooth new-module`
+- `modules/<m>` 存在但无该面（面壳 `main.go` 缺失）→ 拒绝并提示先 `mooth add-face`，零目录残留

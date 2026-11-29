@@ -25,6 +25,7 @@ func TestGenerateAPITargetsModuleLayout(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "modules", "order", "userapi"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeFreshShell(t, root, "order", "userapi")
 
 	info := APIInfo{
 		Port:        "user",

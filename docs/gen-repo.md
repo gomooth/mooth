@@ -102,4 +102,7 @@ mooth gen-repo -m order -d platform -s ./schema.sql -t products --cache
 1. 生成物使用 `gorm.io/gorm`；错误经 `gomooth/xerror` 包装
 2. 多行 SQL（真实导出格式）逐行解析——单行紧凑 SQL 仅解析首字段
 3. 生成的表名取单数（`products` → `product.go`；`boxes` → `box`）
-4. 生成后须在 `modules/<m>/migrate.go` 的 `tables` 登记新模型（解开 model import 注释），DDL 才生效
+4. 迁移自动登记（命令内闭环）：生成后自动改写 `modules/<m>/migrate.go`——解开
+   model import 注释（首个表）并在 `tables` 的 NOTE 锚前追加
+   `&model.<Table>{}: "<表注释>"`（取 DDL COMMENT）；`--overwrite` 重跑幂等，
+   锚缺失报错给应插入行文本，migrate.go 缺失（非 new-module 产物）报错指路

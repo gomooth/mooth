@@ -7,10 +7,15 @@ import (
 	"testing"
 )
 
-// ensureModule 预建目标模块树（I3 校验要求 modules/<m> 存在）。
+// ensureModule 预建目标模块树（I3 校验要求 modules/<m> 存在）+ migrate.go
+// （A3 登记前置：new-module 产物形态含此文件）。
 func ensureModule(t *testing.T, root, name string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(root, "modules", name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	migrateSrc := strings.ReplaceAll(freshMigrate, "order", name)
+	if err := os.WriteFile(filepath.Join(root, "modules", name, "migrate.go"), []byte(migrateSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
