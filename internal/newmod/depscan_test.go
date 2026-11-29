@@ -28,7 +28,7 @@ func impSrc(pkg, importPath string) string {
 // TestScanModuleRefsHit 外围文件 import 模块根包 → 命中并按字母序返回相对路径。
 func TestScanModuleRefsHit(t *testing.T) {
 	root := t.TempDir()
-	writeGoFile(t, filepath.Join(root, "modules", "example", "example.go"), v4StubSrc("example"))
+	writeGoFile(t, filepath.Join(root, "modules", "example", "module.go"), v4StubSrc("example"))
 	writeGoFile(t, filepath.Join(root, "cmd", "main.go"), impSrc("main", "server-api/modules/example"))
 	writeGoFile(t, filepath.Join(root, "internal", "app.go"), impSrc("app", "server-api/modules/example"))
 
@@ -45,7 +45,7 @@ func TestScanModuleRefsHit(t *testing.T) {
 // TestScanModuleRefsSubpackage import 模块子包（如 internal/core）同样算依赖。
 func TestScanModuleRefsSubpackage(t *testing.T) {
 	root := t.TempDir()
-	writeGoFile(t, filepath.Join(root, "modules", "example", "example.go"), v4StubSrc("example"))
+	writeGoFile(t, filepath.Join(root, "modules", "example", "module.go"), v4StubSrc("example"))
 	writeGoFile(t, filepath.Join(root, "cmd", "main.go"), impSrc("main", "server-api/modules/example/internal/core"))
 
 	got, err := scanRefs(t, root, "example")
@@ -61,7 +61,7 @@ func TestScanModuleRefsSubpackage(t *testing.T) {
 // 前缀相同但非同包（无 / 边界）不得命中（Review Focus #3）。
 func TestScanModuleRefsPrefixNotConfused(t *testing.T) {
 	root := t.TempDir()
-	writeGoFile(t, filepath.Join(root, "modules", "example", "example.go"), v4StubSrc("example"))
+	writeGoFile(t, filepath.Join(root, "modules", "example", "module.go"), v4StubSrc("example"))
 	writeGoFile(t, filepath.Join(root, "cmd", "main.go"), impSrc("main", "server-api/modules/examplemod"))
 
 	got, err := scanRefs(t, root, "example")
@@ -77,7 +77,7 @@ func TestScanModuleRefsPrefixNotConfused(t *testing.T) {
 // 路径不是 import 声明, 不得误报（Review Focus #4, 模板仓 guard_test 实测场景）。
 func TestScanModuleRefsIgnoresStringsAndComments(t *testing.T) {
 	root := t.TempDir()
-	writeGoFile(t, filepath.Join(root, "modules", "example", "example.go"), v4StubSrc("example"))
+	writeGoFile(t, filepath.Join(root, "modules", "example", "module.go"), v4StubSrc("example"))
 	src := `package main
 
 // "server-api/modules/example" 注释提及
@@ -99,7 +99,7 @@ var _ = s + "server-api/modules/example/internal/core"
 // 子包）不算外围依赖——树都要删了, 树内引用随树消失。
 func TestScanModuleRefsExcludesSelfTree(t *testing.T) {
 	root := t.TempDir()
-	writeGoFile(t, filepath.Join(root, "modules", "example", "example.go"), v4StubSrc("example"))
+	writeGoFile(t, filepath.Join(root, "modules", "example", "module.go"), v4StubSrc("example"))
 	writeGoFile(t, filepath.Join(root, "modules", "example", "consumer", "run.go"),
 		impSrc("consumer", "server-api/modules/example/internal/core"))
 
@@ -116,7 +116,7 @@ func TestScanModuleRefsExcludesSelfTree(t *testing.T) {
 // 是预期状态（mooth 独占维护, 退役时会被重生成）, 不算外围依赖。
 func TestScanModuleRefsIgnoresManifest(t *testing.T) {
 	root := t.TempDir()
-	writeGoFile(t, filepath.Join(root, "modules", "example", "example.go"), v4StubSrc("example"))
+	writeGoFile(t, filepath.Join(root, "modules", "example", "module.go"), v4StubSrc("example"))
 	writeGoFile(t, filepath.Join(root, "modules", "modules.go"), impSrc("modules", "server-api/modules/example"))
 
 	got, err := scanRefs(t, root, "example")
@@ -132,7 +132,7 @@ func TestScanModuleRefsIgnoresManifest(t *testing.T) {
 // 文件, 绝不静默跳过（漏检依赖比报错危险）。
 func TestScanModuleRefsParseError(t *testing.T) {
 	root := t.TempDir()
-	writeGoFile(t, filepath.Join(root, "modules", "example", "example.go"), v4StubSrc("example"))
+	writeGoFile(t, filepath.Join(root, "modules", "example", "module.go"), v4StubSrc("example"))
 	writeGoFile(t, filepath.Join(root, "cmd", "bad.go"), "not go code\n")
 
 	_, err := scanRefs(t, root, "example")
@@ -156,7 +156,7 @@ func scanRefs(t *testing.T, root, name string) ([]string, error) {
 func TestScanModuleRefsCustomModulesDir(t *testing.T) {
 	root := t.TempDir()
 	mods := filepath.Join(root, "mods")
-	writeGoFile(t, filepath.Join(mods, "example", "example.go"), v4StubSrc("example"))
+	writeGoFile(t, filepath.Join(mods, "example", "module.go"), v4StubSrc("example"))
 	writeGoFile(t, filepath.Join(mods, "modules.go"), impSrc("modules", "server-api/modules/example"))
 	writeGoFile(t, filepath.Join(mods, "example", "consumer", "run.go"),
 		impSrc("consumer", "server-api/modules/example/internal/core"))

@@ -118,7 +118,7 @@ func TestRegenManifestSkipsNoRegister(t *testing.T) {
 	}
 }
 
-// TestRegenManifestRejectsV3 V3 形态硬报错（spec §4.7：静默清退即失效类红线）：
+// TestRegenManifestRejectsV3 V3 形态硬报错（静默清退即失效类红线）：
 // 删某模块 var Module 行保留 Register 方法 → RegenManifest 报错点名该模块，
 // 且 modules.go 未被改写（预置哨兵字符串仍在）。
 func TestRegenManifestRejectsV3(t *testing.T) {
@@ -134,7 +134,7 @@ func TestRegenManifestRejectsV3(t *testing.T) {
 	}
 
 	// 把 example 砍成 V3 形态：删 var Module 行（保留 func (m *module) Register()）
-	target := filepath.Join(dir, "example", "example.go")
+	target := filepath.Join(dir, "example", "module.go")
 	data, err := os.ReadFile(target)
 	if err != nil {
 		t.Fatal(err)

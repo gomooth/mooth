@@ -51,7 +51,7 @@ func splitTomlAssign(line string) (string, string, bool) {
 }
 
 // tomlValue 取 TOML 值：引号值取引号内内容（内联注释自然剥离——`"redis" # x`
-// 取 redis）；裸值取 `#` 注释前段 trim（终审 Minor #3）。
+// 取 redis）；裸值取 `#` 注释前段 trim（改自 3）。
 func tomlValue(raw string) string {
 	if strings.HasPrefix(raw, `"`) {
 		if end := strings.Index(raw[1:], `"`); end >= 0 {

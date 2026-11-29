@@ -98,7 +98,7 @@ func EnsureCorePackage(root string) error {
 
 // ResolveEngine 引擎归一与校验（add-consumer/add-producer 共用）：空串归 redis 缺省，
 // 非 redis/kafka/httpsqs/rabbitmq 报错。cmd 层引擎连带启用（ensureEngineEnabled，
-// 会改写模板仓）之前亦复用本函数先行拒非法引擎名（终审 I-1 校验前移）。
+// 会改写模板仓）之前亦复用本函数先行拒非法引擎名（校验前移）。
 func ResolveEngine(engine string) (string, error) {
 	if engine == "" {
 		return engineDefault, nil
@@ -109,7 +109,21 @@ func ResolveEngine(engine string) (string, error) {
 	return engine, nil
 }
 
-// patchModuleFile 模块根 <name>.go 的通用登记补丁（add-face 自 B3 起与 add-consumer
+// moduleFile 定位模块装配文件：module.go（现产物形态，职责命名对齐
+// facade.go/migrate.go）优先，回退 <name>.go（V3 以来的旧形态——外部既有
+// 模块兼容）；两者皆缺报错指路。
+func moduleFile(root, name string) (string, error) {
+	if _, err := os.Stat(filepath.Join(root, "module.go")); err == nil {
+		return filepath.Join(root, "module.go"), nil
+	}
+	legacy := filepath.Join(root, name+".go")
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy, nil
+	}
+	return "", fmt.Errorf("模块 %s 缺装配文件 module.go（旧形态 %s.go 亦未找到）——先用 new-module 生成或核对模块目录", name, name)
+}
+
+// patchModuleFile 模块装配文件的通用登记补丁（moduleFile 定位：module.go 优先、<name>.go 回退）（add-face 自 B3 起与 add-consumer
 // 等增量命令共用）：import 行级补齐（hasImportLine/appendImport）→ 登记块插锚行前
 // （insertBeforeAnchor 回退链；mark 已在则跳过，边界匹配防前缀误命中）→
 // gofmt 校验落盘（语法破坏即报错，不落盘）。consumer 登记的 Handle 经

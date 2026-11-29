@@ -22,7 +22,7 @@ func writeEcodeFile(t *testing.T, dir, src string) {
 }
 
 // ecodeTplSrc 模板形态 ecode.go（new-module 产物，含 NOTE 锚与首个码）。
-const ecodeTplSrc = `// Package ecode demo 模块私有错误码（spec §9.4，号段 7xxx）。
+const ecodeTplSrc = `// Package ecode demo 模块私有错误码（ ，号段 7xxx）。
 // 通用 3xxx/4xxx 见 shared/ecode；本模块码从 700001 起递增。
 package ecode
 
@@ -33,7 +33,7 @@ var DemoInternalError = xcode.NewWithMessage(700001, "demo 模块内部错误")
 `
 
 // TestAppendDomainEcodeFresh 模板形态文件上追加域 NotFound 码：NOTE 锚后插入、
-// 码号 max+1、imports.Process 幂等（A 波教训：产物必须 goimports 口径规范）。
+// 码号 max+1、imports.Process 幂等（产物必须 goimports 口径规范）。
 func TestAppendDomainEcodeFresh(t *testing.T) {
 	dir := t.TempDir()
 	writeEcodeFile(t, dir, ecodeTplSrc)
@@ -155,13 +155,13 @@ func TestAppendDomainEcodeMissingFile(t *testing.T) {
 
 // TestAppendDomainEcodeNonLiteralExisting 标识符已存在但为非字面量形态
 // （变量间接/无同行构造）时必须零改动 + 报错指路，绝不追加重复声明后报成功
-// （终审 Important #1：幂等判据是「标识符存在」而非「标识符+字面量」）。
+// （幂等判据是「标识符存在」而非「标识符+字面量」）。
 func TestAppendDomainEcodeNonLiteralExisting(t *testing.T) {
 	cases := []struct {
 		name string
 		src  string
 	}{
-		{"变量间接码号", `// Package ecode demo 模块私有错误码（spec §9.4）。
+		{"变量间接码号", `// Package ecode demo 模块私有错误码。
 package ecode
 
 import "github.com/gomooth/xerror/xcode"
@@ -172,7 +172,7 @@ var DemoNotFound = xcode.NewWithMessage(baseNotFound, "记录不存在")
 
 const baseNotFound = 700002
 `},
-		{"无同行构造", `// Package ecode demo 模块私有错误码（spec §9.4）。
+		{"无同行构造", `// Package ecode demo 模块私有错误码。
 package ecode
 
 import "github.com/gomooth/xerror/xcode"
@@ -214,7 +214,7 @@ var demoNotFoundImpl = xcode.NewWithMessage(700002, "记录不存在")
 }
 
 // writeEcodeSibling 在 internal/ecode/ 下预写旁文件（码表分散形态——守护
-// 扫 *.go 全目录，联动侧同口径，终审 Minor #4 修复）。
+// 扫 *.go 全目录，联动侧同口径）。
 func writeEcodeSibling(t *testing.T, dir, name, src string) {
 	t.Helper()
 	path := filepath.Join(dir, "modules", "demo", "internal", "ecode", name)
@@ -276,10 +276,10 @@ var DemoNotFound = xcode.NewWithMessage(700005, "记录不存在")
 
 // TestAppendDomainEcodeSyntaxBrokenRejectWrite 语法破坏的 ecode.go：正则级
 // 扫描可提取码号但 imports.Process 解析失败 → 校验拒写（文件零改动），
-// 绝不落盘半损坏产物（终审 Minor #3：行为经探针验证正确，此处补回归锚）。
+// 绝不落盘半损坏产物（改自 3：行为经探针验证正确，此处补回归锚）。
 func TestAppendDomainEcodeSyntaxBrokenRejectWrite(t *testing.T) {
 	dir := t.TempDir()
-	broken := `// Package ecode demo 模块私有错误码（spec §9.4）。
+	broken := `// Package ecode demo 模块私有错误码。
 package ecode
 
 import "github.com/gomooth/xerror/xcode"

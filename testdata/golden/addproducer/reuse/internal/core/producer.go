@@ -1,4 +1,4 @@
-// Package core demo 模块生产者发送函数（spec §5.3 依赖方向）：发送函数落
+// Package core demo 模块生产者发送函数（ 依赖方向）：发送函数落
 // core（业务包不依赖面），经平台 mqhelper 懒构造生产者——引擎由 [producer] 配置
 // 决定，模块零引擎 wiring（引擎构造统一走平台 engines.go 注册表）。
 package core

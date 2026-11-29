@@ -22,7 +22,7 @@ var registerFuncRe = regexp.MustCompile(`(?m)^func Register\(\)\s*\{`)
 // var Module 缺失（迁移半途被删标记行）同样按 V3 拒绝，绝不静默跳过。
 var registerMethodRe = regexp.MustCompile(`(?m)^func \(\w+ \*?\w+\) Register\(\)\s*\{`)
 
-// ManifestFile 清单文件落点（modules/modules.go，spec §9.9：mooth 独占维护）。
+// ManifestFile 清单文件落点（modules/modules.go， ：mooth 独占维护）。
 // 导出供 cmd 层引用，消除 "modules.go" 字面量重复。
 const ManifestFile = "modules.go"
 
@@ -35,7 +35,7 @@ func v3Error(moduleName string) error {
 // modules/modules.go：import 布局 = server-api 块（internal/global + 各模块字母序 +
 // sharedlang）+ 空行 + fwmod 行；var all 切片按模块字母序 + Register/Release 循环 +
 // shared 平台级命令固定尾段（Row 3 裁决：尾段写死于模板，与模板仓清单形态一致）。
-// 扫描到 V3 形态（有 Register 函数无 var Module）硬报错，绝不静默降级（spec §4.7）。
+// 扫描到 V3 形态（有 Register 函数无 var Module）硬报错，绝不静默降级。
 // 输出经 gofmt。
 func RegenManifest(modulesDir string) error {
 	names, err := listRegisteredModules(modulesDir)
@@ -44,7 +44,7 @@ func RegenManifest(modulesDir string) error {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(`// Package modules 模块装配清单（spec §9.9）：本文件由 mooth 独占维护，
+	sb.WriteString(`// Package modules 模块装配清单：本文件由 mooth 独占维护，
 // 无人手工编辑；新增/删除模块 = mooth 重生成此清单。
 package modules
 
@@ -87,7 +87,7 @@ func RegisterAll() {
 
 // EnsureV4Module 校验模块目录为 V4 形态（var Module \w+.IModule 存在，别名无关）；
 // 检测到 V3 形态（有 func Register() 无 var Module，包级函数或 module 方法形态）
-// 报错点名模块并给出迁移配方，绝不静默降级（spec §4.7：静默清退即失效类红线）。
+// 报错点名模块并给出迁移配方，绝不静默降级（静默清退即失效类红线）。
 // 非模块目录（两者皆无，如空目录/纯资源目录）不算 V3，返回 nil。
 func EnsureV4Module(moduleDir string) error {
 	hasVar, hasRegister, err := scanModuleDir(moduleDir)

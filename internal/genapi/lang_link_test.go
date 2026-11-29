@@ -92,7 +92,7 @@ func TestInsertLangEntriesMessyJson(t *testing.T) {
 }
 
 // TestInsertLangEntriesOnlyOneLangFile 只有单语言文件时只写该文件（有几个写几个，
-// glob 驱动——将来加 zh-HK 自动覆盖，spec §5.2）。
+// glob 驱动——将来加 zh-HK 自动覆盖）。
 func TestInsertLangEntriesOnlyOneLangFile(t *testing.T) {
 	dir := t.TempDir()
 	writeLangFile(t, dir, "ja-JP", "{\n  \"600001\": \"サンプル\"\n}\n")

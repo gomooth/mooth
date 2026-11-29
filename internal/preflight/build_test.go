@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// TestBuildVerify 收尾编译自检（E 波乙）：go build ./... 的真实跑（fixture
-// 极小仓，秒级）——A 波教训「E2E 冒烟必须含产物编译类验证，否则检查在损坏
+// TestBuildVerify 收尾编译自检：go build ./... 的真实跑（fixture
+// 极小仓，秒级）——「E2E 冒烟必须含产物编译类验证，否则检查在损坏
 // 产物上假绿」。绿 fixture 返回 nil；红 fixture 报错须三段式：头行（产物已
 // 生成但未过编译）、go build 输出透传、指路行（doctor 定位 + 产物保留不回滚）。
 func TestBuildVerify(t *testing.T) {
@@ -38,8 +38,7 @@ func TestBuildVerify(t *testing.T) {
 	}
 }
 
-// TestBuildVerifyHermetic BuildVerify 不得在受检目录留下编译产物（终审
-// Critical #1：go build ./... 在单 main 包目录会把可执行文件写到 cwd——
+// TestBuildVerifyHermetic BuildVerify 不得在受检目录留下编译产物（go build ./... 在单 main 包目录会把可执行文件写到 cwd——
 // fixture 被测试反复改写、git 树永久脏。hermetic 形态：-o 临时目录，产物
 // 不落受检仓）。
 func TestBuildVerifyHermetic(t *testing.T) {
@@ -66,7 +65,7 @@ func TestBuildVerifyHermetic(t *testing.T) {
 	}
 }
 
-// TestBuildVerifyNotAModule cwd 非 Go module 的报错指路（终审 Minor #1：
+// TestBuildVerifyNotAModule cwd 非 Go module 的报错指路（改自 1：
 // 「常见原因」原只列漂移/手工冲突，真实成因是 cwd 非 go module/非模板仓根）。
 func TestBuildVerifyNotAModule(t *testing.T) {
 	dir := t.TempDir() // 无 go.mod

@@ -19,12 +19,12 @@ var ecodeNewCodeRe = regexp.MustCompile(`(?:NewWithMessage|NewWithHTTPStatus)\(\
 // 新码插在锚之后——与模块内各注册函数 NOTE 锚同语义）。
 const ecodeNoteAnchor = "// NOTE: 模块业务错误码"
 
-// appendDomainEcode gen-api ecode 联动之码侧（spec §5.2）：在模块
+// appendDomainEcode gen-api ecode 联动之码侧：在模块
 // modules/<m>/internal/ecode/ecode.go 的 NOTE 锚后追加域 NotFound 码，
 // 返回该码号（langs 词条插入消费）。
 //
 // 码表与幂等扫描覆盖 internal/ecode/*.go 全目录（与 archtest 词条守护同口径
-// ——终审 Minor #4 修复：旁文件加码时码号分配同样看全）；追加只落主文件
+// ——旁文件加码时码号分配同样看全）；追加只落主文件
 // ecode.go。
 //
 // 幂等：目录内任一文件的非注释行含 <title>NotFound 标识符即零改动——同行可提
@@ -54,7 +54,7 @@ func appendDomainEcode(projectRoot, module, title string) (int, error) {
 		codeLines = append(codeLines, splitCodeLines(string(data))...)
 	}
 
-	// 幂等检测（标识符存在性先行，与码号提取分两步——终审 Important #1）：
+	// 幂等检测（标识符存在性先行，与码号提取分两步）：
 	// 非注释行含 <title>NotFound 即视为已存在（跳注释行，containsMountedLine
 	// 同款判据——防注释示例误报）；已存在且同行可提字面量码号 → 返回既有码号；
 	// 已存在但提不出（变量间接/无同行构造）→ 报错指路，绝不追加重复声明后报成功

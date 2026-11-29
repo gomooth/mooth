@@ -1,5 +1,5 @@
 // Package preflight 实现 mooth 生成命令的执行环境检查：模板仓结构版本对拍
-// （前置，spec E 波甲）与收尾编译自检（spec E 波乙），doctor 体检编排复用两者。
+// （前置）与收尾编译自检，doctor 体检编排复用两者。
 // 版本对拍的契约：模板仓根 check-in 静态标记文件 .mooth-layout（单行
 // TEMPLATE_LAYOUT_V<n>），mooth 只读不写——它表达的才是「模板仓结构版本」
 // 而非「上次跑 mooth 的版本」（modules/modules.go 由 mooth 独占整文件重写，
@@ -23,7 +23,7 @@ const markFile = ".mooth-layout"
 const layoutPrefix = "TEMPLATE_LAYOUT_V"
 
 // InstallHint 可粘贴的 mooth 重装指令（单源常量：升级方向硬报错文案与
-// doctor layout 检查共用——报错示例里的可粘贴代码必须有测试锁定，B 波教训）。
+// doctor layout 检查共用——报错示例里的可粘贴代码必须有测试锁定）。
 const InstallHint = "go install github.com/gomooth/mooth@latest"
 
 // ReadLayoutMark 读模板仓根的 .mooth-layout：返回 trim 后的版本串与是否
@@ -59,7 +59,7 @@ func parseLayoutNum(v string) (int, error) {
 	return n, nil
 }
 
-// EnsureLayoutCompatible 三向对拍 + 缺失语义（E 波甲）：
+// EnsureLayoutCompatible 三向对拍 + 缺失语义：
 //   - 模板 > mooth → error（升级方向硬报错，杀伤链确定：旧 mooth 不懂新
 //     结构；文案含可粘贴重装指令 InstallHint）；
 //   - 模板 < mooth → warning 放行（降级方向没有确定杀伤链，硬报错会误伤

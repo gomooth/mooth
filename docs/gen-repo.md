@@ -1,7 +1,16 @@
 # gen-repo - 生成数据层代码
 
 从 SQL Schema 生成领域模块的数据层五件套（动宾命名：`gen` + `repo`）。产物落
-quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V5`，spec §8）：
+quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V5`）：
+
+## 通用行为（v0.2.0 起）
+
+每条命令执行前置对拍仓根 `.mooth-layout`（版本漂移第一秒硬报错并给可粘贴重装指令
+`go install github.com/gomooth/mooth@latest`，模板仓零改动）；产物写盘后收尾自动
+`go build ./...`（失败不回滚、输出透传、指路 `mooth doctor`）。缺参在非交互环境
+（stdin 非 TTY，如 CI/脚本/AI）直接报错并给出完整命令示例，不进交互表单——
+脚本调用一律加 `--no-interactive`。排障第一步 `mooth doctor`（只读零写入，
+`--json` 供机器消费）。
 
 ```
 modules/<m>/internal/
@@ -12,7 +21,7 @@ modules/<m>/internal/
 └── cache/<table>.go     # 缓存（--cache 且表含过滤字段时生成；StringCacheManager）
 ```
 
-去除了旧结构的 `repository/{db}/` 分层与 `p` 前缀包名（模块即作用域，spec §8）。
+去除了旧结构的 `repository/{db}/` 分层与 `p` 前缀包名（模块即作用域）。
 
 ## 使用
 
@@ -48,7 +57,7 @@ mooth gen-repo -m order -d platform -s ./schema.sql -t products --cache
 
 - 显式 `ID/CreatedAt/UpdatedAt/DeletedAt` 四字段（不嵌 `gorm.Model`）
 - 语义化 gorm tag（`not null;default:current_timestamp` 等），驱动可移植
-- `DECIMAL` 列 → `decimal.Decimal`（import `shopspring/decimal`）；`JSON` 列 → `datatypes.JSON`——模板仓已声明这两个依赖
+- `DECIMAL` 列 → `decimal.Decimal`（import `shopspring/decimal`）；`JSON` 列 → `datatypes.JSON`——模板仓已声明这两个依赖；若 go.mod 尚未依赖（如裁剪后），gen-repo 收尾自动 `go get` + `go mod tidy` 补齐（幂等，已含零动作）
 
 ### 过滤字段判定
 
@@ -57,7 +66,7 @@ mooth gen-repo -m order -d platform -s ./schema.sql -t products --cache
 ### DAO 构造
 
 - 连接经模块 `dao.DBName()` 解析（`[modules.<m>].db_connect`，默认 `platform`）
-- db 不可用时构造即 panic-fast 报明确连接名（spec §9.5：构造失败显性化，不潜伏到首个请求）
+- db 不可用时构造即 panic-fast 报明确连接名（构造失败显性化，不潜伏到首个请求）
 
 ### 枚举
 

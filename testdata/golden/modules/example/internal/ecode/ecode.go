@@ -1,4 +1,4 @@
-// Package ecode example 模块私有错误码（spec §9.4，号段 6xxx）。
+// Package ecode example 模块私有错误码（ ，号段 6xxx）。
 // 通用 3xxx/4xxx 见 shared/ecode；本模块码从 600001 起递增。
 package ecode
 

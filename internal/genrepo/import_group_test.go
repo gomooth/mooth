@@ -67,7 +67,7 @@ CREATE TABLE ` + "`users`" + ` (
 	}
 	groupOK(t, model)
 
-	// struct 定义必须存在（终审 Critical 1 回归锚：模板重写曾丢 struct 段，
+	// struct 定义必须存在（回归锚：模板重写曾丢 struct 段，
 	// 五件套产物整体不可编译——dao 引用 model.User、migrate 登记 &model.User{}）
 	modelSrc := string(model)
 	if !strings.Contains(modelSrc, "type User struct") {
@@ -105,7 +105,7 @@ CREATE TABLE ` + "`users`" + ` (
 	}
 }
 
-// TestSplitImportsClassifier 分组判据直接单测（终审 Minor 1：首段无点判据对
+// TestSplitImportsClassifier 分组判据直接单测（首段无点判据对
 // server-api 一类连字符段路径会误入 std 组——当前调用域固定四类不可达，钉死判据）。
 func TestSplitImportsClassifier(t *testing.T) {
 	std, third := splitImports([]string{

@@ -1,4 +1,4 @@
-// Package userapi demo 模块用户端面（薄：controller 与路由挂载，spec §8）。
+// Package userapi demo 模块用户端面（薄：controller 与路由挂载）。
 // 只准 import internal/service/user（+ core 只读）；请求/响应 DTO 与格式校验在本包。
 package userapi
 

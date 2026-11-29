@@ -256,7 +256,7 @@ func GenerateRepositoryMultiDB(config MultiDBGeneratorConfig) error {
 
 	fmt.Printf("将为数据库 %s 生成 %d 个表\n", config.SelectedDB, len(tablesToGenerate))
 
-	// 目标模块树校验与落点（新模块结构，spec §8：modules/<m>/internal/{model,dao,...}）
+	// 目标模块树校验与落点（新模块结构， ：modules/<m>/internal/{model,dao,...}）
 	if config.Module == "" {
 		return fmt.Errorf("缺少 --module 参数（目标模块树，modules/<m>；先用 mooth new-module 创建）")
 	}
@@ -879,7 +879,7 @@ func (g *Generator) loadTemplates() {
 // generateEntity 生成实体文件
 func (g *Generator) generateEntity(data TemplateData) error {
 	// 生成文件路径 - 放在 {库名首字母}model/ 目录下
-	entityDir := filepath.Join(g.outputDir, "model") // modules/<m>/internal/model（去 p 前缀，spec §8）
+	entityDir := filepath.Join(g.outputDir, "model") // modules/<m>/internal/model（去 p 前缀）
 	// 使用表的单数形式作为文件名
 	singularName := schema.TableNameToSingular(data.TableName)
 	entityPath := filepath.Join(entityDir, fmt.Sprintf("%s.go", strings.ToLower(singularName)))

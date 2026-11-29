@@ -1,7 +1,7 @@
-// 生成命令的前置对拍与收尾编译接线（E 波甲/乙）：十命令 Run 体最开头
+// 生成命令的前置对拍与收尾编译接线：十命令 Run 体最开头
 // runPreflight（先于一切校验与写盘——版本不匹配时模板仓零改动），成功路径
 // 末尾 finishBuild（产物保留不回滚，失败指路）。两个 helper 是十命令的单一
-// 接线面，防逐命令复制漂移。（普通注释——cmd 包注释在 root.go，终审 Minor #5）
+// 接线面，防逐命令复制漂移。（普通注释——cmd 包注释在 root.go）
 package cmd
 
 import (
@@ -31,7 +31,7 @@ func shouldFinishBuild(dryRun bool) bool {
 }
 
 // reportPreflightWarning 打放行警告到 stderr（spec 甲节：警告不混入 stdout
-// 产物输出——脚本管道 stdout 时警告可见且不污染数据流；终审 Minor #2）。
+// 产物输出——脚本管道 stdout 时警告可见且不污染数据流）。
 func reportPreflightWarning(warning string) {
 	if warning != "" {
 		fmt.Fprintf(os.Stderr, "⚠️  %s\n", warning)

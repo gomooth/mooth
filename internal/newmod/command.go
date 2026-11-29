@@ -1,6 +1,6 @@
 // Package newmod 实现 mooth new-module / add-face 子命令的参数校验与模块树渲染
 // （实施计划 Task M2-M5）。生成的模块结构与 quick-server-template 的
-// modules/ 目录解剖一致（spec §8）。
+// modules/ 目录解剖一致。
 package newmod
 
 import (
@@ -38,7 +38,7 @@ var validFaces = func() map[Face]bool {
 const DefaultModulesDir = "modules"
 
 // TemplateLayoutVersion 生成的模块结构版本（与 quick-server-template 配套发布，
-// spec §10：mooth 与模板同版本配套，漂移由「生成物必须过守护测试」兜底）。
+// ：mooth 与模板同版本配套，漂移由「生成物必须过守护测试」兜底）。
 const TemplateLayoutVersion = "TEMPLATE_LAYOUT_V5"
 
 // Options new-module 命令参数（M2：仅参数层，渲染由 M3 的 Render 消费）。
@@ -54,7 +54,7 @@ type Options struct {
 	ModulesDir string
 }
 
-// reservedNames 不能用作模块名的包名（生成 <name>.go 与 package <name>，main 会与程序入口冲突）。
+// reservedNames 不能用作模块名的包名（生成 package <name>；main 会与程序入口冲突）。
 var reservedNames = map[string]bool{"main": true}
 
 // ParseFaces 解析逗号分隔的面名列表：空串返回空切片（缺省，由命令层走交互式询问）；

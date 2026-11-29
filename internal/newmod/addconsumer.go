@@ -83,7 +83,11 @@ func AddConsumer(opts AddConsumerOptions) error {
 
 	// 4. Register 登记（imports + 块；core.Topic<Pascal> 引用已在则跳过插入）
 	block := consumerRegisterBlock(opts.Topic, engine, opts.Group, pascal)
-	return patchModuleFile(filepath.Join(root, opts.Module+".go"),
+	mf, err := moduleFile(root, opts.Module)
+	if err != nil {
+		return err
+	}
+	return patchModuleFile(mf,
 		faceImports(modCtx, FaceConsumer),
 		block,
 		"core.Topic"+pascal,
@@ -113,7 +117,7 @@ func consumerRegisterBlock(topic, engine, group, pascal string) string {
 
 // ValidateTopic topic 规则：非空、charset [a-z0-9._-]（add-consumer/add-producer
 // 共用）。cmd 层引擎连带启用（ensureEngineEnabled，会改写模板仓）之前亦复用本
-// 函数先行拒非法 topic（终审 I-1 校验前移）。
+// 函数先行拒非法 topic（校验前移）。
 func ValidateTopic(topic string) error {
 	if topic == "" {
 		return fmt.Errorf("topic 不能为空")

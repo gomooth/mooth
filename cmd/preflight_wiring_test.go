@@ -15,7 +15,7 @@ import (
 )
 
 // TestRunPreflightRejectsWithoutTouchingRepo 升级方向硬报错时当前目录零改动
-// （E 波甲的接线契约：前置对拍先于一切写盘——版本不匹配时模板仓一个字节
+// （接线契约：前置对拍先于一切写盘——版本不匹配时模板仓一个字节
 // 都不能动。Review Focus #3 的 cmd 层锚）。
 func TestRunPreflightRejectsWithoutTouchingRepo(t *testing.T) {
 	dir := t.TempDir()
@@ -108,7 +108,7 @@ func TestShouldFinishBuild(t *testing.T) {
 }
 
 // TestReportPreflightWarningStderr 放行警告必须落 stderr（spec 甲节：警告
-// 不混入 stdout——脚本管道时 stdout 是数据流；终审 Minor #2）。
+// 不混入 stdout——脚本管道时 stdout 是数据流）。
 func TestReportPreflightWarningStderr(t *testing.T) {
 	saved := os.Stderr
 	r, w, err := os.Pipe()

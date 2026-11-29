@@ -2,7 +2,7 @@
 
 ecode: 7xxx
 
-Demo 领域模块（mooth new-module 生成，spec §8 模块解剖）。
+Demo 领域模块（mooth new-module 生成， 模块解剖）。
 
 ## 面
 - userapi（用户端，薄：controller 与路由挂载）

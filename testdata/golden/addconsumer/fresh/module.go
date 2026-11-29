@@ -1,4 +1,4 @@
-// Package demo Demo 领域模块（spec §8）：模块资产私有，
+// Package demo Demo 领域模块：模块资产私有，
 // 其他模块仅可经 facade.go 的只读接口消费；装配入口由 modules/modules.go 清单调用。
 package demo
 
@@ -10,6 +10,8 @@ import (
 	"server-api/modules/demo/internal/core"
 
 	fwmod "github.com/gomooth/framework/module"
+	"server-api/internal/mqhelper"
+	"server-api/modules/demo/consumer"
 )
 
 // module 模块生命周期协议实现（私有；装配清单经 Module 消费其两个相位）。
@@ -36,16 +38,14 @@ func (m *module) Register() {
 
 	// NOTE: 新面登记加在此处之前
 	// NOTE: 新任务登记加在此处之前
-	// demo:reload 一次性命令：-mode=cmd -cmd.name=demo:reload -cmd.args=key:value（业务入口在 internal/core）
-	registry.RegisterCommand(registry.Command{
-		Name: "demo:reload",
-		Run: func(ctx context.Context, args map[string]string) error {
-			slog.DebugContext(ctx, "demo:reload command", "args", args)
-			return core.RunDemoReload(ctx, args)
-		},
+	// NOTE: 新命令登记加在此处之前
+	// demo.events 消费者：redis 引擎（业务处理在面 consumer/）
+	registry.RegisterConsumer(registry.Consumer{
+		Engine: "redis",
+		Topic:  core.TopicDemoEvents,
+		Handle: mqhelper.BridgeHandler(consumer.DemoEventsHandler),
 	})
 
-	// NOTE: 新命令登记加在此处之前
 	// NOTE: 新消费者登记加在此处之前
 
 	registerMigration()

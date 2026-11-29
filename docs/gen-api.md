@@ -1,7 +1,16 @@
 # gen-api - 生成 API 代码
 
 在既有领域模块的面内生成业务域代码（动宾命名：`gen` + `api`）。产物落
-quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V5`，spec §8）：
+quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V5`）：
+
+## 通用行为（v0.2.0 起）
+
+每条命令执行前置对拍仓根 `.mooth-layout`（版本漂移第一秒硬报错并给可粘贴重装指令
+`go install github.com/gomooth/mooth@latest`，模板仓零改动）；产物写盘后收尾自动
+`go build ./...`（失败不回滚、输出透传、指路 `mooth doctor`）。缺参在非交互环境
+（stdin 非 TTY，如 CI/脚本/AI）直接报错并给出完整命令示例，不进交互表单——
+脚本调用一律加 `--no-interactive`。排障第一步 `mooth doctor`（只读零写入，
+`--json` 供机器消费）。
 
 - controller/router 落 `modules/<m>/<face>/<domain>/`（域目录，域内聚）
 - service/request/response 落 `modules/<m>/internal/service/<face>/<domain>/`（能力包）
@@ -65,7 +74,7 @@ modules/order/
 
 域产物落盘后自动改写面壳 `main.go`：追加 import 与 `product.Register(protected)`
 调用（NOTE 锚注释块之后插入），改写后经 goimports 规范化。幂等——重跑检测到
-已挂载即跳过，面壳手改内容零丢失。**默认挂受保护组 protected**（B 波 fail-secure：
+已挂载即跳过，面壳手改内容零丢失。**默认挂受保护组 protected**（fail-secure：
 V5 面壳自带 `protected := router.Group("/<模块>", account.Facade.<Guard>()...)`，
 域路由整体过 JWT/AppID 链）；显式公开端点用 `--public` 旗标挂裸 `router`（域
 router 内部已 `Group("/<复数>")`，路径 `/products`）；挂载后手工调整分组
@@ -88,7 +97,7 @@ bind 后即调 `in.Validate()`；`Validate()` 空实现 `return nil`（无字段
 
 ## ecode/langs 联动（命令内闭环）
 
-域产物落盘后自动登记联动资产（D 波：产物即教程——用户看到的第一处业务代码
+域产物落盘后自动登记联动资产（产物即教程——用户看到的第一处业务代码
 就是「码 + 词条 + WithXCode」三件套的正确用法）：
 
 - `internal/ecode/ecode.go`：NOTE 锚后追加 `var <Title>NotFound =

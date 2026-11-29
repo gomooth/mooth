@@ -30,7 +30,7 @@ type AddFaceOptions struct {
 }
 
 // AddFace 给既有模块补面（M5）：渲染该面的文件（面壳 + 能力包，复用 M3 面渲染），
-// 在模块根 <name>.go 的 Register 内按分 kind NOTE 锚点追加登记（回退链兼容旧单锚，
+// 在模块装配文件（module.go，旧形态 <name>.go）的 Register 内按分 kind NOTE 锚点追加登记（回退链兼容旧单锚，
 // 既有手改内容不重排），同步重生成模块清单。模块不存在 / 面已存在 / 非法面名 → error。
 func AddFace(opts AddFaceOptions) error {
 	dir := opts.ModulesDir
@@ -98,7 +98,10 @@ func AddFace(opts AddFaceOptions) error {
 func checkFaceAbsent(root, name string, face Face) error {
 	switch face {
 	case FaceJob:
-		module := filepath.Join(root, name+".go")
+		module, mErr := moduleFile(root, name)
+		if mErr != nil {
+			return mErr
+		}
 		data, err := os.ReadFile(module)
 		if err != nil {
 			return fmt.Errorf("读模块装配文件失败: %w", err)
@@ -123,12 +126,16 @@ func faceDirName(face Face) string {
 	return string(face)
 }
 
-// patchModuleRegister 在模块根 <name>.go 追加面登记：import 块尾插 import、
+// patchModuleRegister 在模块装配文件（moduleFile 定位）追加面登记：import 块尾插 import、
 // 分 kind 锚行前插登记块（回退链见 insertBeforeAnchor）。
 // 改写后经 gofmt 校验（语法破坏即报错，不落盘）。B3 起通用补丁引擎沉淀于
 // patchModuleFile（addfeature.go，与 add-consumer 等增量命令共用）。
 func patchModuleRegister(root string, ctx renderCtx, face Face) error {
-	return patchModuleFile(filepath.Join(root, ctx.Name+".go"),
+	mf, err := moduleFile(root, ctx.Name)
+	if err != nil {
+		return err
+	}
+	return patchModuleFile(mf,
 		faceImports(ctx, face),
 		faceRegisterBlock(ctx, face),
 		blockRegisterMark(face, ctx),

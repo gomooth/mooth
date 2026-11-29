@@ -10,8 +10,8 @@ import (
 )
 
 // TestGuardInteractiveBlocked 非交互环境（stdin 非 TTY 或 --no-interactive）
-// 必须报错且不进 huh——挂死 AI 与非交互脚本是 E 波反目标。报错文案含缺失
-// 参数描述与完整可粘贴命令示例（B 波教训：可粘贴内容必须有测试锁定）。
+// 必须报错且不进 huh——挂死 AI 与非交互脚本是设计红线。报错文案含缺失
+// 参数描述与完整可粘贴命令示例（可粘贴内容必须有测试锁定）。
 func TestGuardInteractiveBlocked(t *testing.T) {
 	t.Cleanup(func() { noInteractive = false })
 

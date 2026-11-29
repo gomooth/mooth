@@ -61,7 +61,7 @@ func TestRenderFaceComposition(t *testing.T) {
 		"README.md",
 		"facade.go",
 		"migrate.go",
-		"demo.go",
+		"module.go",
 	}
 	for _, rel := range mustExist {
 		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
@@ -83,7 +83,7 @@ func TestRenderFaceComposition(t *testing.T) {
 	}
 
 	// consumer 面登记引用 core 词汇表；Register 尾部带四条分 kind 锚（B3-B6 插入依赖）
-	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	module, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func copyTree(src, dst string) error {
 	})
 }
 
-// TestGuardCallFaceDir GuardCall 单一权威导出（终审 Minor #6）：面目录 →
+// TestGuardCallFaceDir GuardCall 单一权威导出（改自 6）：面目录 →
 // facade guard 调用串，与 httpFaces 模板接线同源——genapi 门禁报错示例
 // 引用它，防两处字符串漂移（guardCall 错拼事故的根因闭环）。
 func TestGuardCallFaceDir(t *testing.T) {

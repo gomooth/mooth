@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestPrevalidateAdd 拒绝矩阵（终审 I-1 校验前移）：prevalidateAdd 是
+// TestPrevalidateAdd 拒绝矩阵（校验前移）：prevalidateAdd 是
 // add-consumer/add-producer 在引擎连带启用（ensureEngineEnabled——会改写模板仓
 // 四处：go get + engines.go 插块 + tidy + config 追加）之前的全参数校验。本函数
 // 零写入、不触 engineenable——下列任一非法参数被拒时，Run 中先 os.Exit、
@@ -24,7 +24,7 @@ func TestPrevalidateAdd(t *testing.T) {
 		kafkaGroup string
 		want       string
 	}{
-		// 终审 I-1 原案：非法 topic + 非默认引擎组合——接线前被拒
+		// 非法 topic + 非默认引擎组合——接线前被拒
 		{"非法topic加kafka", "order", "Order.Created", "kafka", "", "topic"},
 		{"空topic加rabbitmq", "order", "", "rabbitmq", "", "topic"},
 		// 非法引擎名在任何接线（含 engines.go 读取）之前被拒

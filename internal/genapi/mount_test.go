@@ -12,7 +12,7 @@ import (
 // freshShell 照 newmod face_http.go.tmpl 渲染产物形态（TEMPLATE_LAYOUT_V5：
 // import account 块、受保护组 protected、NOTE 锚、注释示例行
 // // product.Register(protected)）——gen-api 挂载的主旅程起点。
-const freshShell = `// Package userapi order 模块用户端面（薄：controller 与路由挂载，spec §8）。
+const freshShell = `// Package userapi order 模块用户端面（薄：controller 与路由挂载）。
 // 只准 import internal/service/user（+ core 只读）；请求/响应 DTO 与格式校验在本包。
 package userapi
 
@@ -40,7 +40,7 @@ func Register(router *gin.Engine) {
 `
 
 // v4Shell 旧形态面壳（TEMPLATE_LAYOUT_V4：无 protected 组）——门禁用例 fixture。
-const v4Shell = `// Package userapi order 模块用户端面（薄：controller 与路由挂载，spec §8）。
+const v4Shell = `// Package userapi order 模块用户端面（薄：controller 与路由挂载）。
 // 只准 import internal/service/user（+ core 只读）；请求/响应 DTO 与格式校验在本包。
 package userapi
 
@@ -80,7 +80,7 @@ func setupMountProjectAt(t *testing.T, shellContent, faceDir string) string {
 	if err := os.MkdirAll(filepath.Join(root, "modules", "order", faceDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// D 波：GenerateAPI 的 ecode/langs 联动要求模块资产在位（new-module 产物形态）
+	//GenerateAPI 的 ecode/langs 联动要求模块资产在位（new-module 产物形态）
 	seedEcodeAndLangs(t, root, "order")
 	if shellContent != "" {
 		if err := os.WriteFile(filepath.Join(root, "modules", "order", faceDir, "main.go"), []byte(shellContent), 0o644); err != nil {
@@ -255,7 +255,7 @@ func TestMountPackageNameConflict(t *testing.T) {
 }
 
 // TestMountConflictIgnoresCommentedPaths 注释里的引号路径不得误报包名冲突
-// （终审 Minor 2：检测曾扫全文件行，注释/字符串中的同尾段路径会误报）。
+// （检测曾扫全文件行，注释/字符串中的同尾段路径会误报）。
 func TestMountConflictIgnoresCommentedPaths(t *testing.T) {
 	src := `package userapi
 
@@ -279,7 +279,7 @@ func Register(router *gin.Engine) {
 	}
 }
 
-// TestMountAliasedImportBinding 用户给同路径 import 起了别名（终审 Minor 3）：
+// TestMountAliasedImportBinding 用户给同路径 import 起了别名：
 // 挂载须用绑定名（别名）调用，不得插入引用未定义的 domain 名。
 func TestMountAliasedImportBinding(t *testing.T) {
 	aliased := strings.Replace(freshShell,
@@ -417,7 +417,7 @@ func TestMountV4ShellPublicGate(t *testing.T) {
 	}
 }
 
-// TestMountV4ShellGateFaceHints 门禁升级示例的方法名正确性（终审 Important #1）：
+// TestMountV4ShellGateFaceHints 门禁升级示例的方法名正确性：
 // guardHint 曾对 openapi 面拼出 OpenapiAuthGuard()（facade 无此方法）——V4 存量
 // 用户照抄「升级两行」必编译失败。三面的报错示例都须是可粘贴的完整正确调用。
 func TestMountV4ShellGateFaceHints(t *testing.T) {
@@ -443,7 +443,7 @@ func TestMountV4ShellGateFaceHints(t *testing.T) {
 	}
 }
 
-// TestMountRemovesPlaceholder 占位行的挂载期清理（终审 Minor #4）：
+// TestMountRemovesPlaceholder 占位行的挂载期清理（改自 4）：
 // 挂受保护组（Register(protected) 落位）后 `_ = protected` 占位与注释行一并
 // 删除——protected 已有真实使用者，清理责任不留用户；--public 挂 router 时
 // protected 仍无使用者，占位必须保留。

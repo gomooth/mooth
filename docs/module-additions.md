@@ -4,6 +4,15 @@
 单体结构，`TEMPLATE_LAYOUT_V5`）的**既有模块**按 topic / 任务 / 命令粒度追加资产
 （不重建模块树、不动模块清单）。
 
+## 通用行为（v0.2.0 起）
+
+每条命令执行前置对拍仓根 `.mooth-layout`（版本漂移第一秒硬报错并给可粘贴重装指令
+`go install github.com/gomooth/mooth@latest`，模板仓零改动）；产物写盘后收尾自动
+`go build ./...`（失败不回滚、输出透传、指路 `mooth doctor`）。缺参在非交互环境
+（stdin 非 TTY，如 CI/脚本/AI）直接报错并给出完整命令示例，不进交互表单——
+脚本调用一律加 `--no-interactive`。排障第一步 `mooth doctor`（只读零写入，
+`--json` 供机器消费）。
+
 四命令均要求模块已由 [new-module](./new-module.md) 创建（`internal/core` 存在），
 缺省参数走交互式询问。
 

@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// ecodeLineRe README 中的 ecode 号段声明行（spec §9.4：声明形如 `ecode: 7xxx`，
+// ecodeLineRe README 中的 ecode 号段声明行（声明形如 `ecode: 7xxx`，
 // 只认可分配段 5-9；位置容错——模板仓 example 的声明在标题之后）。
 var ecodeLineRe = regexp.MustCompile(`(?m)^\s*ecode:\s*([5-9])xxx\s*$`)
 

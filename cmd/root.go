@@ -32,8 +32,7 @@ var rootCmd = &cobra.Command{
 
 // formatVersion --version 三行输出：mooth 版本 / module version（go install
 // 产物为真实 tag、go build 为伪版本+dirty、go test/无 VCS 为 dev）/ 模板结构
-// 配套版本（newmod 单源常量）。「源码构建」legend 仅在真 dev 时显示（终审
-// Minor #6：静态 legend 对 go build 伪版本自相矛盾）。
+// 配套版本（newmod 单源常量）。「源码构建」legend 仅在真 dev 时显示（防静态 legend 对 go build 伪版本自相矛盾）。
 func formatVersion() string {
 	mv := preflight.ResolveModuleVersion()
 	legend := ""
@@ -51,7 +50,7 @@ func Execute() error {
 
 func init() {
 	rootCmd.Flags().BoolVarP(&showVersion, "version", "v", false, "显示版本（含模板结构配套版本）")
-	// E 波 G5：非交互安全——显式禁止交互式询问（AI/脚本确定性，即使终端也报错）
+	// 非交互安全——显式禁止交互式询问（AI/脚本确定性，即使终端也报错）
 	rootCmd.PersistentFlags().BoolVar(&noInteractive, "no-interactive", false,
 		"禁止交互式询问（非交互环境缺参直接报错并给出完整命令示例）")
 

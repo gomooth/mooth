@@ -1,4 +1,4 @@
-// Package demo Demo 领域模块（spec §8）：模块资产私有，
+// Package demo Demo 领域模块：模块资产私有，
 // 其他模块仅可经 facade.go 的只读接口消费；装配入口由 modules/modules.go 清单调用。
 package demo
 
@@ -35,6 +35,13 @@ func (m *module) Register() {
 	})
 
 	// NOTE: 新面登记加在此处之前
+	// demo.cleanup 定时任务：*/5 * * * *（业务入口在 internal/core）
+	registry.RegisterJob(registry.Job{
+		Name: "demo.cleanup",
+		Spec: "*/5 * * * *",
+		Run:  core.RunDemoCleanup,
+	})
+
 	// NOTE: 新任务登记加在此处之前
 	// NOTE: 新命令登记加在此处之前
 	// NOTE: 新消费者登记加在此处之前

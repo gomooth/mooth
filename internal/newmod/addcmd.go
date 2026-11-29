@@ -73,7 +73,10 @@ func AddCmd(opts AddCmdOptions) (skippedRegistration bool, err error) {
 
 	// 3. Register 登记（补 core/context/log/slog import；Name: "<name>" 已在则跳过插入）。
 	// 跳过即孤儿路径：先读模块文件判 mark，把「登记未被本次写入」如实上报。
-	modPath := filepath.Join(root, opts.Module+".go")
+	modPath, err := moduleFile(root, opts.Module)
+	if err != nil {
+		return false, err
+	}
 	mark := fmt.Sprintf("Name: %q", opts.Name)
 	if data, readErr := os.ReadFile(modPath); readErr == nil && containsMark(string(data), mark) {
 		skippedRegistration = true

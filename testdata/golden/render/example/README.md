@@ -2,7 +2,7 @@
 
 ecode: 6xxx
 
-Example 领域模块（mooth new-module 生成，spec §8 模块解剖）。
+Example 领域模块（mooth new-module 生成， 模块解剖）。
 
 ## 任务与命令
 

@@ -42,7 +42,7 @@ func New{{.StructName}}() I{{.StructName}} {
 	result := &{{.LowerStructName}}{}
 	{{- end}}
 
-	// spec §9.5：构造失败在启动期显性化——db 不可用时 panic-fast（而非潜伏到首个请求 nil panic）
+	// ：构造失败在启动期显性化——db 不可用时 panic-fast（而非潜伏到首个请求 nil panic）
 	db, _ := global.Database().Get(DBName())
 	if db == nil {
 		panic("{{.Module}} dao.New{{.StructName}}: database connection " + DBName() + " unavailable")

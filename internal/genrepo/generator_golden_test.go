@@ -21,7 +21,7 @@ func ensureModule(t *testing.T, root, name string) {
 }
 
 // TestGenerateRepositoryTargetsModuleLayout repogen 五件套必须落 modules/<m>/internal/
-// （model/dao/cache/attr/filter，去 p 前缀与 repository 分层，spec §8）。
+// （model/dao/cache/attr/filter，去 p 前缀与 repository 分层）。
 func TestGenerateRepositoryTargetsModuleLayout(t *testing.T) {
 	root := t.TempDir()
 	ensureModule(t, root, "order")

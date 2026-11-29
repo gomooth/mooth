@@ -1,4 +1,4 @@
-// doctor 一键体检（E 波丙）：六检查编排——mooth 自身 / 模板仓识别 / layout
+// doctor 一键体检：六检查编排——mooth 自身 / 模板仓识别 / layout
 // 对拍（复用甲）/ config 完整性 / 引擎接线一致性 / 编译（复用乙）。只读零写入。
 // 分级总原则：运行时确定红 = fail；上手未完成 / 运行时可容错 = warn；检查
 // 无对象 = skip（doctor 不越权做配置校验器——启动报错归平台层）。退出码语义
@@ -150,7 +150,7 @@ func configCheck(cfg string) (Status, string) {
 // enginesCheck 引擎接线一致性：consumer 空 = ok（运行时 normalizeEngine 归一
 // redis，与平台行为一致）；producer 空或未配 = 懒构造合法——**无运行时归一**
 // （qst mqhelper GetProducer 对空 engine 返回 ErrProducerNotConfigured，
-// 终审 Important #2：doctor 不得称已归一接线，结论须与运行时一致）；非 redis
+// doctor 不得称已归一接线，结论须与运行时一致）；非 redis
 // 引擎三落点核对——engines.go 注册行 + go.mod 依赖 + config 段，缺口 fail 且
 // 点名（运行时确定红：启动即报错，doctor 把「启动才发现」提前到「上手第一
 // 天」）。单检查项承载双侧语义（Ruling：side 级状态入 detail，项级状态取
@@ -163,7 +163,7 @@ func enginesCheck(cfg, enginesSrc, goModSrc string) (Status, string) {
 	status := StatusOK
 	for _, side := range []struct {
 		name      string
-		engine    string // 已归一小写（平台 normalizeEngine 大小写不敏感，Minor #3）
+		engine    string // 已归一小写（平台 normalizeEngine 大小写不敏感）
 		found     bool
 		regMark   string
 		normalize bool // 空值是否运行时归一（consumer 归一 / producer 报错）

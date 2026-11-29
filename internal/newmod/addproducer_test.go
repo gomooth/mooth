@@ -20,7 +20,7 @@ func TestAddProducer(t *testing.T) {
 	}
 	renderConsumerBaseForTest(t, dir)
 
-	modulePath := filepath.Join(dir, "demo", "demo.go")
+	modulePath := filepath.Join(dir, "demo", "module.go")
 	moduleBefore, err := os.ReadFile(modulePath)
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +179,7 @@ func TestAddProducerIdempotent(t *testing.T) {
 	for _, rel := range []string{
 		filepath.Join("internal", "core", "producer.go"),
 		filepath.Join("internal", "core", "topics.go"),
-		"demo.go",
+		"module.go",
 	} {
 		data, err := os.ReadFile(filepath.Join(dir, "demo", rel))
 		if err != nil {

@@ -48,7 +48,7 @@ func TestAddCmd(t *testing.T) {
 	}
 
 	// 2. Register 登记块：闭包委托形态（slog.DebugContext + core.Run<Pascal>(ctx, args)）
-	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	module, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestAddCmdNameSeparatorColon(t *testing.T) {
 	if !strings.Contains(string(cmd), "func RunDemoReload(ctx context.Context, args map[string]string) error") {
 		t.Errorf("命令体应含 RunDemoReload:\n%s", cmd)
 	}
-	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	module, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestAddCmdIdempotent(t *testing.T) {
 		t.Fatalf("首次追加失败: %v", err)
 	}
 
-	modulePath := filepath.Join(dir, "demo", "demo.go")
+	modulePath := filepath.Join(dir, "demo", "module.go")
 	cmdPath := filepath.Join(dir, "demo", "internal", "core", "demo_reload.go")
 	beforeModule, err := os.ReadFile(modulePath)
 	if err != nil {
@@ -206,7 +206,7 @@ func TestAddCmdRegisterMarkSkip(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "internal", "core", "demo_simple.go")); err != nil {
 		t.Fatalf("命令体文件应生成: %v", err)
 	}
-	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	module, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestAddCmdNamePrefixNoFalseMark(t *testing.T) {
 		}
 	}
 
-	module, err := os.ReadFile(filepath.Join(dir, "demo", "demo.go"))
+	module, err := os.ReadFile(filepath.Join(dir, "demo", "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestAddCmdConsecutiveSeparatorName(t *testing.T) {
 		t.Errorf("不得产出 demo__simple.go（切词分歧会致 core 包跨文件双重声明）")
 	}
 	// 连写名也不得产生第二条登记（拒绝发生在任何落盘之前）
-	module, err := os.ReadFile(filepath.Join(dir, "demo", "demo.go"))
+	module, err := os.ReadFile(filepath.Join(dir, "demo", "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}

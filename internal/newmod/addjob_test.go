@@ -49,7 +49,7 @@ func TestAddJob(t *testing.T) {
 	}
 
 	// 2. Register 登记块：Name/Spec/Run 委托形态，插任务锚之前，core import 补齐
-	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	module, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestAddJobJobFaceBase(t *testing.T) {
 	}
 
 	root := filepath.Join(dir, "demo")
-	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	module, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestAddJobJobFaceBase(t *testing.T) {
 	if _, err := AddJob(AddJobOptions{Module: "demo", Name: "order.sync", Spec: "@daily", ModulesDir: dir}); err != nil {
 		t.Fatalf("追加第二个任务失败: %v", err)
 	}
-	module2, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	module2, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestAddJobIdempotent(t *testing.T) {
 		t.Errorf("首次追加不应报登记跳过")
 	}
 
-	modulePath := filepath.Join(dir, "demo", "demo.go")
+	modulePath := filepath.Join(dir, "demo", "module.go")
 	jobPath := filepath.Join(dir, "demo", "internal", "core", "demo_cleanup.go")
 	beforeModule, err := os.ReadFile(modulePath)
 	if err != nil {
@@ -284,7 +284,7 @@ func TestAddJobNamePrefixNoFalseMark(t *testing.T) {
 		}
 	}
 
-	module, err := os.ReadFile(filepath.Join(dir, "demo", "demo.go"))
+	module, err := os.ReadFile(filepath.Join(dir, "demo", "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,5 +336,57 @@ func TestAddJobGolden(t *testing.T) {
 			}
 			assertTreeEqual(t, filepath.Join(goldenAddJobDir, tc.name), filepath.Join(dir, "demo"))
 		})
+	}
+}
+
+// TestAddJobLegacyModuleFileName 旧形态兼容（moduleFile 回退分支）：外部既有
+// 模块（V3 以来的 <name>.go 装配文件）上 add-job 必须照常登记——module.go
+// 优先、<name>.go 回退的双名定位承诺。
+func TestAddJobLegacyModuleFileName(t *testing.T) {
+	dir := t.TempDir()
+	// 手工建旧形态模块树（<name>.go 为装配文件，含任务登记锚）
+	root := filepath.Join(dir, "demo")
+	if err := os.MkdirAll(filepath.Join(root, "internal", "core"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// v0.2.0 及以前的产物形态：V4 生命周期内容 + <name>.go 文件名
+	legacy := `package demo
+
+import (
+	"context"
+
+	fwmod "github.com/gomooth/framework/module"
+	"server-api/internal/registry"
+)
+
+var Module fwmod.IModule = &module{}
+
+type module struct{}
+
+func (m *module) Register() {
+	// NOTE: 新任务登记加在此处之前
+}
+
+func (m *module) Release(ctx context.Context) error {
+	return nil
+}
+`
+	if err := os.WriteFile(filepath.Join(root, "demo.go"), []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	skipped, err := AddJob(AddJobOptions{Module: "demo", Name: "demo.cleanup", Spec: "*/10 * * * *", ModulesDir: dir})
+	if err != nil {
+		t.Fatalf("旧形态模块（demo.go）追加任务应走回退定位成功: %v", err)
+	}
+	if skipped {
+		t.Errorf("无既有登记不应报跳过")
+	}
+	data, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `Name: "demo.cleanup"`) {
+		t.Errorf("旧形态装配文件应被登记写入:\n%s", data)
 	}
 }

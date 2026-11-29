@@ -148,7 +148,7 @@ func TestDoctorEngineEmptySemantics(t *testing.T) {
 	}
 	rep := RunDoctor(dir)
 	// consumer 空 → ok（归一）；producer 空 → ok 但 detail 必须说懒构造
-	// 未配（终审 Important #2：producer 无运行时归一——qst mqhelper
+	// 未配（producer 无运行时归一——qst mqhelper
 	// GetProducer 对空 engine 返回 ErrProducerNotConfigured，doctor 若称
 	// 「redis 归一恒已接线」则结论与运行时相反）
 	st, detail := statusOf(t, rep, "engines")

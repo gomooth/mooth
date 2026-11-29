@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// langsZhCNMsg / langsOtherMsg 域 NotFound 词条文案（spec §5.2：zh-* 前缀语言
+// langsZhCNMsg / langsOtherMsg 域 NotFound 词条文案（zh-* 前缀语言
 // 中文文案，其余语言英文——零配置覆盖现状语言集合，新语言文件出现即自动登记）。
 const (
 	langsZhCNMsg  = "记录不存在"
@@ -18,7 +18,7 @@ const (
 	langsEOFTail  = "\n" // 序列化产物末尾换行（与模块 langs 现产物字节形态一致）
 )
 
-// insertLangEntries gen-api ecode 联动之词条侧（spec §5.2）：向模块
+// insertLangEntries gen-api ecode 联动之词条侧：向模块
 // modules/<m>/langs/*.json 插入码 <code> 的词条（glob 驱动——有几个语言文件
 // 写几个）。
 //
