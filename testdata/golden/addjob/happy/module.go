@@ -1,4 +1,4 @@
-// Package demo Demo 领域模块（spec §8）：模块资产私有，
+// Package demo Demo 领域模块：模块资产私有，
 // 其他模块仅可经 facade.go 的只读接口消费；装配入口由 modules/modules.go 清单调用。
 package demo
 
@@ -9,7 +9,6 @@ import (
 	"server-api/modules/demo/userapi"
 
 	fwmod "github.com/gomooth/framework/module"
-	"log/slog"
 	"server-api/modules/demo/internal/core"
 )
 
@@ -23,16 +22,14 @@ func (m *module) Register() {
 	registry.RegisterRoutes(registry.PortUser, userapi.Register)
 
 	// NOTE: 新面登记加在此处之前
-	// NOTE: 新任务登记加在此处之前
-	// demo-simple 一次性命令：-mode=cmd -cmd.name=demo-simple -cmd.args=key:value（业务入口在 internal/core）
-	registry.RegisterCommand(registry.Command{
-		Name: "demo-simple",
-		Run: func(ctx context.Context, args map[string]string) error {
-			slog.DebugContext(ctx, "demo-simple command", "args", args)
-			return core.RunDemoSimple(ctx, args)
-		},
+	// demo.cleanup 定时任务：*/10 * * * *（业务入口在 internal/core）
+	registry.RegisterJob(registry.Job{
+		Name: "demo.cleanup",
+		Spec: "*/10 * * * *",
+		Run:  core.RunDemoCleanup,
 	})
 
+	// NOTE: 新任务登记加在此处之前
 	// NOTE: 新命令登记加在此处之前
 	// NOTE: 新消费者登记加在此处之前
 

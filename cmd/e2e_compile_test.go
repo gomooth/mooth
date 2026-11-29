@@ -9,8 +9,8 @@ import (
 )
 
 // TestE2EConsumerTemplateCompiles consumer 形态范本测试的产物级编译验证
-// （终审 Minor #4：module_test.go.tmpl 的 11 个 golden 全是文本对拍，consumer
-// 块从未被编译执行——A 波教训「E2E 必含产物编译」）。
+// （改自 4：module_test.go.tmpl 的 11 个 golden 全是文本对拍，consumer
+// 块从未被编译执行——「E2E 必含产物编译」教训）。
 //
 // 真实链路：浅 clone 兄弟目录的 quick-server-template → mooth 二进制
 // new-module --faces user,consumer → go build + go test ./modules/<m>/...。

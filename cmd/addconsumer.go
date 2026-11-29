@@ -36,7 +36,7 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 如果没有提供参数，将进入交互式模式询问参数。`,
 	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		// 前置对拍：先于一切校验与写盘——版本不匹配时模板仓零改动
 		if warn, err := runPreflight(); err != nil {
 			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
@@ -62,7 +62,7 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 			}
 		}
 
-		// 廉价校验前移（终审 I-1）：引擎连带启用会改写模板仓四处（go get +
+		// 廉价校验前移：引擎连带启用会改写模板仓四处（go get +
 		// engines.go 插块 + tidy + config 追加），全部参数先经校验——非法引擎名/
 		// topic 字符集/--kafka-group 配非 kafka 引擎/模块不存在在任何接线写入
 		// 之前被拒（含非 qst 根目录时非法引擎名不再误导报「非模板仓根」）
@@ -90,7 +90,7 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 			os.Exit(1)
 		}
 
-		// 收尾编译自检（E 波乙）：产物保留不回滚，失败指路
+		// 收尾编译自检：产物保留不回滚，失败指路
 		if err := finishBuild(); err != nil {
 			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
@@ -202,7 +202,7 @@ func engineSummary(engine string) string {
 	return engine
 }
 
-// prevalidateAdd 廉价参数校验前移（终审 I-1，add-consumer/add-producer 共用）：
+// prevalidateAdd 廉价参数校验前移（add-consumer/add-producer 共用）：
 // 引擎连带启用（ensureEngineEnabled）会改写模板仓四处（go get + engines.go 插块 +
 // go mod tidy + 两 config 追加），校验必须先行——非法引擎名/topic 字符集/
 // --kafka-group 配非 kafka 引擎/模块不存在在任何接线写入之前被拒。校验逻辑

@@ -23,7 +23,7 @@ import (
 	// "server-api/modules/order/internal/model" // NOTE: 登记首个表后解开此 import
 )
 
-// registerMigration 登记模块迁移：表所有权归模块（spec §9.9 分布式迁移），
+// registerMigration 登记模块迁移：表所有权归模块（ 分布式迁移），
 // 操作模型即 DDL 权威；迁移禁建外键，索引一律 gorm 自动命名。
 func registerMigration() {
 	registry.RegisterMigration(migrate)
@@ -183,7 +183,7 @@ func TestRegisterMigrationsNoMigrateFile(t *testing.T) {
 	}
 }
 
-// TestRegisterMigrationsImportOnly 半手工状态（终审 Minor 4）：tables 已手工登记、
+// TestRegisterMigrationsImportOnly 半手工状态：tables 已手工登记、
 // model import 仍注释——gen-repo 只解开 import，不插入空块、不打印「0 表」。
 func TestRegisterMigrationsImportOnly(t *testing.T) {
 	half := strings.Replace(freshMigrate,

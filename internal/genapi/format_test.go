@@ -129,7 +129,7 @@ func TestGenerateAPIServiceImportConditional(t *testing.T) {
 
 // TestGenerateAPIPresetsImportUsage 三预设产物 import 全部被使用——经 imports.Process
 // 幂等即同时覆盖「无未使用 import（编译可用）」与「goimports -l 双空（CI gate）」两条
-// 口径（终审 Critical 2 回归锚：request.go 的 httpmodel/xerror 曾无条件 import，
+// 口径（回归锚：request.go 的 httpmodel/xerror 曾无条件 import，
 // write/read 预设产物编译失败且 gate 红）。
 func TestGenerateAPIPresetsImportUsage(t *testing.T) {
 	presets := []struct {

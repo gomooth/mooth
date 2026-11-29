@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TestUsesImport 产物目录 import 判定（复验缺陷 #1 的判定层）：walk 扫 .go
+// TestUsesImport 产物目录 import 判定：walk 扫 .go
 // 文本非注释行含 import 路径即真；空目录/不存在目录 false 不报错。
 func TestUsesImport(t *testing.T) {
 	dir := t.TempDir()

@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-// TestReadEngineValueEdgeCases 值解析边角（终审 Minor #3）：内联注释取引号内
+// TestReadEngineValueEdgeCases 值解析边角（改自 3）：内联注释取引号内
 // 值；无引号值支持；段边界外同键不误读。
 func TestReadEngineValueEdgeCases(t *testing.T) {
 	cfg := `[consumer]
@@ -31,7 +31,7 @@ engine = "kafka"
 }
 
 // TestEnginesCheckCaseInsensitive 引擎名大小写归一（平台 normalizeEngine
-// 大小写不敏感；doctor 字面比较会把 "Redis" 误报未知引擎——终审 Minor #3）。
+// 大小写不敏感；doctor 字面比较会把 "Redis" 误报未知引擎）。
 func TestEnginesCheckCaseInsensitive(t *testing.T) {
 	cfg := "[consumer]\nengine = \"Redis\"\n\n[producer]\nengine = \"redis\"\n"
 	st, detail := enginesCheck(cfg, "package x", "module x\n")

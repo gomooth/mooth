@@ -82,7 +82,7 @@ func TestParseLayoutNum(t *testing.T) {
 // （本测试运行期恒为 TEMPLATE_LAYOUT_V5）。硬报错（err 非空）只发生在升级方向
 // （模板 > mooth，杀伤链确定：旧 mooth 不懂新结构）；降级方向与缺失为警告放行
 // （兼容与否由编译收尾裁决——硬报错会误伤兼容场景）。InstallHint 全串必须出现在
-// 升级报错里（可粘贴指令——B 波教训：报错示例里的可粘贴代码必须有该路径的测试）。
+// 升级报错里（可粘贴指令——报错示例里的可粘贴代码必须有该路径的测试）。
 func TestEnsureLayoutCompatible(t *testing.T) {
 	cases := []struct {
 		name        string

@@ -17,7 +17,7 @@ type faceInfo struct {
 	Port      string // registry 端口常量名（如 PortUser）
 	PortDesc  string // 端口描述（如 用户端）
 	Service   string // 能力包目录与包名（如 user）
-	GuardCall string // 受保护组 guard 工厂调用串（B 波 spec D2：account facade 出口，模板生成 import + 组合）
+	GuardCall string // 受保护组 guard 工厂调用串（account facade 出口，模板生成 import + 组合）
 }
 
 // httpFaces 面名到渲染信息的映射（顺序即生成顺序）。
@@ -28,7 +28,7 @@ var httpFaces = map[Face]faceInfo{
 }
 
 // GuardCall 面目录 → facade guard 调用串（单一权威：模板接线与 genapi 门禁
-// 报错示例同源——终审 Minor #6，防两处字符串漂移）。未知面返回空串
+// 报错示例同源，防两处字符串漂移）。未知面返回空串
 // （genapi 侧上游 faceDirs 白名单已拦，此处防御性）。
 func GuardCall(faceDir string) string {
 	for _, info := range httpFaces {
@@ -81,11 +81,11 @@ func Render(opts Options) error {
 
 	// 恒定骨架：根包三件 + internal 子包 + langs + README
 	files := []fileSpec{
-		{tmpl: "module.go.tmpl", rel: opts.Name + ".go"},
+		{tmpl: "module.go.tmpl", rel: "module.go"},
 		{tmpl: "facade.go.tmpl", rel: "facade.go"},
 		{tmpl: "migrate.go.tmpl", rel: "migrate.go"},
 		{tmpl: "README.md.tmpl", rel: "README.md"},
-		{tmpl: "module_test.go.tmpl", rel: opts.Name + "_test.go"},
+		{tmpl: "module_test.go.tmpl", rel: "module_test.go"},
 		{tmpl: "core.go.tmpl", rel: "internal/core/core.go"},
 		{tmpl: "model.go.tmpl", rel: "internal/model/model.go"},
 		{tmpl: "dao.go.tmpl", rel: "internal/dao/dao.go"},

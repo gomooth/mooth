@@ -1,8 +1,8 @@
-// huh 交互的非交互安全（E 波 G5）：缺参时进 huh 表单会挂死 AI 与非交互
+// huh 交互的非交互安全：缺参时进 huh 表单会挂死 AI 与非交互
 // 脚本（stdin 非 TTY 无从应答）——guardInteractive 在进入交互前判环境：
 // 非 TTY 或 --no-interactive 旗标命中时直接报错（含缺失参数与完整可粘贴
 // 命令示例），TTY 真人保留交互体验。remove-module 无交互路径（破坏性命令
-// 参数必须显式，C 波先例），不接本 guard。
+// 参数必须显式——破坏性命令既定约定），不接本 guard。
 package cmd
 
 import (

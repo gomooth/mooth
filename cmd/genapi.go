@@ -21,7 +21,7 @@ var (
 var genAPICmd = &cobra.Command{
 	Use:   "gen-api",
 	Short: "生成API代码",
-	Long: `生成Go项目的API代码模板（新模块结构，spec §8）。
+	Long: `生成Go项目的API代码模板（新模块结构）。
 支持生成控制器、服务层、请求/响应结构体和路由文件：
 controller 落 modules/<m>/<face>/<domain>/，service 三件落
 modules/<m>/internal/service/<face>/<domain>/，路由分组文件落面包。
@@ -33,7 +33,7 @@ modules/<m>/internal/service/<face>/<domain>/，路由分组文件落面包。
 
 如果没有提供参数，将进入交互式模式询问参数。`,
 	Run: func(cmd *cobra.Command, args []string) {
-		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		// 前置对拍：先于一切校验与写盘——版本不匹配时模板仓零改动
 		if warn, err := runPreflight(); err != nil {
 			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
@@ -70,7 +70,7 @@ modules/<m>/internal/service/<face>/<domain>/，路由分组文件落面包。
 			os.Exit(1)
 		}
 
-		// 收尾编译自检（E 波乙）：产物保留不回滚，失败指路
+		// 收尾编译自检：产物保留不回滚，失败指路
 		if err := finishBuild(); err != nil {
 			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
@@ -85,7 +85,7 @@ func init() {
 	genAPICmd.Flags().StringVarP(&module, "module", "m", "", "目标模块树名（modules/<m>，mooth new-module 创建）")
 	genAPICmd.Flags().StringVarP(&domain, "domain", "d", "", "业务域（modules/<m>/<face>/<domain>/；缺省与模块同名）")
 	genAPICmd.Flags().StringVarP(&endpoint, "endpoint", "e", "all", "端点类型: all/read/write")
-	genAPICmd.Flags().BoolVarP(&public, "public", "", false, "挂公开组（默认挂受保护组 protected——B 波 fail-secure 默认）")
+	genAPICmd.Flags().BoolVarP(&public, "public", "", false, "挂公开组（默认挂受保护组 protected——fail-secure 默认）")
 
 	// 不再标记为必填参数，因为有交互式模式
 }

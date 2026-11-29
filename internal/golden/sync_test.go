@@ -33,7 +33,7 @@ func templateModulesDir(t *testing.T) string {
 func TestFixtureTreePresent(t *testing.T) {
 	for _, p := range []string{
 		filepath.Join(fixtureRoot, "modules.go"),
-		filepath.Join(fixtureRoot, "example", "example.go"),
+		filepath.Join(fixtureRoot, "example", "module.go"),
 		filepath.Join(fixtureRoot, "example", "README.md"),
 		filepath.Join(fixtureRoot, "example", "consumer", "test.go"),
 		filepath.Join(fixtureRoot, "example", "internal", "core", "topics.go"),

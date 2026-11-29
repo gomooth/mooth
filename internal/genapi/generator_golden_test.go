@@ -8,7 +8,7 @@ import (
 )
 
 // seedEcodeAndLangs 预建模块联动资产（new-module 产物形态）：internal/ecode/ecode.go
-// 与 langs/{zh-CN,en-US}.json（D 波 gen-api 联动的目标文件，GenerateAPI E2E 必备）。
+// 与 langs/{zh-CN,en-US}.json（gen-api 联动的目标文件，GenerateAPI E2E 必备）。
 func seedEcodeAndLangs(t *testing.T, root, module string) {
 	t.Helper()
 	ecodeDir := filepath.Join(root, "modules", module, "internal", "ecode")
@@ -16,7 +16,7 @@ func seedEcodeAndLangs(t *testing.T, root, module string) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(ecodeDir, "ecode.go"), []byte(
-		"// Package ecode "+module+" 模块私有错误码（spec §9.4）。\npackage ecode\n\nimport \"github.com/gomooth/xerror/xcode\"\n\n// NOTE: 模块业务错误码\nvar OrderInternalError = xcode.NewWithMessage(700001, \""+module+" 模块内部错误\")\n"), 0o644); err != nil {
+		"// Package ecode "+module+" 模块私有错误码。\npackage ecode\n\nimport \"github.com/gomooth/xerror/xcode\"\n\n// NOTE: 模块业务错误码\nvar OrderInternalError = xcode.NewWithMessage(700001, \""+module+" 模块内部错误\")\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	langsDir := filepath.Join(root, "modules", module, "langs")
@@ -33,7 +33,7 @@ func seedEcodeAndLangs(t *testing.T, root, module string) {
 // TestGenerateAPITargetsModuleLayout apigen 输出必须全部落在新模块结构内（Review Focus #5：
 // 旧 internal/app/... 路径不得残留）——controller/request/response/service 落域子目录
 // 与能力包子目录，route 落域包 router.go（域内聚布局，TEMPLATE_LAYOUT_V3）。
-// D 波：ecode/langs 联动断言（域 NotFound 码 + 词条自动登记）。
+// ecode/langs 联动断言（域 NotFound 码 + 词条自动登记）。
 func TestGenerateAPITargetsModuleLayout(t *testing.T) {
 	root := t.TempDir()
 	wd, err := os.Getwd()
@@ -103,7 +103,7 @@ func TestGenerateAPITargetsModuleLayout(t *testing.T) {
 		if !strings.Contains(src, `"server-api/modules/order/internal/service/user/product"`) {
 			t.Errorf("controller 应 import 能力包:\n%s", src)
 		}
-		// D 波可跑骨架：create/modify 均接线 Validate（bind 后即调），无 TODO 留痕
+		// 可跑骨架：create/modify 均接线 Validate（bind 后即调），无 TODO 留痕
 		if n := strings.Count(src, "in.Validate()"); n != 2 {
 			t.Errorf("controller create/modify 应各接线一处 in.Validate()，实际 %d 处:\n%s", n, src)
 		}
@@ -117,7 +117,7 @@ func TestGenerateAPITargetsModuleLayout(t *testing.T) {
 	request, err := os.ReadFile(filepath.Join(root, "modules", "order", "internal", "service", "user", "product", "request.go"))
 	if err == nil {
 		src := string(request)
-		// D 波可跑骨架：Validate 空实现 return nil（无字段=无校验），产物无 xerror 依赖
+		// 可跑骨架：Validate 空实现 return nil（无字段=无校验），产物无 xerror 依赖
 		if strings.Contains(src, "xerror.New(\"not implement\")") {
 			t.Errorf("request 不应残留 not implement 炸点（空实现 return nil）:\n%s", src)
 		}
@@ -145,7 +145,7 @@ func TestGenerateAPITargetsModuleLayout(t *testing.T) {
 		if !strings.Contains(src, "slog.InfoContext") {
 			t.Errorf("service 骨架应含 *Context 日志形态示范:\n%s", src)
 		}
-		// D 波 ecode 联动示范：First 查不到路径给 WithXCode 正确姿势（注释形态，
+		// ecode 联动示范：First 查不到路径给 WithXCode 正确姿势（注释形态，
 		// 真实代码会让骨架不可跑），码由 gen-api 联动登记
 		if !strings.Contains(src, "ecode.ProductNotFound") {
 			t.Errorf("service First 应含模块 ecode 示范注释:\n%s", src)
@@ -170,7 +170,7 @@ func TestGenerateAPITargetsModuleLayout(t *testing.T) {
 		t.Errorf("读 route 失败: %v", err)
 	}
 
-	// D 波 ecode/langs 联动：域 NotFound 码与词条自动登记（幂等资产追加）
+	// ecode/langs 联动：域 NotFound 码与词条自动登记（幂等资产追加）
 	ecode, err := os.ReadFile(filepath.Join(root, "modules", "order", "internal", "ecode", "ecode.go"))
 	if err == nil {
 		src := string(ecode)

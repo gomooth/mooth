@@ -4,9 +4,9 @@ import (
 	fwmod "github.com/gomooth/framework/module"
 )
 
-// 对其他模块的只读服务契约（模块唯一对外出口，spec §8 红线）：
+// 对其他模块的只读服务契约（模块唯一对外出口， 红线）：
 // 其他模块只准 import 本模块根包；Facade 返回类型不得携带 gorm model。
-// 本模块当前无对外契约（模块间协作走 facade 同步调用 + 共享 DB，spec §9.12）。
+// 本模块当前无对外契约（模块间协作走 facade 同步调用 + 共享 DB）。
 
 // IFacade 跨模块只读契约：嵌入 fwmod.IFacade 家族封印基座；新增出口加在 NOTE 锚之前。
 type IFacade interface {

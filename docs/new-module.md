@@ -3,9 +3,18 @@
 给 [quick-server-template](https://github.com/gomooth/quick-server-template)（领域模块化单体结构，
 `TEMPLATE_LAYOUT_V5`）生成领域模块与模块内资产，以及模块退役与装配清单修复。
 
+## 通用行为（v0.2.0 起）
+
+每条命令执行前置对拍仓根 `.mooth-layout`（版本漂移第一秒硬报错并给可粘贴重装指令
+`go install github.com/gomooth/mooth@latest`，模板仓零改动）；产物写盘后收尾自动
+`go build ./...`（失败不回滚、输出透传、指路 `mooth doctor`）。缺参在非交互环境
+（stdin 非 TTY，如 CI/脚本/AI）直接报错并给出完整命令示例，不进交互表单——
+脚本调用一律加 `--no-interactive`。排障第一步 `mooth doctor`（只读零写入，
+`--json` 供机器消费）。
+
 ## V3→V4
 
-**TEMPLATE_LAYOUT_V3 旧形态模块**的迁移配方（模块根 `<name>.go`，三步纯机械）：
+**TEMPLATE_LAYOUT_V3 旧形态模块**的迁移配方（模块根 `<name>.go`——现产物为 `module.go`，此节为存量模块迁移，三步纯机械）：
 
 1. **Register/Release 方法化**：加私有 `type module struct{}`，两个函数改为它的
    接收器方法（函数体不动，`// NOTE:` 锚随方法体平移）。Release 需带 ctx 才满足
@@ -79,9 +88,9 @@ mooth new-module approval --faces user,admin,job --ecode-start 7
 | `--faces, -f` | 面集合（逗号分隔）：`user, admin, openapi, job, consumer`，至少一面 |
 | `--ecode-start` | ecode 号段（千位）：`0`=自动分配，或显式 `5-9`（1xxx/3xxx/4xxx 为平台与通用码保留段） |
 
-### 生成物解剖（spec §8）
+### 生成物解剖
 
-- `<name>.go` / `facade.go` / `migrate.go`：模块根（Register 装配、跨模块只读契约、迁移登记）
+- `module.go` / `facade.go` / `migrate.go`：模块根（Register 装配、跨模块只读契约、迁移登记；`module_test.go` 随附范本测试。外部既有模块为 `<name>.go` 文件名——add* 命令双名定位兼容）
 - HTTP 面（user/admin/openapi）：`<face>/`（面壳 main.go + 域子包 router/controller）+ `internal/service/<face>/`（能力包）
 - job 面：定时任务与命令登记在模块根 `Register()`
 - consumer 面：`consumer/` 面根包平铺（引擎无关的处理器声明）

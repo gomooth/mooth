@@ -11,7 +11,7 @@ import (
 	// "server-api/modules/demo/internal/model" // NOTE: 登记首个表后解开此 import
 )
 
-// registerMigration 登记模块迁移：表所有权归模块（spec §9.9 分布式迁移），
+// registerMigration 登记模块迁移：表所有权归模块（ 分布式迁移），
 // 操作模型即 DDL 权威；迁移禁建外键，索引一律 gorm 自动命名。
 func registerMigration() {
 	registry.RegisterMigration(migrate)

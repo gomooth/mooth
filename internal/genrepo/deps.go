@@ -1,6 +1,5 @@
-// Package genrepo 产物依赖闭环（复验缺陷 #1）：decimal 列类型的产物会 import
-// github.com/shopspring/decimal（generator 只管 import 行——A 波收尾税消除
-// 覆盖了 gofmt/挂载锚/migrate 登记，依赖拉取不在其列），fresh clone 的
+// Package genrepo 产物依赖闭环：decimal 列类型的产物会 import
+// github.com/shopspring/decimal（generator 只管 import 行；依赖拉取由本文件补齐），fresh clone 的
 // go.mod 无该依赖时收尾编译必红。本文件补齐闭环：判定（UsesImport/
 // MissingImports 纯函数）+ 执行（EnsureImports 幂等 go get + tidy——语义
 // 形态对齐 engineenable.Enable 的 ①③ 两步）。

@@ -74,7 +74,7 @@ func TestAddFaceHTTPFace(t *testing.T) {
 		}
 	}
 
-	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	module, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestAddFaceConsumer(t *testing.T) {
 		}
 	}
 
-	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	module, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestAddFaceJob(t *testing.T) {
 		t.Fatalf("补 job 面失败: %v", err)
 	}
 
-	module, err := os.ReadFile(filepath.Join(dir, "demo", "demo.go"))
+	module, err := os.ReadFile(filepath.Join(dir, "demo", "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestAddFaceCommentedImportNotSkipped(t *testing.T) {
 
 	// 模拟手改：import 块里留一行被注释掉的 consumer import（V4 基座的 registry
 	// import 行前插）
-	path := filepath.Join(dir, "demo", "demo.go")
+	path := filepath.Join(dir, "demo", "module.go")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -438,7 +438,7 @@ func TestAddFaceRerunNotDuplicated(t *testing.T) {
 		t.Error("二次补 job 面应被拒绝")
 	}
 
-	module, err := os.ReadFile(filepath.Join(dir, "demo", "demo.go"))
+	module, err := os.ReadFile(filepath.Join(dir, "demo", "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}

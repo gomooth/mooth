@@ -31,7 +31,7 @@ var faceDirs = map[string]string{
 	"openapi": "openapi",
 }
 
-// GenerateAPI 生成完整的API代码（新模块结构，spec §8）：
+// GenerateAPI 生成完整的API代码（新模块结构）：
 // controller/router 落 modules/<m>/<face>/<domain>/（域目录），
 // service/request/response 落 modules/<m>/internal/service/<face>/<domain>/（能力包），
 // route 分组文件落 modules/<m>/<face>/<domain>.go（package <face>）。
@@ -152,7 +152,7 @@ func GenerateAPI(info APIInfo) error {
 	}
 	fmt.Printf("生成路由文件: %s\n", relativePath(routePath))
 
-	// D 波：ecode/langs 联动（域五文件落盘后、面壳挂载前）——域 NotFound 码
+	//ecode/langs 联动（域五文件落盘后、面壳挂载前）——域 NotFound 码
 	// 与词条自动登记，产物即教程；幂等（同域重跑零重复追加）
 	code, err := appendDomainEcode(projectRoot, info.Module, info.ModuleTitle)
 	if err != nil {
@@ -163,7 +163,7 @@ func GenerateAPI(info APIInfo) error {
 	}
 
 	// A2：面壳自动挂载（幂等；锚缺失/同包名冲突报错指路，产物不回滚；
-	// B 波：默认挂受保护组 protected，--public 显式公开；V4 形态面壳触发升级门禁）
+	//默认挂受保护组 protected，--public 显式公开；V4 形态面壳触发升级门禁）
 	if err := mountDomain(projectRoot, info.Module, faceDir, info.Domain, info.Public); err != nil {
 		return err
 	}

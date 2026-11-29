@@ -20,7 +20,7 @@ const faceShellAnchor = "// NOTE: 域 Register 在此组合"
 // 调用插入，改写后经 imports.Process 规范化（goimports 口径，与 make fmt/CI gate
 // 同构）。幂等：已挂载跳过（覆盖场景重跑安全）；锚缺失 / 同包名冲突报错指路，
 // 绝不猜——与 ecode 号段分配同一哲学。
-// B 波（spec D2/D3）：默认挂受保护组 protected（fail-secure），public=true 挂裸
+// 默认挂受保护组 protected（fail-secure），public=true 挂裸
 // router；V4 形态面壳（无 protected 声明）触发升级门禁——硬报错不静默降级
 // （与门禁 uniform：--public 同样适用）。
 func mountDomain(projectRoot, module, faceDir, domain string, public bool) error {
@@ -59,8 +59,8 @@ func mountDomain(projectRoot, module, faceDir, domain string, public bool) error
 	// V5 门禁：面壳无 protected := 声明 = 旧形态（TEMPLATE_LAYOUT_V4）。硬报错
 	// 指路升级，绝不静默改挂裸 router（裸奔降级违反 fail-secure）；门禁与
 	// --public 无关（面壳形态检测 uniform）。升级两行示例 + new-module 对照。
-	// guard 调用串经 newmod.GuardCall 单一权威（模板接线同源——终审 Minor #6）；
-	// 已手写受保护组但重命名了组变量的，指路手工挂载不逼改名（终审 Minor #5）。
+	// guard 调用串经 newmod.GuardCall 单一权威（模板接线同源）；
+	// 已手写受保护组但重命名了组变量的，指路手工挂载不逼改名（改自 5）。
 	if !hasProtectedDecl(orig) {
 		return fmt.Errorf("面壳 %s 为旧形态（TEMPLATE_LAYOUT_V4，未检出 protected := 受保护组声明），拒绝自动挂载。升级两行：\n\timport \"server-api/modules/account\"\n\tprotected := router.Group(\"/%s\", %s...)\n（或重跑 mooth new-module 对照新形态产物；若你已手写受保护组但重命名了变量，手工挂载即可：import 域包 + <域>.Register(你的组变量)）",
 			relativePath(shellPath), module, newmod.GuardCall(faceDir))
@@ -86,7 +86,7 @@ func mountDomain(projectRoot, module, faceDir, domain string, public bool) error
 			relativePath(shellPath), faceShellAnchor, importPath, domain, target)
 	}
 
-	// 占位清理（终审 Minor #4）：挂受保护组后 protected 已有真实使用者，
+	// 占位清理（改自 4）：挂受保护组后 protected 已有真实使用者，
 	// 模板自带的 `_ = protected` 占位行及其注释一并删除——清理责任不留用户；
 	// --public 挂 router 时 protected 仍无使用者，占位保留（删了会编译红）。
 	// 措辞被手改的占位删不掉也无害（冗余但合法，幂等安全）。

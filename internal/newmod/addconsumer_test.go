@@ -57,7 +57,7 @@ func TestAddConsumer(t *testing.T) {
 		}
 	}
 
-	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	module, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestAddConsumerKafkaGroup(t *testing.T) {
 		t.Errorf("topics.go 应含 TopicOrderCreated 常量:\n%s", topics)
 	}
 
-	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	module, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestAddConsumerIdempotent(t *testing.T) {
 		t.Fatalf("首次追加失败: %v", err)
 	}
 
-	modulePath := filepath.Join(dir, "demo", "demo.go")
+	modulePath := filepath.Join(dir, "demo", "module.go")
 	before, err := os.ReadFile(modulePath)
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +241,7 @@ func TestAddConsumerRejectsV3(t *testing.T) {
 	renderConsumerBaseForTest(t, dir)
 
 	// 砍成 V3 形态：删 var Module 行（Register 方法声明保留）
-	target := filepath.Join(dir, "demo", "demo.go")
+	target := filepath.Join(dir, "demo", "module.go")
 	data, err := os.ReadFile(target)
 	if err != nil {
 		t.Fatal(err)
@@ -372,7 +372,7 @@ func TestAddConsumerConsecutiveSeparatorTopic(t *testing.T) {
 		t.Errorf("不得产出 demo__events.go（切词分歧会致 consumer 包跨文件双重声明）")
 	}
 	// 连写名也不得产生第二条登记（拒绝发生在任何落盘之前）
-	module, err := os.ReadFile(filepath.Join(dir, "demo", "demo.go"))
+	module, err := os.ReadFile(filepath.Join(dir, "demo", "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +413,7 @@ func TestAddConsumerFreshTopics(t *testing.T) {
 		}
 	}
 
-	module, err := os.ReadFile(filepath.Join(root, "demo.go"))
+	module, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,7 +547,7 @@ func TestAddConsumerTopicPrefixNoFalseMark(t *testing.T) {
 		}
 	}
 
-	module, err := os.ReadFile(filepath.Join(dir, "demo", "demo.go"))
+	module, err := os.ReadFile(filepath.Join(dir, "demo", "module.go"))
 	if err != nil {
 		t.Fatal(err)
 	}

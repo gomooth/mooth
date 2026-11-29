@@ -23,9 +23,9 @@ func (m *module) Release(ctx context.Context) error {
 // Module 模块生命周期实例（清单唯一消费；本行即编译期闭环点：缺任一方法编译失败）。
 var Module fwmod.IModule = &module{}
 
-// IFacade 跨模块只读契约（模块唯一对外出口，spec §8 红线：model 不跨模块）。
+// IFacade 跨模块只读契约（模块唯一对外出口， 红线：model 不跨模块）。
 type IFacade interface {
-	fwmod.IFacade // 家族封印基座（spec §3.4）
+	fwmod.IFacade // 家族封印基座
 
 	// NOTE: 新增跨模块只读出口加在此处之前
 	UserBriefs(ctx context.Context, ids ...int64) ([]UserBrief, error)
@@ -39,7 +39,7 @@ var Facade IFacade = &facade{}
 // facade 私有实现（嵌入家族基座；返回类型不得携带 gorm model）。
 type facade struct{ fwmod.Facade }
 
-// UserBrief 用户简要信息（跨模块只读消费的唯一形态，spec §8 红线：model 不跨模块）。
+// UserBrief 用户简要信息（跨模块只读消费的唯一形态， 红线：model 不跨模块）。
 type UserBrief struct {
 	ID       int64
 	Nickname string

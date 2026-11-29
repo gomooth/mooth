@@ -19,7 +19,7 @@ var regenManifestCmd = &cobra.Command{
 	Use:   "regen-manifest",
 	Short: "重生成模块装配清单",
 	Long: `扫描 modules/ 下全部 V4 模块，整文件重写 modules/modules.go 清单
-（mooth 独占维护，spec §9.9）。
+（mooth 独占维护）。
 
 适用场景：清单损坏、手工误编、merge 冲突或历史漂移——幂等，任何时候可安全重跑。
 remove-module 删除后清单重生成失败时，本命令即修复入口。
@@ -29,7 +29,7 @@ remove-module 删除后清单重生成失败时，本命令即修复入口。
 
 检测到 V3 形态模块（有 Register 函数无 var Module）将硬报错并给出迁移指引。`,
 	Run: func(cmd *cobra.Command, args []string) {
-		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		// 前置对拍：先于一切校验与写盘——版本不匹配时模板仓零改动
 		if warn, err := runPreflight(); err != nil {
 			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
@@ -42,7 +42,7 @@ remove-module 删除后清单重生成失败时，本命令即修复入口。
 			os.Exit(1)
 		}
 
-		// 收尾编译自检（E 波乙）：验证重生成清单可编译
+		// 收尾编译自检：验证重生成清单可编译
 		if err := finishBuild(); err != nil {
 			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)

@@ -1,4 +1,4 @@
-// Package model example 模块数据模型（表所有权归本模块，spec §8）：
+// Package model example 模块数据模型（表所有权归本模块）：
 // 关联仅存 id 软引用（迁移禁建外键）；索引一律 gorm 自动命名。
 package model
 

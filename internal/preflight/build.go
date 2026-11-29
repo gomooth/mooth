@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// BuildVerify 收尾编译自检（E 波乙）：在 repoRoot 跑 go build ./...，
+// BuildVerify 收尾编译自检：在 repoRoot 跑 go build ./...，
 // stdout/stderr 合并透传进报错（语义形态仿 engineenable.runGo，本包自持一份
-// 不反向 import——engineenable 是引擎接线专用语义）。失败语义沿用 A 波：
+// 不反向 import——engineenable 是引擎接线专用语义）。失败语义：
 // 产物保留不回滚，报错指路。调用时机：各生成命令成功路径末尾（最终 ✅ 前）。
-// hermetic（终审 Critical #1）：-o 临时目录——go build 在单 main 包目录会把
+// hermetic：-o 临时目录——go build 在单 main 包目录会把
 // 可执行文件写到 cwd，受检仓（fixture/模板仓单包场景）会被留下产物；产物与
 // 验证无关，验证完即弃，受检目录零写入。
 func BuildVerify(repoRoot string) error {

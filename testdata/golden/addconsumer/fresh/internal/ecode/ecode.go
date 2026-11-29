@@ -1,4 +1,4 @@
-// Package ecode demo 模块私有错误码（spec §9.4，号段 7xxx）。
+// Package ecode demo 模块私有错误码（ ，号段 7xxx）。
 // 通用 3xxx/4xxx 见 shared/ecode；本模块码从 700001 起递增。
 package ecode
 

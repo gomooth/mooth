@@ -32,7 +32,7 @@ var newModuleCmd = &cobra.Command{
 如果没有提供参数，将进入交互式模式询问参数。`,
 	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		// 前置对拍：先于一切校验与写盘——版本不匹配时模板仓零改动
 		if warn, err := runPreflight(); err != nil {
 			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
@@ -92,7 +92,7 @@ var newModuleCmd = &cobra.Command{
 		}
 		fmt.Printf("✅ 模块清单已重生成: %s\n", filepath.Join(modulesDir, newmod.ManifestFile))
 
-		// 收尾编译自检（E 波乙）：产物保留不回滚，失败指路
+		// 收尾编译自检：产物保留不回滚，失败指路
 		if err := finishBuild(); err != nil {
 			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
