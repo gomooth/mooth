@@ -36,3 +36,4 @@ go.work.sum
 /test_output/
 mooth
 mooth-test
+internal/preflight/testdata/mini/mini

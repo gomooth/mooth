@@ -86,6 +86,14 @@ func mountDomain(projectRoot, module, faceDir, domain string, public bool) error
 			relativePath(shellPath), faceShellAnchor, importPath, domain, target)
 	}
 
+	// 占位清理（终审 Minor #4）：挂受保护组后 protected 已有真实使用者，
+	// 模板自带的 `_ = protected` 占位行及其注释一并删除——清理责任不留用户；
+	// --public 挂 router 时 protected 仍无使用者，占位保留（删了会编译红）。
+	// 措辞被手改的占位删不掉也无害（冗余但合法，幂等安全）。
+	if target == "protected" {
+		mounted = removeProtectedPlaceholder(mounted)
+	}
+
 	// goimports 规范化：合并 import decl、分组排序——改写的是用户可能手改过的
 	// 既有文件，形态无法靠模板保证，goimports 是该场景唯一正则（A2 范围）
 	processed, err := imports.Process(shellPath, []byte(mounted), nil)
@@ -272,4 +280,25 @@ func insertAfterNoteBlock(src, block, anchorPrefix string) (string, bool) {
 	}
 	out = append(out, lines[i:]...)
 	return strings.Join(out, "\n"), true
+}
+
+// removeProtectedPlaceholder 删除面壳模板自带的 `_ = protected` 占位行与
+// 紧邻其上的「空组占位引用」注释行（挂载后 protected 已有真实使用者）。
+// 精确匹配模板逐字形态——手改措辞的占位删不掉也无害（冗余但合法）。
+func removeProtectedPlaceholder(src string) string {
+	lines := strings.Split(src, "\n")
+	out := make([]string, 0, len(lines))
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "_ = protected" {
+			// 紧邻其上的占位注释行一并删（已入 out 的末行）
+			if len(out) > 0 && strings.Contains(out[len(out)-1], "空组占位引用") {
+				out = out[:len(out)-1]
+			}
+			continue
+		}
+		_ = i
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
 }

@@ -26,6 +26,14 @@ var addFaceCmd = &cobra.Command{
 如果没有提供参数，将进入交互式模式询问参数。`,
 	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
+		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		if warn, err := runPreflight(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		} else {
+			reportPreflightWarning(warn)
+		}
+
 		module := ""
 		if len(args) > 0 {
 			module = args[0]
@@ -34,6 +42,10 @@ var addFaceCmd = &cobra.Command{
 		// 缺省参数进入交互式模式
 		if module == "" || addFaceName == "" {
 			fmt.Println("🔍 检测到缺少必填参数，进入交互式模式...")
+			if err := guardInteractive("模块名、--face", cmdExamples["add-face"]); err != nil {
+				fmt.Printf("❌ %v\n", err)
+				os.Exit(1)
+			}
 			if err := promptForAddFaceArgs(&module); err != nil {
 				fmt.Printf("❌ 交互式输入失败: %v\n", err)
 				os.Exit(1)
@@ -53,6 +65,12 @@ var addFaceCmd = &cobra.Command{
 		fmt.Printf("开始补面:\n  模块: %s\n  面: %s\n", opts.Module, opts.Face)
 		if err := newmod.AddFace(opts); err != nil {
 			fmt.Printf("❌ 补面失败: %v\n", err)
+			os.Exit(1)
+		}
+
+		// 收尾编译自检（E 波乙）：产物保留不回滚，失败指路
+		if err := finishBuild(); err != nil {
+			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("✅ 模块 %s 已补 %s 面，清单已重生成\n", opts.Module, opts.Face)

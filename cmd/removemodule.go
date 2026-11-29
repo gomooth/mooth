@@ -26,6 +26,14 @@ var removeModuleCmd = &cobra.Command{
 缺参不进交互模式（破坏性命令，参数必须显式）。`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
+		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		if warn, err := runPreflight(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		} else {
+			reportPreflightWarning(warn)
+		}
+
 		name := args[0]
 		if err := validateRemoveArgs(name); err != nil {
 			fmt.Printf("❌ %v\n", err)
@@ -38,6 +46,13 @@ var removeModuleCmd = &cobra.Command{
 		}); err != nil {
 			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
+		}
+		// 收尾编译自检（E 波乙）：dry-run 不写盘无验证对象，实际删除须验证删得干净
+		if shouldFinishBuild(removeModuleDryRun) {
+			if err := finishBuild(); err != nil {
+				fmt.Printf("❌ %v\n", err)
+				os.Exit(1)
+			}
 		}
 	},
 }

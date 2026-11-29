@@ -33,9 +33,21 @@ modules/<m>/internal/service/<face>/<domain>/，路由分组文件落面包。
 
 如果没有提供参数，将进入交互式模式询问参数。`,
 	Run: func(cmd *cobra.Command, args []string) {
+		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		if warn, err := runPreflight(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		} else {
+			reportPreflightWarning(warn)
+		}
+
 		// 检查是否缺少必填参数，如果缺少则进入交互式模式
 		if client == "" || module == "" {
 			fmt.Println("🔍 检测到缺少必填参数，进入交互式模式...")
+			if err := guardInteractive("-c 客户端、-m 模块（或交互补齐 -d/-e）", cmdExamples["gen-api"]); err != nil {
+				fmt.Printf("❌ %v\n", err)
+				os.Exit(1)
+			}
 			if err := promptForMissingArgs(); err != nil {
 				fmt.Printf("❌ 交互式输入失败: %v\n", err)
 				os.Exit(1)
@@ -58,6 +70,11 @@ modules/<m>/internal/service/<face>/<domain>/，路由分组文件落面包。
 			os.Exit(1)
 		}
 
+		// 收尾编译自检（E 波乙）：产物保留不回滚，失败指路
+		if err := finishBuild(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		}
 		fmt.Println("✅ API代码生成完成！")
 	},
 }

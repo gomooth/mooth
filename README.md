@@ -41,12 +41,21 @@ mooth gen-api --help
 - [add-cmd](./docs/module-additions.md) - 给既有模块追加一次性命令
 - [gen-api](./docs/gen-api.md) - 生成API代码
 - [gen-repo](./docs/gen-repo.md) - 生成数据库仓库代码
+- doctor - 一键体检（模板仓识别 / layout 版本对拍 / config 完整性 / 引擎接线一致性 / 编译；`--json` 机器读）
+- regen-manifest / remove-module - 模块清单重生成 / 模块退役
+
+### 非交互安全
+
+所有交互式询问的命令在**非交互环境**（stdin 非 TTY——CI / 脚本 / AI 调用）下缺参会直接
+报错并给出完整可粘贴命令示例，不挂死；`--no-interactive` 全局旗标可显式禁止交互
+（即使终端）。生成命令收尾自动跑 `go build ./...` 自检（产物保留不回滚，失败指路）。
 
 ### 版本配套
 
 mooth 与 [quick-server-template](https://github.com/gomooth/quick-server-template)
-**同版本配套发布**：`mooth --version` 输出的模板结构版本（如 `TEMPLATE_LAYOUT_V4`）
-须与模板仓 README 声明的配套版本一致；漂移由「生成物必须过模板仓守护测试」兜底。
+**同版本配套发布**：模板仓根的 `.mooth-layout`（机器可读标记）声明其结构版本，
+mooth 每条生成命令执行前对拍——**漂移在第一秒硬报错**并给出重装指令，不再依赖
+人工比对或「生成物必须过守护测试」兜底。`mooth doctor` 随时体检版本配套。
 
 
 ## 开发

@@ -29,6 +29,14 @@ var addCmdCmd = &cobra.Command{
 如果没有提供参数，将进入交互式模式询问参数。`,
 	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
+		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		if warn, err := runPreflight(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		} else {
+			reportPreflightWarning(warn)
+		}
+
 		module := ""
 		if len(args) > 0 {
 			module = args[0]
@@ -37,6 +45,10 @@ var addCmdCmd = &cobra.Command{
 		// 缺省参数进入交互式模式
 		if module == "" || addCmdName == "" {
 			fmt.Println("🔍 检测到缺少必填参数，进入交互式模式...")
+			if err := guardInteractive("模块名、--name", cmdExamples["add-cmd"]); err != nil {
+				fmt.Printf("❌ %v\n", err)
+				os.Exit(1)
+			}
 			if err := promptForAddCmd(&module); err != nil {
 				fmt.Printf("❌ 交互式输入失败: %v\n", err)
 				os.Exit(1)
@@ -51,6 +63,12 @@ var addCmdCmd = &cobra.Command{
 		skipped, err := newmod.AddCmd(opts)
 		if err != nil {
 			fmt.Printf("❌ 追加一次性命令失败: %v\n", err)
+			os.Exit(1)
+		}
+
+		// 收尾编译自检（E 波乙）：产物保留不回滚，失败指路
+		if err := finishBuild(); err != nil {
+			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("✅ 模块 %s 已追加一次性命令 %s（core 命令体与 Register 登记，清单不受影响）\n", opts.Module, opts.Name)

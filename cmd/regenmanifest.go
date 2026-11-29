@@ -29,7 +29,21 @@ remove-module 删除后清单重生成失败时，本命令即修复入口。
 
 检测到 V3 形态模块（有 Register 函数无 var Module）将硬报错并给出迁移指引。`,
 	Run: func(cmd *cobra.Command, args []string) {
+		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		if warn, err := runPreflight(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		} else {
+			reportPreflightWarning(warn)
+		}
+
 		if err := runRegen(newmod.DefaultModulesDir, os.Stdout); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		}
+
+		// 收尾编译自检（E 波乙）：验证重生成清单可编译
+		if err := finishBuild(); err != nil {
 			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
 		}

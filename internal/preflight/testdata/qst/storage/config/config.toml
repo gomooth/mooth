@@ -1,0 +1,13 @@
+[server]
+addr = ":8000"
+
+[app]
+name = "server-api"
+
+[data]
+
+[consumer]
+engine = "redis"
+
+[producer]
+engine = "redis"

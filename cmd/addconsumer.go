@@ -36,6 +36,14 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 如果没有提供参数，将进入交互式模式询问参数。`,
 	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
+		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		if warn, err := runPreflight(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		} else {
+			reportPreflightWarning(warn)
+		}
+
 		module := ""
 		if len(args) > 0 {
 			module = args[0]
@@ -44,6 +52,10 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 		// 缺省参数进入交互式模式
 		if module == "" || addConsumerTopic == "" {
 			fmt.Println("🔍 检测到缺少必填参数，进入交互式模式...")
+			if err := guardInteractive("模块名、--topic", cmdExamples["add-consumer"]); err != nil {
+				fmt.Printf("❌ %v\n", err)
+				os.Exit(1)
+			}
 			if err := promptForAddConsumer(&module); err != nil {
 				fmt.Printf("❌ 交互式输入失败: %v\n", err)
 				os.Exit(1)
@@ -75,6 +87,12 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 		fmt.Printf("开始追加消费者:\n  模块: %s\n  topic: %s\n  引擎: %s\n", opts.Module, opts.Topic, engineSummary(opts.Engine))
 		if err := newmod.AddConsumer(opts); err != nil {
 			fmt.Printf("❌ 追加消费者失败: %v\n", err)
+			os.Exit(1)
+		}
+
+		// 收尾编译自检（E 波乙）：产物保留不回滚，失败指路
+		if err := finishBuild(); err != nil {
+			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("✅ 模块 %s 已追加消费者 %s（处理器/常量/登记已就位，清单不受影响）\n", opts.Module, opts.Topic)

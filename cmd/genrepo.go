@@ -38,9 +38,21 @@ var genRepoCmd = &cobra.Command{
 
 如果没有提供必要参数，将进入交互式模式询问参数。`,
 	Run: func(cmd *cobra.Command, args []string) {
+		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		if warn, err := runPreflight(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		} else {
+			reportPreflightWarning(warn)
+		}
+
 		// 检查是否缺少必要参数，如果缺少则进入交互式模式
 		if dbName == "" || (sqlFile == "" && sqlContent == "" && tableNames == "") {
 			fmt.Println("🔍 检测到缺少必要参数，进入交互式模式...")
+			if err := guardInteractive("-m 模块、-d 域与 -s/-t/-sql-content 其一", cmdExamples["gen-repo"]); err != nil {
+				fmt.Printf("❌ %v\n", err)
+				os.Exit(1)
+			}
 			if err := promptForMissingRepogenArgs(); err != nil {
 				fmt.Printf("❌ 交互式输入失败: %v\n", err)
 				os.Exit(1)
@@ -70,6 +82,18 @@ var genRepoCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
+		// 产物依赖闭环（复验缺陷 #1）：decimal 列产物引用 shopspring/decimal
+		// 而 go.mod 未依赖时收尾编译必红——生成器只管 import 行，依赖补齐在此
+		if err := ensureProductImports(moduleName); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		}
+
+		// 收尾编译自检（E 波乙）：产物保留不回滚，失败指路
+		if err := finishBuild(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		}
 		fmt.Println("✅ 数据库仓库代码生成完成！")
 	},
 }
@@ -552,4 +576,18 @@ func askForTableNames() error {
 		Title("请输入表名（多个用逗号分隔）:").
 		Description("例如: user,order,product").
 		Value(&tableNames))
+}
+
+// ensureProductImports gen-repo 产物依赖闭环接线：扫模块 internal 产物的
+// import 引用，按需补齐 go.mod（幂等——已含零动作）。
+func ensureProductImports(module string) error {
+	modDir := filepath.Join("modules", module, "internal")
+	var deps []string
+	if genrepo.UsesImport(modDir, "github.com/shopspring/decimal") {
+		deps = append(deps, "github.com/shopspring/decimal")
+	}
+	if len(deps) == 0 {
+		return nil
+	}
+	return genrepo.EnsureImports(".", deps)
 }

@@ -31,6 +31,14 @@ spec 为 cron 调度表达式，非空即可（语法不强校验，运行期 cr
 如果没有提供参数，将进入交互式模式询问参数。`,
 	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
+		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		if warn, err := runPreflight(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		} else {
+			reportPreflightWarning(warn)
+		}
+
 		module := ""
 		if len(args) > 0 {
 			module = args[0]
@@ -39,6 +47,10 @@ spec 为 cron 调度表达式，非空即可（语法不强校验，运行期 cr
 		// 缺省参数进入交互式模式
 		if module == "" || addJobName == "" || addJobSpec == "" {
 			fmt.Println("🔍 检测到缺少必填参数，进入交互式模式...")
+			if err := guardInteractive("模块名、--name、--spec", cmdExamples["add-job"]); err != nil {
+				fmt.Printf("❌ %v\n", err)
+				os.Exit(1)
+			}
 			if err := promptForAddJob(&module); err != nil {
 				fmt.Printf("❌ 交互式输入失败: %v\n", err)
 				os.Exit(1)
@@ -54,6 +66,12 @@ spec 为 cron 调度表达式，非空即可（语法不强校验，运行期 cr
 		skipped, err := newmod.AddJob(opts)
 		if err != nil {
 			fmt.Printf("❌ 追加定时任务失败: %v\n", err)
+			os.Exit(1)
+		}
+
+		// 收尾编译自检（E 波乙）：产物保留不回滚，失败指路
+		if err := finishBuild(); err != nil {
+			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("✅ 模块 %s 已追加定时任务 %s（core 任务函数与 Register 登记已就位，清单不受影响）\n", opts.Module, opts.Name)

@@ -17,6 +17,8 @@ func Register(router *gin.Engine) {
 
 	// 受保护组（面壳建现成组，业务域收组不自建；认证域例外：公开+受保护两组域内自建）
 	protected := router.Group("/demo", account.Facade.UserGuard()...)
+	// 空组占位引用（首个 gen-api 挂载前 protected 未被使用会编译红；挂载后此行冗余但合法，可删）
+	_ = protected
 
 	// NOTE: 域 Register 在此组合（受保护域收 protected；公开域收 router）
 	// product.Register(protected)

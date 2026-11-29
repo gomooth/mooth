@@ -31,6 +31,8 @@ func Register(router *gin.Engine) {
 
 	// 受保护组（面壳建现成组，业务域收组不自建；认证域例外：公开+受保护两组域内自建）
 	protected := router.Group("/order", account.Facade.UserGuard()...)
+	// 空组占位引用（首个 gen-api 挂载前 protected 未被使用会编译红；挂载后此行冗余但合法，可删）
+	_ = protected
 
 	// NOTE: 域 Register 在此组合（受保护域收 protected；公开域收 router）
 	// product.Register(protected)
@@ -438,5 +440,44 @@ func TestMountV4ShellGateFaceHints(t *testing.T) {
 				t.Errorf("门禁示例应含可粘贴的正确调用 %q:\n%v", c.wantCall, err)
 			}
 		})
+	}
+}
+
+// TestMountRemovesPlaceholder 占位行的挂载期清理（终审 Minor #4）：
+// 挂受保护组（Register(protected) 落位）后 `_ = protected` 占位与注释行一并
+// 删除——protected 已有真实使用者，清理责任不留用户；--public 挂 router 时
+// protected 仍无使用者，占位必须保留。
+func TestMountRemovesPlaceholder(t *testing.T) {
+	root := setupMountProject(t, freshShell)
+	if err := GenerateAPI(genInfo()); err != nil {
+		t.Fatalf("GenerateAPI 失败: %v", err)
+	}
+	src, err := os.ReadFile(filepath.Join(root, "modules", "order", "userapi", "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(src), "_ = protected") {
+		t.Errorf("挂受保护组后占位行应删除:\n%s", src)
+	}
+	if strings.Contains(string(src), "空组占位引用") {
+		t.Errorf("占位注释行应随占位一并删除:\n%s", src)
+	}
+}
+
+// TestMountPublicKeepsPlaceholder --public 挂裸 router：protected 仍无真实
+// 使用者，占位保留（删了会编译红）。
+func TestMountPublicKeepsPlaceholder(t *testing.T) {
+	root := setupMountProject(t, freshShell)
+	info := genInfo()
+	info.Public = true // --public 显式挂裸 router
+	if err := GenerateAPI(info); err != nil {
+		t.Fatalf("GenerateAPI 失败: %v", err)
+	}
+	src, err := os.ReadFile(filepath.Join(root, "modules", "order", "userapi", "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "_ = protected") {
+		t.Errorf("--public 挂载后占位应保留:\n%s", src)
 	}
 }

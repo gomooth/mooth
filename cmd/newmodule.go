@@ -32,6 +32,14 @@ var newModuleCmd = &cobra.Command{
 如果没有提供参数，将进入交互式模式询问参数。`,
 	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
+		// 前置对拍（E 波甲）：先于一切校验与写盘——版本不匹配时模板仓零改动
+		if warn, err := runPreflight(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		} else {
+			reportPreflightWarning(warn)
+		}
+
 		name := ""
 		if len(args) > 0 {
 			name = args[0]
@@ -40,6 +48,10 @@ var newModuleCmd = &cobra.Command{
 		// 缺省参数进入交互式模式（沿用仓内交互风格）
 		if name == "" || newModuleFaces == "" {
 			fmt.Println("🔍 检测到缺少必填参数，进入交互式模式...")
+			if err := guardInteractive("模块名、--faces", cmdExamples["new-module"]); err != nil {
+				fmt.Printf("❌ %v\n", err)
+				os.Exit(1)
+			}
 			if err := promptForNewModuleArgs(&name); err != nil {
 				fmt.Printf("❌ 交互式输入失败: %v\n", err)
 				os.Exit(1)
@@ -79,6 +91,12 @@ var newModuleCmd = &cobra.Command{
 			os.Exit(1)
 		}
 		fmt.Printf("✅ 模块清单已重生成: %s\n", filepath.Join(modulesDir, newmod.ManifestFile))
+
+		// 收尾编译自检（E 波乙）：产物保留不回滚，失败指路
+		if err := finishBuild(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			os.Exit(1)
+		}
 		fmt.Println("🎉 新模块创建完成！")
 	},
 }
