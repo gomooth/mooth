@@ -17,13 +17,15 @@ mooth/
 │   ├── addconsumer.go   # add-consumer 子命令
 │   ├── addproducer.go   # add-producer 子命令
 │   ├── addjob.go        # add-job 子命令
-│   └── addcmd.go        # add-cmd 子命令
+│   ├── addcmd.go        # add-cmd 子命令
+│   ├── regenmanifest.go # regen-manifest 子命令（清单重生成）
+│   └── removemodule.go  # remove-module 子命令（模块退役）
 ├── internal/
 │   ├── genapi/          # API 生成核心逻辑（包名与命令名解耦）
 │   │   ├── generator.go
 │   │   └── templates/
 │   ├── genrepo/         # 仓库代码生成核心逻辑
-│   ├── newmod/          # 模块渲染/清单重生成/补面/四追加命令
+│   ├── newmod/          # 模块渲染/清单重生成/补面/四追加/退役（依赖扫描+删树）
 │   ├── engineenable/    # 引擎连带启用（go get + engines.go 注册块 + tidy + 配置段）
 │   └── golden/          # 模板仓结构快照一致性哨兵
 ├── main.go              # 程序入口
@@ -43,6 +45,8 @@ mooth/
 - [add-producer](./docs/new-module.md) - 给既有模块追加生产者发送函数（topic 级）
 - [add-job](./docs/new-module.md) - 给既有模块追加定时任务
 - [add-cmd](./docs/new-module.md) - 给既有模块追加一次性命令
+- [remove-module](./docs/new-module.md) - 退役领域模块（AST 依赖扫描 + 删树 + 清单重生成）
+- [regen-manifest](./docs/new-module.md) - 重生成模块装配清单（损坏/漂移修复，幂等）
 - [gen-api](./docs/gen-api.md) - 用于生成 `quick-server-template` 项目生成 API 代码
 - [gen-repo](./docs/gen-repo.md) - 用于根据 SQL Schema 生成 `quick-server-template` 项目的数据库仓库 repository 代码
 

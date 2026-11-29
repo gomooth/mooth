@@ -44,4 +44,6 @@ func init() {
 	rootCmd.AddCommand(addProducerCmd)
 	rootCmd.AddCommand(addJobCmd)
 	rootCmd.AddCommand(addCmdCmd)
+	rootCmd.AddCommand(regenManifestCmd)
+	rootCmd.AddCommand(removeModuleCmd)
 }

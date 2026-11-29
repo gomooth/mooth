@@ -1,7 +1,7 @@
-# new-module / add-face 命令文档
+# new-module / add-face / 模块生命周期命令文档
 
 给 [quick-server-template](https://github.com/gomooth/quick-server-template)（领域模块化单体结构，
-`TEMPLATE_LAYOUT_V4`）生成领域模块与模块内资产。
+`TEMPLATE_LAYOUT_V4`）生成领域模块与模块内资产，以及模块退役与装配清单修复。
 
 ## V3→V4
 
@@ -108,6 +108,45 @@ mooth add-face approval --face admin
 
 给既有模块按 **topic / 任务 / 命令粒度**追加资产（不重建模块树、不动模块清单）——
 四命令全量用法见 [module-additions.md](./module-additions.md)。
+
+## 模块退役：remove-module
+
+```bash
+mooth remove-module order              # 预演后直接删（推荐先看预演）
+mooth remove-module order --dry-run    # 只打印将执行的删除，零写入
+```
+
+退役编排（每步失败即报错退出，绝不静默）：
+
+1. **名字校验**：小写字母数字、字母开头（复用 new-module 规则，防路径穿越）
+2. **存在性**：`modules/<name>` 不存在时报错列出现有模块；目录名精确匹配
+   （大小写不一致即报不存在——macOS 大小写不敏感 FS 上 `os.Stat` 会误判的场景已防）
+3. **外围依赖扫描**：AST 级解析全仓 .go 文件的 import（字符串/注释不误报；
+   `modules/modules.go` 清单 import 全部模块是预期状态，不算依赖）。非零则
+   **拒绝删除**并列出调用方文件——先解除引用再退役。`--dry-run` 只注明
+   「实际执行将拒绝删除」并列依赖，不报错
+4. **删除与重生成**：删 `modules/<name>/` 整树 → 重生成清单。rm 成功而清单
+   重生成失败时如实报半途态（模块树已删除），修复入口即 `mooth regen-manifest`
+
+边界语义：
+
+- **数据面不碰库**：AutoMigrate 只加不删，退役后已建表残留，自行 drop；
+  ecode 号段随删除自动释放（README 声明随树消失，全扫描式分配天然支持）
+- 模块自身是 V3 形态不校验（树都要删了）；剩余模块含 V3 时重生成环节报错
+- 模板自带模块（account/example）无特殊保护——删不删是架构决策，真实依赖由扫描挡住
+
+## 清单修复：regen-manifest
+
+```bash
+mooth regen-manifest
+```
+
+无参数。扫描 `modules/` 下全部 V4 模块，整文件重写 `modules/modules.go`
+（幂等，任何时候可安全重跑）。适用：清单损坏、手工误编、merge 冲突、历史漂移。
+
+- 输出前后对比：无模块增减报「清单已是最新」；有则列新增/移除模块名
+- 检测到 V3 形态模块硬报错并给出迁移指引（与 new-module 同源）
+- remove-module 删除后清单重生成失败时，本命令即修复入口——两命令互为救生索
 
 ## 模板仓侧配套
 

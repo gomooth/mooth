@@ -78,7 +78,7 @@ var newModuleCmd = &cobra.Command{
 			fmt.Printf("❌ 模块清单重生成失败: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("✅ 模块清单已重生成: %s\n", filepath.Join(modulesDir, "modules.go"))
+		fmt.Printf("✅ 模块清单已重生成: %s\n", filepath.Join(modulesDir, newmod.ManifestFile))
 		fmt.Println("🎉 新模块创建完成！")
 	},
 }

@@ -129,7 +129,7 @@ func TestRegenManifestRejectsV3(t *testing.T) {
 	// 预置哨兵：报错路径绝不改写 modules.go
 	sentinel := "// SENTINEL: V3 拒绝路径不得改写清单"
 	stale := "package modules\n\n" + sentinel + "\n"
-	if err := os.WriteFile(filepath.Join(dir, manifestFile), []byte(stale), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ManifestFile), []byte(stale), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

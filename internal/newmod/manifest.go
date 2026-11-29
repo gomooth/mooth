@@ -22,8 +22,9 @@ var registerFuncRe = regexp.MustCompile(`(?m)^func Register\(\)\s*\{`)
 // var Module 缺失（迁移半途被删标记行）同样按 V3 拒绝，绝不静默跳过。
 var registerMethodRe = regexp.MustCompile(`(?m)^func \(\w+ \*?\w+\) Register\(\)\s*\{`)
 
-// manifestPath 清单文件落点（modules/modules.go，spec §9.9：mooth 独占维护）。
-const manifestFile = "modules.go"
+// ManifestFile 清单文件落点（modules/modules.go，spec §9.9：mooth 独占维护）。
+// 导出供 cmd 层引用，消除 "modules.go" 字面量重复。
+const ManifestFile = "modules.go"
 
 // v3Error V3 形态硬报错（文案逐字锁定，清单扫描与 EnsureV4Module 共用）。
 func v3Error(moduleName string) error {
@@ -77,7 +78,7 @@ func RegisterAll() {
 		return fmt.Errorf("清单格式化失败: %w\n--- 产出 ---\n%s", err, sb.String())
 	}
 
-	target := filepath.Join(modulesDir, manifestFile)
+	target := filepath.Join(modulesDir, ManifestFile)
 	if err := os.WriteFile(target, formatted, 0o644); err != nil {
 		return fmt.Errorf("写清单 %s 失败: %w", target, err)
 	}
