@@ -56,20 +56,23 @@ func mountDomain(projectRoot, module, faceDir, domain string, public bool) error
 		return nil
 	}
 
-	// V5 门禁：面壳无 protected := 声明 = 旧形态（TEMPLATE_LAYOUT_V4）。硬报错
-	// 指路升级，绝不静默改挂裸 router（裸奔降级违反 fail-secure）；门禁与
-	// --public 无关（面壳形态检测 uniform）。升级两行示例 + new-module 对照。
-	// guard 调用串经 newmod.GuardCall 单一权威（模板接线同源）；
-	// 已手写受保护组但重命名了组变量的，指路手工挂载不逼改名（改自 5）。
-	if !hasProtectedDecl(orig) {
-		return fmt.Errorf("面壳 %s 为旧形态（TEMPLATE_LAYOUT_V4，未检出 protected := 受保护组声明），拒绝自动挂载。升级两行：\n\timport \"server-api/modules/account\"\n\tprotected := router.Group(\"/%s\", %s...)\n（或重跑 mooth new-module 对照新形态产物；若你已手写受保护组但重命名了变量，手工挂载即可：import 域包 + <域>.Register(你的组变量)）",
-			relativePath(shellPath), module, newmod.GuardCall(faceDir))
+	// V6 门禁：面壳须含 public := 与 protected := 双组声明（缺 public = V5 形态、
+	// 两者俱缺 = V4 形态）。硬报错指路升级，绝不静默改挂裸 router（裸奔降级
+	// 违反 fail-secure）；门禁与 --public 无关（面壳形态检测 uniform）。
+	// 升级三行示例 + new-module 对照；guard 调用串与 facepath 端口名均经
+	// newmod 单一权威（GuardCall / PortNameByFaceDir——示例须是可粘贴的完整
+	// 正确行）；已手写组但重命名了组变量的，指路手工挂载不逼改名（改自 5）。
+	if !hasGroupDecl(orig, "public") || !hasGroupDecl(orig, "protected") {
+		port := newmod.PortNameByFaceDir(faceDir)
+		return fmt.Errorf("面壳 %s 为旧形态（public := / protected := 双组声明不完整），拒绝自动挂载。升级三行：\n\timport \"server-api/shared/facepath\"\n\tpublic := router.Group(facepath.Prefix(%q, %q))\n\tprotected := router.Group(facepath.Prefix(%q, %q), %s...)\n（或重跑 mooth new-module 对照新形态产物；若你已手写组但重命名了变量，手工挂载即可：import 域包 + <域>.Register(你的组变量)）",
+			relativePath(shellPath), port, module, port, module, newmod.GuardCall(faceDir))
 	}
 
-	// 挂载目标：默认受保护组 protected（fail-secure）；--public 显式挂裸 router
+	// 挂载目标：默认受保护组 protected（fail-secure）；--public 显式挂公开组
+	// public（模块命名空间下、无 guard——公开端点同持模块段，不再挂裸 router）
 	target := "protected"
 	if public {
-		target = "router"
+		target = "public"
 	}
 
 	// import 追加：在首个 import 声明前插入独立 decl——单行/块形态同一处理，
@@ -86,13 +89,11 @@ func mountDomain(projectRoot, module, faceDir, domain string, public bool) error
 			relativePath(shellPath), faceShellAnchor, importPath, domain, target)
 	}
 
-	// 占位清理（改自 4）：挂受保护组后 protected 已有真实使用者，
-	// 模板自带的 `_ = protected` 占位行及其注释一并删除——清理责任不留用户；
-	// --public 挂 router 时 protected 仍无使用者，占位保留（删了会编译红）。
+	// 占位清理（改自 4）：挂载后 <target> 组已有真实使用者，模板自带的
+	// `_ = <target>` 占位行删除；另一组占位仍在则保留（删了会编译红），
+	// 两组占位全消解时「空组占位引用」注释行一并删除——清理责任不留用户。
 	// 措辞被手改的占位删不掉也无害（冗余但合法，幂等安全）。
-	if target == "protected" {
-		mounted = removeProtectedPlaceholder(mounted)
-	}
+	mounted = removeGroupPlaceholder(mounted, target)
 
 	// goimports 规范化：合并 import decl、分组排序——改写的是用户可能手改过的
 	// 既有文件，形态无法靠模板保证，goimports 是该场景唯一正则（A2 范围）
@@ -108,15 +109,15 @@ func mountDomain(projectRoot, module, faceDir, domain string, public bool) error
 	return nil
 }
 
-// hasProtectedDecl 非注释行以 protected := 前缀（V5 面壳受保护组声明——
-// TEMPLATE_LAYOUT_V5 模板自带；缺失即旧形态）。
-func hasProtectedDecl(src string) bool {
+// hasGroupDecl 非注释行以 <name> := 前缀（V6 面壳组声明——public/protected
+// 双组由模板自带；缺失即旧形态）。
+func hasGroupDecl(src, name string) bool {
 	for _, line := range strings.Split(src, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
 			continue
 		}
-		if strings.HasPrefix(trimmed, "protected :=") {
+		if strings.HasPrefix(trimmed, name+" :=") {
 			return true
 		}
 	}
@@ -282,23 +283,29 @@ func insertAfterNoteBlock(src, block, anchorPrefix string) (string, bool) {
 	return strings.Join(out, "\n"), true
 }
 
-// removeProtectedPlaceholder 删除面壳模板自带的 `_ = protected` 占位行与
-// 紧邻其上的「空组占位引用」注释行（挂载后 protected 已有真实使用者）。
-// 精确匹配模板逐字形态——手改措辞的占位删不掉也无害（冗余但合法）。
-func removeProtectedPlaceholder(src string) string {
+// removeGroupPlaceholder 删除面壳模板自带的 `_ = <groupVar>` 占位行；两组
+// 占位全部消解后「空组占位引用」注释行一并删除（另一组占位仍在时注释保留
+// ——它仍描述在用占位）。精确匹配模板逐字形态——手改措辞删不掉也无害
+// （冗余但合法，幂等安全）。
+func removeGroupPlaceholder(src, groupVar string) string {
 	lines := strings.Split(src, "\n")
 	out := make([]string, 0, len(lines))
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "_ = protected" {
-			// 紧邻其上的占位注释行一并删（已入 out 的末行）
-			if len(out) > 0 && strings.Contains(out[len(out)-1], "空组占位引用") {
-				out = out[:len(out)-1]
-			}
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "_ = "+groupVar {
 			continue
 		}
-		_ = i
 		out = append(out, line)
 	}
-	return strings.Join(out, "\n")
+	remaining := strings.Join(out, "\n")
+	if !strings.Contains(remaining, "_ = public") && !strings.Contains(remaining, "_ = protected") {
+		var out2 []string
+		for _, line := range out {
+			if strings.Contains(line, "空组占位引用") {
+				continue
+			}
+			out2 = append(out2, line)
+		}
+		return strings.Join(out2, "\n")
+	}
+	return remaining
 }

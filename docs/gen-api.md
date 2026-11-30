@@ -1,7 +1,7 @@
 # gen-api - 生成 API 代码
 
 在既有领域模块的面内生成业务域代码（动宾命名：`gen` + `api`）。产物落
-quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V5`）：
+quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V6`）：
 
 ## 通用行为（v0.2.0 起）
 
@@ -75,15 +75,17 @@ modules/order/
 域产物落盘后自动改写面壳 `main.go`：追加 import 与 `product.Register(protected)`
 调用（NOTE 锚注释块之后插入），改写后经 goimports 规范化。幂等——重跑检测到
 已挂载即跳过，面壳手改内容零丢失。**默认挂受保护组 protected**（fail-secure：
-V5 面壳自带 `protected := router.Group("/<模块>", account.Facade.<Guard>()...)`，
-域路由整体过 JWT/AppID 链）；显式公开端点用 `--public` 旗标挂裸 `router`（域
-router 内部已 `Group("/<复数>")`，路径 `/products`）；挂载后手工调整分组
-（后续重跑不触碰手改形态）。
+V6 面壳自带 `protected := router.Group(facepath.Prefix("<端口>", "<模块>"), account.Facade.<Guard>()...)`，
+域路由整体过 JWT/AppID 链）；显式公开端点用 `--public` 旗标挂**公开组 public**
+（同模块命名空间、无 guard——V6 面壳自带；域 router 内部已 `Group("/<复数>")`，
+路径如 `/user/order/products`，公开端点同持模块段不落端口根）；挂载后手工
+调整分组（后续重跑不触碰手改形态）。
 
 报错不猜：模块无该面（面壳 main.go 缺失）→ 指路 `mooth add-face`，零目录残留；
 面壳 NOTE 锚缺失 → 给两行手工挂载示例；同包名冲突 → 指路手工别名挂载；
-**V4 形态面壳（无 protected 组）→ 硬报错给两行升级示例**（`--public` 同样
-触发——门禁是面壳形态检测，绝不静默降级挂裸 router）。
+**旧形态面壳（public/protected 双组声明不完整：V5 缺公开组、V4 两者俱缺）
+→ 硬报错给三行升级示例**（`--public` 同样触发——门禁是面壳形态检测，绝不
+静默降级）。
 
 openapi 面新域：完整签名鉴权已随 protected 组默认生效（`account.Facade.OpenapiAuth()`）；
 凭证类端点（仅 AppID）域内经 `account.Facade.OpenapiAuthWithoutSign()` 显式组合。

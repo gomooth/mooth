@@ -9,10 +9,43 @@ import (
 	"golang.org/x/tools/imports"
 )
 
-// freshShell 照 newmod face_http.go.tmpl 渲染产物形态（TEMPLATE_LAYOUT_V5：
-// import account 块、受保护组 protected、NOTE 锚、注释示例行
-// // product.Register(protected)）——gen-api 挂载的主旅程起点。
+// freshShell 照 newmod face_http.go.tmpl 渲染产物形态（TEMPLATE_LAYOUT_V6：
+// import account+facepath 块、公开组 public 与受保护组 protected 双声明、
+// NOTE 锚、注释示例行 // product.Register(protected)）——gen-api 挂载的主旅程起点。
 const freshShell = `// Package userapi order 模块用户端面（薄：controller 与路由挂载）。
+// 只准 import internal/service/user（+ core 只读）；请求/响应 DTO 与格式校验在本包。
+package userapi
+
+import (
+	"server-api/modules/account"
+	"server-api/shared/facepath"
+
+	"github.com/gin-gonic/gin"
+)
+
+// Register 挂载 order 模块用户端路由（由端口运行器调用）。
+func Register(router *gin.Engine) {
+	// 模块存活探针（公开；前缀经 facepath——端口隔离模式运行时决定）
+	router.GET(facepath.Prefix("user", "order")+"/ping", func(c *gin.Context) {
+		c.JSON(200, gin.H{"module": "order", "face": "userapi"})
+	})
+
+	// 公开组（同模块命名空间、无 guard——真无鉴权端点收组；gen-api --public 域挂这里）
+	public := router.Group(facepath.Prefix("user", "order"))
+	// 受保护组（面壳建现成组，业务域收组不自建；认证域例外：公开+受保护两组域内自建）
+	protected := router.Group(facepath.Prefix("user", "order"), account.Facade.UserGuard()...)
+	// 空组占位引用（首个 gen-api 挂载前 public/protected 未被使用会编译红；挂载后冗余但合法，可删）
+	_ = public
+	_ = protected
+
+	// NOTE: 域 Register 在此组合（受保护域收 protected；公开域收 public；认证域域内自建）
+	// product.Register(protected)
+}
+`
+
+// v5Shell 旧形态面壳（TEMPLATE_LAYOUT_V5：仅 protected 组、字面前缀、无公开组）
+// ——V6 门禁用例 fixture（V4 fixture 见 v4Shell：连 protected 都无）。
+const v5Shell = `// Package userapi order 模块用户端面（薄：controller 与路由挂载）。
 // 只准 import internal/service/user（+ core 只读）；请求/响应 DTO 与格式校验在本包。
 package userapi
 
@@ -148,8 +181,8 @@ func TestMountFreshShell(t *testing.T) {
 	if !mounted {
 		t.Errorf("面壳 Register 体内应调用 product.Register(protected):\n%s", s)
 	}
-	// 手改内容零丢失（ping 探针原样保留）
-	if !strings.Contains(s, `router.GET("/order/ping"`) {
+	// 手改内容零丢失（ping 探针原样保留——V6 起探针路径经 facepath）
+	if !strings.Contains(s, `router.GET(facepath.Prefix("user", "order")+"/ping"`) {
 		t.Errorf("面壳既有探针路由应原样保留:\n%s", s)
 	}
 	// 改写后即 goimports 规范化形态（imports.Process 幂等）
@@ -208,7 +241,7 @@ func TestMountMissingShell(t *testing.T) {
 // TestMountMissingAnchor 锚缺失：报错含锚文本与手工挂载指引，产物已落盘不回滚。
 func TestMountMissingAnchor(t *testing.T) {
 	noAnchor := strings.Replace(freshShell,
-		"	// NOTE: 域 Register 在此组合（受保护域收 protected；公开域收 router）\n	// product.Register(protected)\n", "", 1)
+		"	// NOTE: 域 Register 在此组合（受保护域收 protected；公开域收 public；认证域域内自建）\n	// product.Register(protected)\n", "", 1)
 	if noAnchor == freshShell {
 		t.Fatal("fixture 锚替换失败（测试自身缺陷）")
 	}
@@ -231,11 +264,13 @@ func TestMountPackageNameConflict(t *testing.T) {
 	conflict := strings.Replace(freshShell,
 		`import (
 	"server-api/modules/account"
+	"server-api/shared/facepath"
 
 	"github.com/gin-gonic/gin"
 )`,
 		`import (
 	"server-api/modules/account"
+	"server-api/shared/facepath"
 
 	"github.com/gin-gonic/gin"
 
@@ -285,11 +320,13 @@ func TestMountAliasedImportBinding(t *testing.T) {
 	aliased := strings.Replace(freshShell,
 		`import (
 	"server-api/modules/account"
+	"server-api/shared/facepath"
 
 	"github.com/gin-gonic/gin"
 )`,
 		`import (
 	"server-api/modules/account"
+	"server-api/shared/facepath"
 
 	"github.com/gin-gonic/gin"
 
@@ -340,19 +377,31 @@ func TestMountAliasedImportBinding(t *testing.T) {
 	}
 }
 
-// TestMountV4ShellGate V5 门禁（Review Focus #1）：V4 形态面壳（无 protected
-// 声明）→ 硬报错指路升级（含两行示例；不静默降级挂 router——fail-secure，
-// 与 CORS 空 origins=拒绝对齐）。
+// TestMountV4ShellGate V6 门禁：V4 形态面壳（protected 亦无）→ 硬报错指路升级
+// （含三行示例；不静默降级——fail-secure，与 CORS 空 origins=拒绝对齐）。
 func TestMountV4ShellGate(t *testing.T) {
 	setupMountProject(t, v4Shell)
 	err := GenerateAPI(genInfo())
 	if err == nil {
 		t.Fatalf("V4 面壳应触发门禁报错，实际 nil")
 	}
-	for _, want := range []string{"TEMPLATE_LAYOUT_V4", "protected :=", "account.Facade"} {
+	for _, want := range []string{"旧形态", "public :=", "facepath.Prefix", "account.Facade"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("报错应含 %q:\n%v", want, err)
 		}
+	}
+}
+
+// TestMountV5ShellGate V6 门禁：V5 形态面壳（有 protected 无 public）→
+// 硬报错（门禁是面壳形态检测 uniform：--public 与默认挂载同样触发）。
+func TestMountV5ShellGate(t *testing.T) {
+	setupMountProject(t, v5Shell)
+	err := GenerateAPI(genInfo())
+	if err == nil {
+		t.Fatalf("V5 面壳应触发门禁报错，实际 nil")
+	}
+	if !strings.Contains(err.Error(), "public :=") || !strings.Contains(err.Error(), "旧形态") {
+		t.Errorf("V5 门禁报错应含 public := 与旧形态指路:\n%v", err)
 	}
 }
 
@@ -374,7 +423,8 @@ func TestMountV4ShellMountedSkip(t *testing.T) {
 	}
 }
 
-// TestMountPublicFlag --public 显式公开：V5 面壳挂裸 router。
+// TestMountPublicFlag --public 显式公开：V6 面壳挂公开组 public
+// （模块命名空间下、无 guard——公开端点不再落端口根裸 router）。
 func TestMountPublicFlag(t *testing.T) {
 	root := setupMountProject(t, freshShell)
 	info := genInfo()
@@ -388,21 +438,24 @@ func TestMountPublicFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(src)
-	hasRouterMount, hasProtectedMount := false, false
+	hasPublicMount, hasProtectedMount, hasRouterMount := false, false, false
 	for _, line := range strings.Split(s, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "//") {
 			continue
 		}
-		if strings.Contains(trimmed, "product.Register(router)") {
-			hasRouterMount = true
+		if strings.Contains(trimmed, "product.Register(public)") {
+			hasPublicMount = true
 		}
 		if strings.Contains(trimmed, "product.Register(protected)") {
 			hasProtectedMount = true
 		}
+		if strings.Contains(trimmed, "product.Register(router)") {
+			hasRouterMount = true
+		}
 	}
-	if !hasRouterMount || hasProtectedMount {
-		t.Errorf("--public 应挂 router 不挂 protected:\n%s", s)
+	if !hasPublicMount || hasProtectedMount || hasRouterMount {
+		t.Errorf("--public 应挂 public 组，不挂 protected/裸 router:\n%s", s)
 	}
 }
 
@@ -417,14 +470,26 @@ func TestMountV4ShellPublicGate(t *testing.T) {
 	}
 }
 
-// TestMountV4ShellGateFaceHints 门禁升级示例的方法名正确性：
-// guardHint 曾对 openapi 面拼出 OpenapiAuthGuard()（facade 无此方法）——V4 存量
-// 用户照抄「升级两行」必编译失败。三面的报错示例都须是可粘贴的完整正确调用。
+// TestMountV5ShellPublicGate V5 + --public 组合（门禁 uniform 的字面闭环）：
+// 有 protected 无 public 的 V5 面壳配公开旗标同样触发门禁。
+func TestMountV5ShellPublicGate(t *testing.T) {
+	setupMountProject(t, v5Shell)
+	info := genInfo()
+	info.Public = true
+	if err := GenerateAPI(info); err == nil {
+		t.Fatal("V5 + --public 同样应触发门禁报错")
+	}
+}
+
+// TestMountV4ShellGateFaceHints 门禁升级示例的方法名与端口名正确性：
+// guardHint 曾对 openapi 面拼出 OpenapiAuthGuard()（facade 无此方法）——存量
+// 用户照抄「升级三行」必编译失败。三面的报错示例都须是可粘贴的完整正确行
+// （guard 调用串 + facepath 端口名均经 newmod 单一权威）。
 func TestMountV4ShellGateFaceHints(t *testing.T) {
-	cases := []struct{ port, faceDir, wantCall string }{
-		{"user", "userapi", "account.Facade.UserGuard()"},
-		{"admin", "adminapi", "account.Facade.AdminGuard()"},
-		{"openapi", "openapi", "account.Facade.OpenapiAuth()"},
+	cases := []struct{ port, faceDir, wantCall, wantPrefix string }{
+		{"user", "userapi", "account.Facade.UserGuard()", `facepath.Prefix("user", "order")`},
+		{"admin", "adminapi", "account.Facade.AdminGuard()", `facepath.Prefix("admin", "order")`},
+		{"openapi", "openapi", "account.Facade.OpenapiAuth()", `facepath.Prefix("openapi", "order")`},
 	}
 	for _, c := range cases {
 		t.Run(c.faceDir, func(t *testing.T) {
@@ -439,14 +504,17 @@ func TestMountV4ShellGateFaceHints(t *testing.T) {
 			if !strings.Contains(err.Error(), c.wantCall) {
 				t.Errorf("门禁示例应含可粘贴的正确调用 %q:\n%v", c.wantCall, err)
 			}
+			if !strings.Contains(err.Error(), c.wantPrefix) {
+				t.Errorf("门禁示例应含正确端口前缀 %q:\n%v", c.wantPrefix, err)
+			}
 		})
 	}
 }
 
 // TestMountRemovesPlaceholder 占位行的挂载期清理（改自 4）：
-// 挂受保护组（Register(protected) 落位）后 `_ = protected` 占位与注释行一并
-// 删除——protected 已有真实使用者，清理责任不留用户；--public 挂 router 时
-// protected 仍无使用者，占位必须保留。
+// 挂受保护组（Register(protected) 落位）后 `_ = protected` 占位删除——
+// protected 已有真实使用者；`_ = public` 仍在（删了会编译红），占位注释行
+// 因仍有在用占位而保留。
 func TestMountRemovesPlaceholder(t *testing.T) {
 	root := setupMountProject(t, freshShell)
 	if err := GenerateAPI(genInfo()); err != nil {
@@ -459,17 +527,20 @@ func TestMountRemovesPlaceholder(t *testing.T) {
 	if strings.Contains(string(src), "_ = protected") {
 		t.Errorf("挂受保护组后占位行应删除:\n%s", src)
 	}
-	if strings.Contains(string(src), "空组占位引用") {
-		t.Errorf("占位注释行应随占位一并删除:\n%s", src)
+	if !strings.Contains(string(src), "_ = public") {
+		t.Errorf("public 占位仍在用（未挂载），必须保留:\n%s", src)
+	}
+	if !strings.Contains(string(src), "空组占位引用") {
+		t.Errorf("仍有在用占位，注释行应保留:\n%s", src)
 	}
 }
 
-// TestMountPublicKeepsPlaceholder --public 挂裸 router：protected 仍无真实
-// 使用者，占位保留（删了会编译红）。
-func TestMountPublicKeepsPlaceholder(t *testing.T) {
+// TestMountPublicKeepsProtectedPlaceholder --public 挂公开组：`_ = public`
+// 占位消解删除；protected 仍无真实使用者，占位保留（删了会编译红）。
+func TestMountPublicKeepsProtectedPlaceholder(t *testing.T) {
 	root := setupMountProject(t, freshShell)
 	info := genInfo()
-	info.Public = true // --public 显式挂裸 router
+	info.Public = true
 	if err := GenerateAPI(info); err != nil {
 		t.Fatalf("GenerateAPI 失败: %v", err)
 	}
@@ -477,7 +548,10 @@ func TestMountPublicKeepsPlaceholder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(string(src), "_ = public") {
+		t.Errorf("--public 挂公开组后 public 占位应删除:\n%s", src)
+	}
 	if !strings.Contains(string(src), "_ = protected") {
-		t.Errorf("--public 挂载后占位应保留:\n%s", src)
+		t.Errorf("protected 仍无使用者，占位应保留:\n%s", src)
 	}
 }

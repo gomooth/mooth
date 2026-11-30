@@ -21,7 +21,7 @@ type APIInfo struct {
 	PluralModule string          // 域复数形式（路由路径，自动生成）
 	ModuleTitle  string          // 域首字母大写（自动生成）
 	FaceDir      string          // 面目录名（user→userapi 等，自动生成）
-	Public       bool            // --public：显式公开（挂裸 router；缺省 false=挂受保护组 protected——fail-secure）
+	Public       bool            // --public：显式公开（挂面壳公开组 public，模块命名空间下无 guard；缺省 false=挂受保护组 protected——fail-secure）
 }
 
 // faceDirs 面端口 → 面壳目录名映射。
