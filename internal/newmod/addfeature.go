@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/gomooth/mooth/internal/anchor"
+	goimports "golang.org/x/tools/imports"
 )
 
 // anchorTopic topics 词汇表的追加锚（topics.go.tmpl 生成；新 topic 常量插在锚行之前，
@@ -152,11 +153,15 @@ func patchModuleFile(path string, imports []string, block, mark string, anchors 
 		}
 	}
 
-	formatted, err := anchor.Format(src)
-	if err != nil {
-		return fmt.Errorf("补登记后模块装配文件语法非法（拒绝落盘）: %w", err)
+	// goimports 规范化（gofmt 超集：import 分组排序跨组归位）。appendImport 把
+	// 新 import 落在末组——gofmt 只组内排序不跨组归位，产物会偏离 goimports
+	// 典范形态（仓卫生门禁 TestGoimportsClean 同口径）；与 gen-api mount.go 的
+	// 面壳改写收尾同源。
+	processed, ferr := goimports.Process(path, []byte(src), nil)
+	if ferr != nil {
+		return fmt.Errorf("补登记后模块装配文件语法非法（拒绝落盘）: %w", ferr)
 	}
-	return os.WriteFile(path, []byte(formatted), 0o644)
+	return os.WriteFile(path, processed, 0o644)
 }
 
 // containsMark 幂等标记匹配：标记两端为标识符字符时要求边界——防前缀误命中
