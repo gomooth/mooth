@@ -1,7 +1,7 @@
 # new-module / add-face / 模块生命周期命令文档
 
 给 [quick-server-template](https://github.com/gomooth/quick-server-template)（领域模块化单体结构，
-`TEMPLATE_LAYOUT_V5`）生成领域模块与模块内资产，以及模块退役与装配清单修复。
+`TEMPLATE_LAYOUT_V6`）生成领域模块与模块内资产，以及模块退役与装配清单修复。
 
 ## 通用行为（v0.2.0 起）
 
@@ -163,7 +163,7 @@ mooth regen-manifest
 
 ## 模板仓侧配套
 
-- 版本配套见模板仓 README「所需 mooth 版本」（`TEMPLATE_LAYOUT_V5`，两仓同步发版）
+- 版本配套见模板仓 README「所需 mooth 版本」（`TEMPLATE_LAYOUT_V6`，两仓同步发版）
 - 生成物必须过模板仓守护测试（`go test ./internal/archtest/`）——两仓漂移的兜底红线
 
 ## 与 gen-api / gen-repo 的衔接

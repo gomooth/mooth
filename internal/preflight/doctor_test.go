@@ -191,11 +191,11 @@ func TestDoctorNotQstRoot(t *testing.T) {
 	}
 }
 
-// TestDoctorLayoutDrift 模板 V6 > mooth V5：layout fail 且 detail 含可粘贴
+// TestDoctorLayoutDrift 模板 V7 > mooth V6：layout fail 且 detail 含可粘贴
 // 重装指令全串（Review Focus #6 的 doctor 侧锚）。
 func TestDoctorLayoutDrift(t *testing.T) {
 	dir := copyFixture(t)
-	if err := os.WriteFile(filepath.Join(dir, markFile), []byte("TEMPLATE_LAYOUT_V6\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, markFile), []byte("TEMPLATE_LAYOUT_V7\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rep := RunDoctor(dir)

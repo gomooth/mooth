@@ -1,7 +1,7 @@
 # 模块内追加命令文档（add-consumer / add-producer / add-job / add-cmd）
 
 给 [quick-server-template](https://github.com/gomooth/quick-server-template)（领域模块化
-单体结构，`TEMPLATE_LAYOUT_V5`）的**既有模块**按 topic / 任务 / 命令粒度追加资产
+单体结构，`TEMPLATE_LAYOUT_V6`）的**既有模块**按 topic / 任务 / 命令粒度追加资产
 （不重建模块树、不动模块清单）。
 
 ## 通用行为（v0.2.0 起）
@@ -115,5 +115,5 @@ handler 落面 `consumer/`（引擎无关）。运行形态见模板仓
 
 ## 模板仓侧配套
 
-- 版本配套见模板仓 README「所需 mooth 版本」（`TEMPLATE_LAYOUT_V5`，两仓同步发版）
+- 版本配套见模板仓 README「所需 mooth 版本」（`TEMPLATE_LAYOUT_V6`，两仓同步发版）
 - 生成物必须过模板仓守护测试（`go test ./internal/archtest/`）——两仓漂移的兜底红线

@@ -79,7 +79,7 @@ func TestParseLayoutNum(t *testing.T) {
 }
 
 // TestEnsureLayoutCompatible 三向对拍矩阵。mooth 侧版本 = newmod.TemplateLayoutVersion
-// （本测试运行期恒为 TEMPLATE_LAYOUT_V5）。硬报错（err 非空）只发生在升级方向
+// （本测试运行期恒为 TEMPLATE_LAYOUT_V6）。硬报错（err 非空）只发生在升级方向
 // （模板 > mooth，杀伤链确定：旧 mooth 不懂新结构）；降级方向与缺失为警告放行
 // （兼容与否由编译收尾裁决——硬报错会误伤兼容场景）。InstallHint 全串必须出现在
 // 升级报错里（可粘贴指令——报错示例里的可粘贴代码必须有该路径的测试）。
@@ -91,12 +91,12 @@ func TestEnsureLayoutCompatible(t *testing.T) {
 		wantWarning string // 非空 = 期望 warning 含此子串
 	}{
 		// 相等：静默放行
-		{"相等放行", "TEMPLATE_LAYOUT_V5\n", "", ""},
+		{"相等放行", "TEMPLATE_LAYOUT_V6\n", "", ""},
 		// 升级方向（模板 > mooth）：硬报错 + 可粘贴重装指令
-		{"模板高一级", "TEMPLATE_LAYOUT_V6\n", InstallHint, ""},
-		{"模板高五级", "TEMPLATE_LAYOUT_V10\n", InstallHint, ""},
-		// 数值比较回归锚：V10 > V9 > V5，字典序会把 V10 误判小于 V9
-		{"模板V10对moothV5", "TEMPLATE_LAYOUT_V10\n", InstallHint, ""},
+		{"模板高一级", "TEMPLATE_LAYOUT_V7\n", InstallHint, ""},
+		{"模板高五级", "TEMPLATE_LAYOUT_V11\n", InstallHint, ""},
+		// 数值比较回归锚：V10 > V9，字典序会把 V10 误判小于 V9（多级高差方向）
+		{"模板V10对moothV6", "TEMPLATE_LAYOUT_V10\n", InstallHint, ""},
 		// 降级方向（模板 < mooth）：警告放行
 		{"模板旧于mooth", "TEMPLATE_LAYOUT_V4\n", "", "git pull"},
 		// 标记缺失：警告放行（静默跳过是反目标）

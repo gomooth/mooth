@@ -1,7 +1,7 @@
 # gen-repo - 生成数据层代码
 
 从 SQL Schema 生成领域模块的数据层五件套（动宾命名：`gen` + `repo`）。产物落
-quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V5`）：
+quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V6`）：
 
 ## 通用行为（v0.2.0 起）
 

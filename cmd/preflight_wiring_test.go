@@ -19,7 +19,7 @@ import (
 // 都不能动。Review Focus #3 的 cmd 层锚）。
 func TestRunPreflightRejectsWithoutTouchingRepo(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".mooth-layout"), []byte("TEMPLATE_LAYOUT_V6\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".mooth-layout"), []byte("TEMPLATE_LAYOUT_V7\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module server-api\n\ngo 1.27\n"), 0o644); err != nil {
@@ -78,7 +78,7 @@ func snapshotDir(t *testing.T, root string) string {
 // TestRunPreflightPassEqual 相等标记放行（warning/err 双空）。
 func TestRunPreflightPassEqual(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".mooth-layout"), []byte("TEMPLATE_LAYOUT_V5\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".mooth-layout"), []byte("TEMPLATE_LAYOUT_V6\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
