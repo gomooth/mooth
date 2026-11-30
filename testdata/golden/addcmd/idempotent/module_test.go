@@ -16,11 +16,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestModuleRegisteredViaManifest 验证清单装配链路：RegisterAll 幂等、
+// TestModuleRegisteredViaManifest 验证清单装配链路：RegisterAll 重复调用
+// 不 panic（会向全局 registry 追加重复登记——真实进程仅调用一次，此处仅
+// 验证装配不炸）、
 // Facade 单例就位、骨架命令可执行。
 func TestModuleRegisteredViaManifest(t *testing.T) {
 	modules.RegisterAll()
-	modules.RegisterAll() // 幂等：重复登记不 panic
+	modules.RegisterAll() // 重复登记不 panic（幂等性不成立，语义见上注）
 
 	assert.NotNil(t, demo.Facade)
 
