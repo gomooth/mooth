@@ -6,10 +6,10 @@ package demo_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"server-api/modules"
 	"server-api/modules/demo"
-
-	"github.com/stretchr/testify/assert"
 )
 
 // TestModuleRegisteredViaManifest 验证清单装配链路：RegisterAll 重复调用

@@ -5,12 +5,11 @@ package demo
 import (
 	"context"
 
-	"server-api/internal/registry"
-	"server-api/modules/demo/userapi"
-
-	"server-api/modules/demo/internal/core"
-
 	fwmod "github.com/gomooth/framework/module"
+
+	"server-api/internal/registry"
+	"server-api/modules/demo/internal/core"
+	"server-api/modules/demo/userapi"
 )
 
 // module 模块生命周期协议实现（私有；装配清单经 Module 消费其两个相位）。

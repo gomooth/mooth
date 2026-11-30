@@ -3,12 +3,13 @@ package genapi
 import (
 	"bytes"
 	"fmt"
-	"go/format"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"text/template"
+
+	"github.com/gomooth/mooth/internal/importfmt"
 )
 
 // APIInfo 包含API创建所需的所有信息
@@ -265,7 +266,7 @@ func generateFile(filePath, content string) error {
 		return fmt.Errorf("创建目录失败: %v", err)
 	}
 
-	formatted, err := format.Source([]byte(content))
+	formatted, err := importfmt.Format(filePath, []byte(content))
 	if err != nil {
 		return fmt.Errorf("格式化 %s 失败（模板渲染产物语法破坏，不落盘）: %w", filePath, err)
 	}

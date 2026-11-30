@@ -3,10 +3,10 @@
 package userapi
 
 import (
+	"github.com/gin-gonic/gin"
+
 	"server-api/modules/account"
 	"server-api/shared/facepath"
-
-	"github.com/gin-gonic/gin"
 )
 
 // Register 挂载 demo 模块用户端路由（由端口运行器调用）。

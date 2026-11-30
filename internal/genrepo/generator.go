@@ -3,7 +3,6 @@ package genrepo
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -11,6 +10,7 @@ import (
 	"text/template"
 
 	"github.com/gomooth/mooth/internal/genrepo/schema"
+	"github.com/gomooth/mooth/internal/importfmt"
 )
 
 // GeneratorConfig 生成器配置
@@ -1006,20 +1006,24 @@ func (g *Generator) writeFile(path, content string) error {
 	return g.formatGoFile(path)
 }
 
-// formatGoFile 格式化Go文件
+// formatGoFile 归一格式化 Go 文件（gofmt 超集 + import 三段归位；库内调用
+// 替代原 gofmt 子进程——无 PATH 依赖，产物与仓内 make fmt 同口径）
 func (g *Generator) formatGoFile(path string) error {
 	// 检查是否为Go文件
 	if !strings.HasSuffix(path, ".go") {
 		return nil
 	}
 
-	// 执行gofmt格式化
-	cmd := exec.Command("gofmt", "-w", path)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		if data, rerr := os.ReadFile(path); rerr == nil {
-			return fmt.Errorf("格式化文件 %s 失败: %v\nstderr: %s\n--- 文件内容 ---\n%s", path, err, out, data)
-		}
-		return fmt.Errorf("格式化文件 %s 失败: %v\nstderr: %s", path, err, out)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("读文件 %s 失败: %v", path, err)
+	}
+	processed, err := importfmt.Format(path, data)
+	if err != nil {
+		return fmt.Errorf("格式化文件 %s 失败: %v\n--- 文件内容 ---\n%s", path, err, data)
+	}
+	if err := os.WriteFile(path, processed, 0o644); err != nil {
+		return fmt.Errorf("写文件 %s 失败: %v", path, err)
 	}
 
 	return nil

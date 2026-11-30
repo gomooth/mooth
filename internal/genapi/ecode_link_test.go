@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gomooth/mooth/internal/importfmt"
 	"golang.org/x/tools/imports"
 )
 
@@ -58,7 +59,9 @@ func TestAppendDomainEcodeFresh(t *testing.T) {
 	if strings.Index(string(src), "// NOTE: 模块业务错误码") > strings.Index(string(src), "var DemoNotFound") {
 		t.Fatalf("DemoNotFound 应在 NOTE 锚之后:\n%s", src)
 	}
-	// imports.Process 幂等（未使用 import/形态不规范会再被改写 → 不幂等即红）
+	// imports.Process 幂等（未使用 import/形态不规范会再被改写 → 不幂等即红；
+	// 显式设 LocalPrefix 锚闸口径——全局态在同二进制内被 importfmt 先行赋值）
+	imports.LocalPrefix = importfmt.LocalPrefix
 	processed, err := imports.Process(path, src, nil)
 	if err != nil {
 		t.Fatalf("语法破坏: %v", err)

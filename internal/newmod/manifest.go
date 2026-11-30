@@ -2,12 +2,13 @@ package newmod
 
 import (
 	"fmt"
-	"go/format"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/importfmt"
 )
 
 // moduleVarRe V4 模块根包的生命周期实例标记（var Module <别名>.IModule，别名无关）。
@@ -73,12 +74,12 @@ func RegisterAll() {
 }
 `)
 
-	formatted, err := format.Source([]byte(sb.String()))
+	target := filepath.Join(modulesDir, ManifestFile)
+	formatted, err := importfmt.Format(target, []byte(sb.String()))
 	if err != nil {
 		return fmt.Errorf("清单格式化失败: %w\n--- 产出 ---\n%s", err, sb.String())
 	}
 
-	target := filepath.Join(modulesDir, ManifestFile)
 	if err := os.WriteFile(target, formatted, 0o644); err != nil {
 		return fmt.Errorf("写清单 %s 失败: %w", target, err)
 	}

@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/tools/imports"
+	"github.com/gomooth/mooth/internal/importfmt"
 )
 
-// TestGoimportsClean 仓内 Go 源（含 testdata golden fixture）goimports 卫生
-// 门禁：逐文件 imports.Process 幂等比对，非典范即失败并列出脏文件。
-// 与模板仓 make fmt 同口径（gofmt 超集 + import 分组排序归位）——防注释排版
-// 与 import 落组类回退（生成器改写产物经 imports.Process 收尾后，仓内任何
-// .go 都应保持典范形态）。
+// TestGoimportsClean 仓内 Go 源（含 testdata golden fixture）import 归一卫生
+// 门禁：逐文件 importfmt.Format 幂等比对，非典范即失败并列出脏文件。
+// 与生成链收尾同口径（gofmt 超集 + import 三段归位；Format 不做增删，golden
+// 的模板预留 import 也在检查范围）——防注释排版与 import 落组类回退（生成器
+// 改写产物经收尾后，仓内任何 .go 都应保持典范形态）。
 func TestGoimportsClean(t *testing.T) {
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -41,7 +41,7 @@ func TestGoimportsClean(t *testing.T) {
 		if rerr != nil {
 			return rerr
 		}
-		processed, perr := imports.Process(path, src, nil)
+		processed, perr := importfmt.Format(path, src)
 		if perr != nil {
 			// 语法非法的文件由各自的生成/编译测试把关；此处只管格式典范
 			return nil
@@ -56,7 +56,7 @@ func TestGoimportsClean(t *testing.T) {
 		t.Fatalf("walk 失败: %v", err)
 	}
 	if len(dirty) > 0 {
-		t.Errorf("goimports 非典范文件 %d 份（make 同口径，跑 goimports -w 修正）:\n%s",
+		t.Errorf("import 归一非典范文件 %d 份（生成链同口径，逐文件 importfmt.Format 修正）:\n%s",
 			len(dirty), strings.Join(dirty, "\n"))
 	}
 }

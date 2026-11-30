@@ -49,7 +49,7 @@ func containsLineMark(src, mark string) bool {
 // 报错（模板非 V2 或被手改——连带启用依赖锚点插入）；已含该引擎注册报错
 // （明确不重复）；结果经 gofmt（anchor.Format）校验并规范化后返回（语法破坏
 // 不返回）。
-func InsertEngineBlocks(src, engine string) (string, error) {
+func InsertEngineBlocks(path, src, engine string) (string, error) {
 	if _, ok := Drivers[engine]; !ok {
 		return "", fmt.Errorf("引擎 %q 无注册块（可连带启用: kafka, httpsqs, rabbitmq；redis 为缺省已接线）", engine)
 	}
@@ -74,7 +74,7 @@ func InsertEngineBlocks(src, engine string) (string, error) {
 		return "", err
 	}
 
-	formatted, err := anchor.Format(src)
+	formatted, err := anchor.Format(path, src)
 	if err != nil {
 		return "", fmt.Errorf("插 %s 注册块后 engines.go 语法非法（拒绝返回）: %w", engine, err)
 	}
@@ -187,7 +187,7 @@ func Enable(repoRoot, engine string) error {
 	if err != nil {
 		return fmt.Errorf("读 %s 失败: %w", EnginesRelPath, err)
 	}
-	out, err := InsertEngineBlocks(string(src), engine)
+	out, err := InsertEngineBlocks(enginesPath, string(src), engine)
 	if err != nil {
 		return fmt.Errorf("engines.go 插 %s 注册块失败（go.mod 已加依赖、engines.go 未动；可手工接线或回退 go.mod）: %w", engine, err)
 	}

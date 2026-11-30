@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/tools/imports"
+	"github.com/gomooth/mooth/internal/importfmt"
 )
 
 // ecodeNewCodeRe ecode 文件中 xcode 构造调用的字面量码号（NewWithMessage 与
@@ -98,7 +98,7 @@ func appendDomainEcode(projectRoot, module, title string) (int, error) {
 	}
 
 	// goimports 规范化：改写的可能是用户手改过的既有文件（mount.go 同款正则）
-	processed, err := imports.Process(path, []byte(mounted), nil)
+	processed, err := importfmt.Process(path, []byte(mounted))
 	if err != nil {
 		return 0, fmt.Errorf("%s 改写后规范化失败（校验拒写，未落盘）: %w", path, err)
 	}

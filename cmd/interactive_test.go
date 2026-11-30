@@ -1,10 +1,9 @@
 package cmd
 
 import (
+	"os"
 	"strings"
 	"testing"
-
-	"os"
 
 	"github.com/charmbracelet/x/term"
 )

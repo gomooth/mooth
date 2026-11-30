@@ -6,9 +6,9 @@ package core
 import (
 	"context"
 
-	"server-api/internal/mqhelper"
-
 	"github.com/gomooth/xerror"
+
+	"server-api/internal/mqhelper"
 )
 
 // PublishDemoEvents demo.events topic 发送函数（core 薄发送）：经平台生产者

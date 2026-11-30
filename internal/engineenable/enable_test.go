@@ -21,11 +21,11 @@ const enginesV2Fixture = `// engines.go 全仓唯一 MQ 驱动 wiring 点：
 package queuer
 
 import (
-	"server-api/internal/config"
-	"server-api/internal/mqhelper"
-
 	"github.com/gomooth/mq"
 	mqredis "github.com/gomooth/mq-redis"
+
+	"server-api/internal/config"
+	"server-api/internal/mqhelper"
 )
 
 func init() {
@@ -284,7 +284,7 @@ func TestIsEnabled(t *testing.T) {
 // 锚各恰 1 处且仍在块后；redis 注册不受扰；结果 gofmt 通过且稳定。
 func TestInsertEngineBlocks(t *testing.T) {
 	for _, engine := range []string{"kafka", "httpsqs", "rabbitmq"} {
-		out, err := InsertEngineBlocks(enginesV2Fixture, engine)
+		out, err := InsertEngineBlocks("engines.go", enginesV2Fixture, engine)
 		if err != nil {
 			t.Fatalf("插入 %s 注册块失败: %v", engine, err)
 		}
@@ -343,27 +343,27 @@ func TestInsertEngineBlocks(t *testing.T) {
 func TestInsertEngineBlocksAllEngines(t *testing.T) {
 	src := enginesV2Fixture
 	for _, engine := range []string{"kafka", "httpsqs", "rabbitmq"} {
-		out, err := InsertEngineBlocks(src, engine)
+		out, err := InsertEngineBlocks("engines.go", src, engine)
 		if err != nil {
 			t.Fatalf("插入 %s 失败: %v", engine, err)
 		}
 		src = out
 	}
 
-	// import 块收敛为 gofmt 序。注：参照 1 的 import 块本身非 gofmt 序——
-	// mq-redis 排在 mq-rabbit 前（字符串序 rabbit < redis，gofmt 会重排为
-	// rabbit 在前）；InsertEngineBlocks 带 gofmt 校验（format.Source 排序
-	// import 块），故行序以 gofmt 序为准——逐字性锚定在六个注册块与 import
-	// 行文本（别名+路径），非 import 行序。
+	// import 块收敛为三段制序（importfmt：std/三方/本项目，段内字母序——
+	// 无 std 时即三方段在前、本项目段在后）。注：参照 1 的 import 块本身非
+	// 归一序——mq-redis 排在 mq-rabbit 前（字符串序 rabbit < redis）；带
+	// 归一校验（importfmt 排序 import 块），故行序以三段制序为准——逐字性
+	// 锚定在六个注册块与 import 行文本（别名+路径），非参照的 import 行序。
 	wantImportBlock := `import (
-	"server-api/internal/config"
-	"server-api/internal/mqhelper"
-
 	"github.com/gomooth/mq"
 	mqhttpsqs "github.com/gomooth/mq-httpsqs"
 	mqkafka "github.com/gomooth/mq-kafka"
 	mqrabbit "github.com/gomooth/mq-rabbit"
 	mqredis "github.com/gomooth/mq-redis"
+
+	"server-api/internal/config"
+	"server-api/internal/mqhelper"
 )`
 	if !strings.Contains(src, wantImportBlock) {
 		t.Errorf("三引擎齐后 import 块应与收敛前形态逐字一致:\n%s", src)
@@ -435,33 +435,33 @@ func TestInsertEngineBlocksAllEngines(t *testing.T) {
 func TestInsertEngineBlocksErrors(t *testing.T) {
 	// 消费锚缺失（手改/V1 形态）
 	noConsume := strings.Replace(enginesV2Fixture, "\t// NOTE: 新消费引擎注册块加在此处之前\n", "", 1)
-	if _, err := InsertEngineBlocks(noConsume, "kafka"); err == nil || !strings.Contains(err.Error(), "锚") {
+	if _, err := InsertEngineBlocks("engines.go", noConsume, "kafka"); err == nil || !strings.Contains(err.Error(), "锚") {
 		t.Errorf("消费锚缺失应报错（提示模板非 V2/被手改），得到: %v", err)
 	}
 	// 生产锚缺失
 	noProduce := strings.Replace(enginesV2Fixture, "\t// NOTE: 新生产引擎注册块加在此处之前\n", "", 1)
-	if _, err := InsertEngineBlocks(noProduce, "kafka"); err == nil || !strings.Contains(err.Error(), "锚") {
+	if _, err := InsertEngineBlocks("engines.go", noProduce, "kafka"); err == nil || !strings.Contains(err.Error(), "锚") {
 		t.Errorf("生产锚缺失应报错，得到: %v", err)
 	}
 	// 双锚全无（V1 形态）
 	noAnchors := strings.Replace(noConsume, "\t// NOTE: 新生产引擎注册块加在此处之前\n", "", 1)
-	if _, err := InsertEngineBlocks(noAnchors, "kafka"); err == nil || !strings.Contains(err.Error(), "锚") {
+	if _, err := InsertEngineBlocks("engines.go", noAnchors, "kafka"); err == nil || !strings.Contains(err.Error(), "锚") {
 		t.Errorf("双锚缺失应报错，得到: %v", err)
 	}
 	// 幂等：已含该引擎注册再插报错（不静默跳过——明确不重复）
-	out, err := InsertEngineBlocks(enginesV2Fixture, "kafka")
+	out, err := InsertEngineBlocks("engines.go", enginesV2Fixture, "kafka")
 	if err != nil {
 		t.Fatalf("首次插入 kafka 失败: %v", err)
 	}
-	if _, err := InsertEngineBlocks(out, "kafka"); err == nil || !strings.Contains(err.Error(), "已含") {
+	if _, err := InsertEngineBlocks("engines.go", out, "kafka"); err == nil || !strings.Contains(err.Error(), "已含") {
 		t.Errorf("重复插入应报错（明确不重复），得到: %v", err)
 	}
 	// 收敛前文本（kafka 已在）再插报错
-	if _, err := InsertEngineBlocks(enginesPreA2Fixture, "kafka"); err == nil || !strings.Contains(err.Error(), "已含") {
+	if _, err := InsertEngineBlocks("engines.go", enginesPreA2Fixture, "kafka"); err == nil || !strings.Contains(err.Error(), "已含") {
 		t.Errorf("已含引擎再插应报错，得到: %v", err)
 	}
 	// 未知引擎
-	if _, err := InsertEngineBlocks(enginesV2Fixture, "nats"); err == nil {
+	if _, err := InsertEngineBlocks("engines.go", enginesV2Fixture, "nats"); err == nil {
 		t.Errorf("未知引擎应报错")
 	}
 }

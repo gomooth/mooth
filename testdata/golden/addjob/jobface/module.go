@@ -6,10 +6,10 @@ import (
 	"context"
 	"log/slog"
 
+	fwmod "github.com/gomooth/framework/module"
+
 	"server-api/internal/registry"
 	"server-api/modules/demo/internal/core"
-
-	fwmod "github.com/gomooth/framework/module"
 )
 
 // module 模块生命周期协议实现（私有；装配清单经 Module 消费其两个相位）。

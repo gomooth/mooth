@@ -1,5 +1,5 @@
 // Package anchor mooth 改写既有 Go 源文件的锚点插入原语（newmod 与 engineenable
-// 共享）：行级锚查找、锚前插入、gofmt 校验拒写。收敛前两包各自实现逐字重复
+// 共享）：行级锚查找、锚前插入、归一格式化校验拒写。收敛前两包各自实现逐字重复
 // 约 30 行（B6 切词分叉同款风险面），自本包起唯一实现。行为契约（I1 先例）：
 // 锚匹配一律行级 trimmed 前缀——全文子串会被含锚文本的行误命中，注释化的锚
 // （`// // NOTE: ...`）trimmed 后不以锚文本开头不误命中；插入几何一律块尾
@@ -8,8 +8,9 @@ package anchor
 
 import (
 	"fmt"
-	"go/format"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/importfmt"
 )
 
 // LineIndex 首个行级 trimmed 前缀匹配任一锚的行号；无匹配返回 -1。前缀匹配
@@ -55,12 +56,14 @@ func InsertBeforeIndex(src string, idx int, block string) string {
 	return strings.Join(out, "\n")
 }
 
-// Format gofmt 校验并规范化（format.Source 透传）。语法破坏返回错误且不带
-// 规范化文本（调用方「校验拒写」：不落盘/不返回改写结果）；错误已附改写后
-// 源码正文，调用方以 fmt.Errorf 上下文前缀 + %w 包装即得各自措辞（模块装配
-// 文件 / topics / producer / engines.go 等）。
-func Format(src string) (string, error) {
-	formatted, err := format.Source([]byte(src))
+// Format 归一校验并规范化（importfmt 委托：gofmt 超集 + import 三段归位）。
+// path 为改写目标文件的真实路径——x/tools 用它解析 import 候选（空串时按
+// 进程 cwd 解析，补 import 行为不可控；终审 Minor 清偿项）。
+// 语法破坏返回错误且不带规范化文本（调用方「校验拒写」：不落盘/不返回改写
+// 结果）；错误已附改写后源码正文，调用方以 fmt.Errorf 上下文前缀 + %w 包装
+// 即得各自措辞（模块装配文件 / topics / producer / engines.go 等）。
+func Format(path, src string) (string, error) {
+	formatted, err := importfmt.Process(path, []byte(src))
 	if err != nil {
 		return "", fmt.Errorf("%w\n--- 改写后 ---\n%s", err, src)
 	}

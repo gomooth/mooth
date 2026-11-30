@@ -2,12 +2,12 @@ package genrepo
 
 import (
 	"fmt"
-	"go/format"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/gomooth/mooth/internal/anchor"
+	"github.com/gomooth/mooth/internal/importfmt"
 )
 
 // migrationEntry 迁移登记项（A3：gen-repo 表循环收集，循环后统一登记进
@@ -48,7 +48,7 @@ func registerMigrations(module string, entries []migrationEntry) error {
 		}
 		// 半手工状态：tables 已手登记（锚被替换）、import 仍注释——只解开
 		// import，不插入空块、无「0 表」
-		formatted, err := format.Source([]byte(uncommented))
+		formatted, err := importfmt.Process(path, []byte(uncommented))
 		if err != nil {
 			return fmt.Errorf("%s 解开 import 后格式化失败（校验拒写，未落盘）: %w", path, err)
 		}
@@ -70,8 +70,8 @@ func registerMigrations(module string, entries []migrationEntry) error {
 		return fmt.Errorf("%s 缺少锚 %q，须手工登记（复制即用）:\n%s", path, "// NOTE: 新表在此登记", strings.Join(lines, "\n"))
 	}
 
-	// format.Source 落盘（校验拒写：语法破坏不落盘）
-	formatted, err := format.Source([]byte(mounted))
+	// importfmt 落盘（校验拒写：语法破坏不落盘；import 三段归一）
+	formatted, err := importfmt.Process(path, []byte(mounted))
 	if err != nil {
 		return fmt.Errorf("%s 登记后格式化失败（校验拒写，未落盘）: %w", path, err)
 	}

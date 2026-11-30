@@ -2,11 +2,12 @@ package newmod
 
 import (
 	"fmt"
-	"go/format"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/importfmt"
 )
 
 // cmdNameRe 命令名规则：`模块:动作` 或 `模块-动作` 形态（lang:reload /
@@ -125,7 +126,7 @@ func writeCmdFile(path, name, pascal string) error {
 	sb.WriteString("\t// 日志用 slog.DebugContext(ctx, \"...\", \"args\", args) 携带链路与参数）\n")
 	sb.WriteString("\treturn nil\n}\n")
 
-	formatted, err := format.Source([]byte(sb.String()))
+	formatted, err := importfmt.Format(path, []byte(sb.String()))
 	if err != nil {
 		return fmt.Errorf("命令骨架源码语法非法（内部错误，拒绝落盘）: %w", err)
 	}

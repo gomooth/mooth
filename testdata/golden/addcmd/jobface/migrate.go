@@ -7,8 +7,9 @@ import (
 	"server-api/internal/database"
 	"server-api/internal/global"
 	"server-api/internal/registry"
-	"server-api/modules/demo/internal/dao"
+
 	// "server-api/modules/demo/internal/model" // NOTE: 登记首个表后解开此 import
+	"server-api/modules/demo/internal/dao"
 )
 
 // registerMigration 登记模块迁移：表所有权归模块（ 分布式迁移），

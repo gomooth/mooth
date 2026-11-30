@@ -3,12 +3,13 @@ package newmod
 import (
 	"bytes"
 	"fmt"
-	"go/format"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"text/template"
+
+	"github.com/gomooth/mooth/internal/importfmt"
 )
 
 // faceInfo HTTP 面渲染信息（user/admin/openapi）。
@@ -210,7 +211,7 @@ func renderFile(ctx renderCtx, f fileSpec, moduleRoot string) error {
 
 	out := buf.Bytes()
 	if strings.HasSuffix(f.rel, ".go") {
-		formatted, err := format.Source(out)
+		formatted, err := importfmt.Format(target, out)
 		if err != nil {
 			return fmt.Errorf("模板 %s 产出非法 Go 代码: %w\n--- 产出 ---\n%s", f.tmpl, err, out)
 		}

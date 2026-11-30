@@ -122,7 +122,7 @@ func appendProducerFunc(path, module, topic, pascal string) error {
 		src += block
 	}
 
-	formatted, err := anchor.Format(src)
+	formatted, err := anchor.Format(path, src)
 	if err != nil {
 		return fmt.Errorf("追加发送函数后 producer 语法非法（拒绝落盘）: %w", err)
 	}

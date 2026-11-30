@@ -2,11 +2,12 @@ package newmod
 
 import (
 	"fmt"
-	"go/format"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/importfmt"
 )
 
 // jobNameRe 任务名规则：`模块.动作` 形态（example.simple 先例）——小写字母
@@ -113,7 +114,7 @@ func writeJobFile(path, name, pascal string) error {
 	sb.WriteString("\t// 日志用 slog.DebugContext(ctx, ...) 携带链路）\n")
 	sb.WriteString("\treturn nil\n}\n")
 
-	formatted, err := format.Source([]byte(sb.String()))
+	formatted, err := importfmt.Format(path, []byte(sb.String()))
 	if err != nil {
 		return fmt.Errorf("任务骨架源码语法非法（内部错误，拒绝落盘）: %w", err)
 	}

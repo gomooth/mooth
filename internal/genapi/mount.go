@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/gomooth/mooth/internal/anchor"
+	"github.com/gomooth/mooth/internal/importfmt"
 	"github.com/gomooth/mooth/internal/newmod"
-	"golang.org/x/tools/imports"
 )
 
 // faceShellAnchor 面壳域组合锚（face_http.go.tmpl 产物自带；语义为「域 Register
@@ -97,7 +97,7 @@ func mountDomain(projectRoot, module, faceDir, domain string, public bool) error
 
 	// goimports 规范化：合并 import decl、分组排序——改写的是用户可能手改过的
 	// 既有文件，形态无法靠模板保证，goimports 是该场景唯一正则（A2 范围）
-	processed, err := imports.Process(shellPath, []byte(mounted), nil)
+	processed, err := importfmt.Process(shellPath, []byte(mounted))
 	if err != nil {
 		return fmt.Errorf("面壳 %s 改写后规范化失败（校验拒写，未落盘）: %w", shellPath, err)
 	}

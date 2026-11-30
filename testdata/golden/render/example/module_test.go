@@ -7,13 +7,12 @@ import (
 	"context"
 	"testing"
 
-	"server-api/internal/registry"
-
-	"server-api/modules"
-	"server-api/modules/example"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"server-api/internal/registry"
+	"server-api/modules"
+	"server-api/modules/example"
 )
 
 // TestModuleRegisteredViaManifest 验证清单装配链路：RegisterAll 重复调用

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gomooth/mooth/internal/importfmt"
 	"golang.org/x/tools/imports"
 )
 
@@ -185,7 +186,9 @@ func TestMountFreshShell(t *testing.T) {
 	if !strings.Contains(s, `router.GET(facepath.Prefix("user", "order")+"/ping"`) {
 		t.Errorf("面壳既有探针路由应原样保留:\n%s", s)
 	}
-	// 改写后即 goimports 规范化形态（imports.Process 幂等）
+	// 改写后即闸口径规范化形态（imports.Process 幂等；显式设 LocalPrefix——
+	// 全局态在同二进制内被 importfmt 先行赋值，不显式则顺序敏感漂移）
+	imports.LocalPrefix = importfmt.LocalPrefix
 	processed, err := imports.Process(shellPath, src, nil)
 	if err != nil {
 		t.Fatalf("imports.Process 失败: %v", err)

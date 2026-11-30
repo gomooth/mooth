@@ -64,7 +64,7 @@ func TestInsertBeforeIndex(t *testing.T) {
 // TestFormat gofmt 校验拒写：合法源规范化返回；语法破坏返回错误且错误附
 // 改写后源码正文（调用方据此零落盘/零返回）。
 func TestFormat(t *testing.T) {
-	got, err := Format("package p\n\nfunc f(){}\n")
+	got, err := Format("anchor_test.go", "package p\n\nfunc f(){}\n")
 	if err != nil {
 		t.Fatalf("合法源应通过: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestFormat(t *testing.T) {
 		t.Errorf("应规范化空格，实际:\n%s", got)
 	}
 
-	if _, err := Format("package p\n\nfunc f({\n"); err == nil {
+	if _, err := Format("anchor_test.go", "package p\n\nfunc f({\n"); err == nil {
 		t.Error("语法破坏应报错")
 	} else if !strings.Contains(err.Error(), "--- 改写后 ---") {
 		t.Errorf("错误应附改写后源码正文，实际: %v", err)
