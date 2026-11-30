@@ -15,6 +15,7 @@ import (
 type faceInfo struct {
 	Dir       string // 面目录与包名（如 userapi）
 	Port      string // registry 端口常量名（如 PortUser）
+	PortName  string // facepath 端口名（admin/user/openapi——生成侧烘入字面量，端口归属是编译期事实）
 	PortDesc  string // 端口描述（如 用户端）
 	Service   string // 能力包目录与包名（如 user）
 	GuardCall string // 受保护组 guard 工厂调用串（account facade 出口，模板生成 import + 组合）
@@ -22,9 +23,9 @@ type faceInfo struct {
 
 // httpFaces 面名到渲染信息的映射（顺序即生成顺序）。
 var httpFaces = map[Face]faceInfo{
-	FaceUser:    {Dir: "userapi", Port: "PortUser", PortDesc: "用户端", Service: "user", GuardCall: "account.Facade.UserGuard()"},
-	FaceAdmin:   {Dir: "adminapi", Port: "PortAdmin", PortDesc: "管理端", Service: "admin", GuardCall: "account.Facade.AdminGuard()"},
-	FaceOpenAPI: {Dir: "openapi", Port: "PortOpenAPI", PortDesc: "三方开放面", Service: "openapi", GuardCall: "account.Facade.OpenapiAuth()"},
+	FaceUser:    {Dir: "userapi", Port: "PortUser", PortName: "user", PortDesc: "用户端", Service: "user", GuardCall: "account.Facade.UserGuard()"},
+	FaceAdmin:   {Dir: "adminapi", Port: "PortAdmin", PortName: "admin", PortDesc: "管理端", Service: "admin", GuardCall: "account.Facade.AdminGuard()"},
+	FaceOpenAPI: {Dir: "openapi", Port: "PortOpenAPI", PortName: "openapi", PortDesc: "三方开放面", Service: "openapi", GuardCall: "account.Facade.OpenapiAuth()"},
 }
 
 // GuardCall 面目录 → facade guard 调用串（单一权威：模板接线与 genapi 门禁
@@ -34,6 +35,17 @@ func GuardCall(faceDir string) string {
 	for _, info := range httpFaces {
 		if info.Dir == faceDir {
 			return info.GuardCall
+		}
+	}
+	return ""
+}
+
+// PortNameByFaceDir 面目录 → facepath 端口名（单一权威，与 GuardCall 同源：
+// gen-api 门禁升级示例的可粘贴行须与模板生成形态一致）。
+func PortNameByFaceDir(faceDir string) string {
+	for _, info := range httpFaces {
+		if info.Dir == faceDir {
+			return info.PortName
 		}
 	}
 	return ""
