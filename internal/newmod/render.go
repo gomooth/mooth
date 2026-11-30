@@ -56,9 +56,9 @@ func PortNameByFaceDir(faceDir string) string {
 type renderCtx struct {
 	Name         string    // 模块名（demo）
 	Title        string    // 首字母大写（Demo，标识符用）
-	Seg          int       // ecode 号段（7）
-	FirstCode    int       // 首个错误码（700001）
-	FirstCodeStr string    // "700001"（langs 键）
+	Seg          int       // ecode 模块序号（12）
+	FirstCode    int       // 首个错误码（12001）
+	FirstCodeStr string    // "12001"（langs 键）
 	ModulePath   string    // import 前缀（server-api/modules/demo）
 	Lang         string    // lang.json 渲染时设置（zh-CN / en-US）
 	CurFace      *faceInfo // 面模板（face_http/service）渲染时设置
@@ -161,7 +161,7 @@ func buildRenderCtx(opts Options, seg int) renderCtx {
 		Name:        opts.Name,
 		Title:       toTitle(opts.Name),
 		Seg:         seg,
-		FirstCode:   seg*100000 + 1,
+		FirstCode:   seg*1000 + 1, // 模块码 = 模块序号×1000+序号位（五位 10001-99999）
 		ModulePath:  "server-api/modules/" + opts.Name,
 		HasJob:      hasFace(opts.Faces, FaceJob),
 		HasConsumer: hasFace(opts.Faces, FaceConsumer),

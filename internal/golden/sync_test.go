@@ -79,7 +79,7 @@ func TestGoldenManifestMatchesTemplate(t *testing.T) {
 
 // TestGoldenAccountSanitized account 为脱敏最小样例（不与模板仓 diff）：
 // 必须保留 var Module V4 标记（供清单重生成扫描，发现正则 `var Module <别名>.IModule`）
-// 与 5xxx 号段 README 声明（供号段扫描）。
+// 与 11xxx 号段 README 声明（供号段扫描）。
 func TestGoldenAccountSanitized(t *testing.T) {
 	facade, err := os.ReadFile(filepath.Join(fixtureRoot, "account", "facade.go"))
 	if err != nil {
@@ -96,8 +96,8 @@ func TestGoldenAccountSanitized(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读脱敏 account README 失败: %v", err)
 	}
-	if !bytes.Contains(readme, []byte("ecode: 5xxx")) {
-		t.Error("脱敏 account README 缺少 ecode: 5xxx 号段声明（号段扫描依赖它）")
+	if !bytes.Contains(readme, []byte("ecode: 11xxx")) {
+		t.Error("脱敏 account README 缺少 ecode: 11xxx 号段声明（号段扫描依赖它）")
 	}
 }
 

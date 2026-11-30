@@ -13,7 +13,7 @@ func renderModuleForTest(t *testing.T, dir string) {
 	opts := Options{
 		Name:       "demo",
 		Faces:      []Face{FaceJob},
-		EcodeStart: 7,
+		EcodeStart: 12,
 		ModulesDir: dir,
 	}
 	if err := Render(opts); err != nil {
@@ -175,7 +175,7 @@ func TestAddFaceJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 基座：consumer 单面模块（无 job；consumer 面自带 core 词汇表与 core import）
-	opts := Options{Name: "demo", Faces: []Face{FaceConsumer}, EcodeStart: 7, ModulesDir: dir}
+	opts := Options{Name: "demo", Faces: []Face{FaceConsumer}, EcodeStart: 12, ModulesDir: dir}
 	if err := Render(opts); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
@@ -427,7 +427,7 @@ func TestAddFaceRerunNotDuplicated(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 基座：consumer 单面模块，补 job 后重补 job
-	opts := Options{Name: "demo", Faces: []Face{FaceConsumer}, EcodeStart: 7, ModulesDir: dir}
+	opts := Options{Name: "demo", Faces: []Face{FaceConsumer}, EcodeStart: 12, ModulesDir: dir}
 	if err := Render(opts); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}

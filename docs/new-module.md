@@ -77,7 +77,7 @@ add-job / add-cmd）检测到 V3 形态模块即**拒绝操作**——检测判�
 mooth new-module order --faces user,admin
 
 # 指定 ecode 号段（缺省自动扫描分配下一空段）
-mooth new-module approval --faces user,admin,job --ecode-start 7
+mooth new-module approval --faces user,admin,job --ecode-start 13
 ```
 
 ### 参数
@@ -86,7 +86,7 @@ mooth new-module approval --faces user,admin,job --ecode-start 7
 |------|------|
 | `<name>` | 模块名：小写字母数字、字母开头（将成为包名与 `modules/<name>/` 目录名） |
 | `--faces, -f` | 面集合（逗号分隔）：`user, admin, openapi, job, consumer`，至少一面 |
-| `--ecode-start` | ecode 号段（千位）：`0`=自动分配，或显式 `5-9`（1xxx/3xxx/4xxx 为平台与通用码保留段） |
+| `--ecode-start` | ecode 模块序号：`0`=自动分配，或显式 `10-99`（模块码五位制 10001-99999；4 位段与 6 位消息码为平台保留） |
 
 ### 生成物解剖
 
@@ -95,7 +95,7 @@ mooth new-module approval --faces user,admin,job --ecode-start 7
 - job 面：定时任务与命令登记在模块根 `Register()`
 - consumer 面：`consumer/` 面根包平铺（引擎无关的处理器声明）
 - `internal/{core,model,dao,cache,attr,filter,ecode}`：模块私有资产
-- `langs/`（zh-CN/en-US）与 `README.md`（首部 `ecode: Nxxx` 号段声明）
+- `langs/`（zh-CN/en-US）与 `README.md`（首部 `ecode: NNxxx` 号段声明）
 - `<模块>_test.go`：纯单测范本（RegisterAll 幂等 + Facade 单例；job 面断言骨架
   命令、consumer 面断言登记项）。**write-once 语义**：`add-face`/`add-consumer`
   不回写本文件——它是「教形态」的范本而非装配守护，克隆者在文件上手写扩展；
@@ -104,7 +104,7 @@ mooth new-module approval --faces user,admin,job --ecode-start 7
 
 ### 号段自动分配
 
-扫描 `modules/*/README.md` 的 `ecode: Nxxx` 声明取下一空段（5-9）。不猜：
+扫描 `modules/*/README.md` 的 `ecode: NNxxx` 声明取下一空段（两位模块序号 10-99）。不猜：
 存在无声明模块、同段重复或号段占满时报错，提示补声明或显式 `--ecode-start`。
 
 ## add-face：给既有模块补面

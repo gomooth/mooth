@@ -1,11 +1,11 @@
 package {{.Domain}}
 
 import (
-	svc "server-api/modules/{{.Module}}/internal/service/{{.Port}}/{{.Domain}}"
-
 	"github.com/gin-gonic/gin"
-	"github.com/gomooth/pkg/http/restful"
 	"github.com/gomooth/utils/valutil"
+
+	svc "server-api/modules/{{.Module}}/internal/service/{{.Port}}/{{.Domain}}"
+	"server-api/shared/lang"
 )
 
 // Controller {{.Description}}（域包薄层：参数解析与响应封装）。
@@ -14,7 +14,7 @@ type Controller struct {
 
 {{if .Endpoints.paginate}}
 func (c *Controller) Paginate(ctx *gin.Context) {
-	rru := restful.NewResponse(ctx)
+	rru := lang.NewResponse(ctx, true)
 
 	var in svc.PaginateRequest
 	if err := ctx.ShouldBindQuery(&in); nil != err {
@@ -34,7 +34,7 @@ func (c *Controller) Paginate(ctx *gin.Context) {
 
 {{if .Endpoints.create}}
 func (c *Controller) Create(ctx *gin.Context) {
-	rru := restful.NewResponse(ctx)
+	rru := lang.NewResponse(ctx, true)
 
 	var in svc.CreateRequest
 	if err := ctx.ShouldBindJSON(&in); nil != err {
@@ -59,7 +59,7 @@ func (c *Controller) Create(ctx *gin.Context) {
 
 {{if .Endpoints.detail}}
 func (c *Controller) Detail(ctx *gin.Context) {
-	rru := restful.NewResponse(ctx)
+	rru := lang.NewResponse(ctx, true)
 
 	id := valutil.Int(ctx.Param("id"))
 
@@ -75,7 +75,7 @@ func (c *Controller) Detail(ctx *gin.Context) {
 
 {{if .Endpoints.modify}}
 func (c *Controller) Modify(ctx *gin.Context) {
-	rru := restful.NewResponse(ctx)
+	rru := lang.NewResponse(ctx, true)
 
 	id := valutil.Int(ctx.Param("id"))
 
@@ -102,7 +102,7 @@ func (c *Controller) Modify(ctx *gin.Context) {
 
 {{if .Endpoints.delete}}
 func (c *Controller) Delete(ctx *gin.Context) {
-	rru := restful.NewResponse(ctx)
+	rru := lang.NewResponse(ctx, true)
 
 	id := valutil.Int(ctx.Param("id"))
 

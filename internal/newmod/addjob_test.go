@@ -14,7 +14,7 @@ import (
 // 行级补齐（context/log/slog 不补——登记块不引用，补了反而 unused import）。
 func TestAddJob(t *testing.T) {
 	dir := t.TempDir()
-	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 7, ModulesDir: dir}); err != nil {
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 12, ModulesDir: dir}); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
@@ -86,7 +86,7 @@ func TestAddJob(t *testing.T) {
 // 按 name 标记各自独立插入、锚不重复。
 func TestAddJobJobFaceBase(t *testing.T) {
 	dir := t.TempDir()
-	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 7, ModulesDir: dir}); err != nil {
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 12, ModulesDir: dir}); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
@@ -146,7 +146,7 @@ func TestAddJobJobFaceBase(t *testing.T) {
 // 如实上报 true（B5：命令层据此提示 Run 函数未被接线）。
 func TestAddJobIdempotent(t *testing.T) {
 	dir := t.TempDir()
-	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 7, ModulesDir: dir}); err != nil {
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 12, ModulesDir: dir}); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
@@ -274,7 +274,7 @@ func TestAddJobRequiresCore(t *testing.T) {
 // 独立插入。
 func TestAddJobNamePrefixNoFalseMark(t *testing.T) {
 	dir := t.TempDir()
-	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 7, ModulesDir: dir}); err != nil {
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 12, ModulesDir: dir}); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
@@ -318,7 +318,7 @@ func TestAddJobGolden(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := Render(Options{Name: "demo", Faces: tc.faces, EcodeStart: 7, ModulesDir: dir}); err != nil {
+			if err := Render(Options{Name: "demo", Faces: tc.faces, EcodeStart: 12, ModulesDir: dir}); err != nil {
 				t.Fatalf("基座渲染失败: %v", err)
 			}
 			opts := tc.opts

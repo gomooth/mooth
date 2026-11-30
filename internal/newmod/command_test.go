@@ -120,18 +120,19 @@ func TestValidateModuleExists(t *testing.T) {
 	}
 }
 
-// TestValidateEcodeStart 号段参数：0 为自动分配；5-9 合法；保留段 1/3/4 与越界拒绝。
+// TestValidateEcodeStart 模块序号参数：0 为自动分配；10-99 合法（边界含）；
+// 旧制式值 5-9、越界 100、负值拒绝。
 func TestValidateEcodeStart(t *testing.T) {
-	for _, n := range []int{0, 5, 6, 7, 8, 9} {
+	for _, n := range []int{0, 10, 50, 99} {
 		opts := Options{Name: "order", Faces: []Face{FaceUser}, EcodeStart: n, ModulesDir: t.TempDir()}
 		if err := opts.Validate(); err != nil {
 			t.Errorf("ecode-start=%d 不应报错: %v", n, err)
 		}
 	}
-	for _, n := range []int{1, 3, 4, 10, -1, 99} {
+	for _, n := range []int{5, 9, 100, -1} {
 		opts := Options{Name: "order", Faces: []Face{FaceUser}, EcodeStart: n, ModulesDir: t.TempDir()}
 		if err := opts.Validate(); err == nil {
-			t.Errorf("ecode-start=%d 应报错（0=自动，合法段 5-9）", n)
+			t.Errorf("ecode-start=%d 应报错（0=自动，合法段 10-99）", n)
 		}
 	}
 }

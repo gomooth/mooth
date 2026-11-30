@@ -47,8 +47,8 @@ type Options struct {
 	Name string
 	// Faces 面集合：至少一面，值域 AllFaces，不含重复。
 	Faces []Face
-	// EcodeStart ecode 号段（千位）：0 = 自动扫描分配；手动指定合法段 5-9
-	//（1xxx/3xxx/4xxx 为平台与通用码保留段）。
+	// EcodeStart ecode 模块序号（两位段）：0 = 自动扫描分配；手动指定 10-99
+	//（4 位段与 6 位消息码为平台保留，模块码五位制 10001-99999）。
 	EcodeStart int
 	// ModulesDir 目标 modules 目录；空串按 DefaultModulesDir。
 	ModulesDir string
@@ -97,8 +97,8 @@ func (o Options) Validate() error {
 		}
 		seen[f] = true
 	}
-	if o.EcodeStart != 0 && (o.EcodeStart < 5 || o.EcodeStart > 9) {
-		return fmt.Errorf("--ecode-start 取值 0（自动分配）或 5-9（1xxx/3xxx/4xxx 为平台与通用码保留段）")
+	if o.EcodeStart != 0 && (o.EcodeStart < 10 || o.EcodeStart > 99) {
+		return fmt.Errorf("--ecode-start 取值 0（自动分配）或 10-99（模块码五位制 10001-99999；4 位段与 6 位消息码为平台保留）")
 	}
 
 	dir := o.ModulesDir

@@ -11,7 +11,7 @@ import (
 // （topics.go 词汇表已含模块演示常量 TopicDemo 与 topic 锚）。
 func renderConsumerBaseForTest(t *testing.T, dir string) {
 	t.Helper()
-	opts := Options{Name: "demo", Faces: []Face{FaceConsumer}, EcodeStart: 7, ModulesDir: dir}
+	opts := Options{Name: "demo", Faces: []Face{FaceConsumer}, EcodeStart: 12, ModulesDir: dir}
 	if err := Render(opts); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
@@ -389,7 +389,7 @@ func TestAddConsumerFreshTopics(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	opts := Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 7, ModulesDir: dir}
+	opts := Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 12, ModulesDir: dir}
 	if err := Render(opts); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
@@ -536,7 +536,7 @@ func TestAddConsumerTopicPrefixNoFalseMark(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	opts := Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 7, ModulesDir: dir}
+	opts := Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 12, ModulesDir: dir}
 	if err := Render(opts); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
@@ -616,7 +616,7 @@ func TestAddConsumerGolden(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := Render(Options{Name: "demo", Faces: tc.faces, EcodeStart: 7, ModulesDir: dir}); err != nil {
+			if err := Render(Options{Name: "demo", Faces: tc.faces, EcodeStart: 12, ModulesDir: dir}); err != nil {
 				t.Fatalf("基座渲染失败: %v", err)
 			}
 			opts := tc.opts

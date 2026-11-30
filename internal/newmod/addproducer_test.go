@@ -166,7 +166,7 @@ func TestAddProducerIdempotent(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	opts := Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 7, ModulesDir: dir}
+	opts := Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 12, ModulesDir: dir}
 	if err := Render(opts); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
@@ -308,7 +308,7 @@ func TestAddProducerGolden(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := Render(Options{Name: "demo", Faces: tc.faces, EcodeStart: 7, ModulesDir: dir}); err != nil {
+			if err := Render(Options{Name: "demo", Faces: tc.faces, EcodeStart: 12, ModulesDir: dir}); err != nil {
 				t.Fatalf("基座渲染失败: %v", err)
 			}
 			if tc.reuse {

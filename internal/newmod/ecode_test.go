@@ -1,76 +1,94 @@
 package newmod
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// TestScanEcodeRangeNext 已声明 5xxx/6xxx 时返回下一空段 7。
+// TestScanEcodeRangeNext 已声明 10xxx/11xxx/12xxx 时返回下一空段 13。
 func TestScanEcodeRangeNext(t *testing.T) {
 	dir := t.TempDir()
-	writeModule(t, dir, "account", "ecode: 5xxx")
-	writeModule(t, dir, "example", "ecode: 6xxx")
+	writeModule(t, dir, "example", "ecode: 10xxx")
+	writeModule(t, dir, "account", "ecode: 11xxx")
+	writeModule(t, dir, "audit", "ecode: 12xxx")
 
 	seg, err := ScanEcodeRange(dir)
 	if err != nil {
 		t.Fatalf("扫描失败: %v", err)
 	}
-	if seg != 7 {
-		t.Errorf("下一空段应 7，实际 %d", seg)
+	if seg != 13 {
+		t.Errorf("下一空段应 13，实际 %d", seg)
 	}
 }
 
 // TestScanEcodeRangeTolerant 非常规 README（ecode 声明不在首行、标题在前）必须容错解析
-// （Review Focus #2：模板仓 example 的声明就在标题之后）。
+// （模板仓 example 的声明就在标题之后）。
 func TestScanEcodeRangeTolerant(t *testing.T) {
 	dir := t.TempDir()
-	writeModule(t, dir, "account", "ecode: 5xxx")
-	writeModule(t, dir, "example", "# example 示例模块\n\necode: 6xxx\n\n说明文字。")
+	writeModule(t, dir, "account", "ecode: 11xxx")
+	writeModule(t, dir, "example", "# example 示例模块\n\necode: 10xxx\n\n说明文字。")
 
 	seg, err := ScanEcodeRange(dir)
 	if err != nil {
 		t.Fatalf("非常规 README 应容错: %v", err)
 	}
-	if seg != 7 {
-		t.Errorf("下一空段应 7，实际 %d", seg)
+	if seg != 12 {
+		t.Errorf("下一空段应 12，实际 %d", seg)
 	}
 }
 
-// TestScanEcodeRangeExhausted 5-9 段全部被声明时必须报错（不猜、不回绕）。
+// TestScanEcodeRangeExhausted 10-99 模块序号全部被声明时必须报错（不猜、不回绕）。
 func TestScanEcodeRangeExhausted(t *testing.T) {
 	dir := t.TempDir()
-	names := []string{"a", "b", "c", "d", "e"}
-	for i, name := range names {
-		writeModule(t, dir, name, "ecode: "+string(rune('5'+i))+"xxx")
+	for seg := 10; seg <= 99; seg++ {
+		writeModule(t, dir, fmt.Sprintf("mod%02d", seg), fmt.Sprintf("ecode: %dxxx", seg))
 	}
 	if _, err := ScanEcodeRange(dir); err == nil {
-		t.Fatal("号段占满应报错（5-9 全占用，无空段）")
+		t.Fatal("号段占满应报错（10-99 全占用，无空段）")
 	}
 }
 
-// TestScanEcodeRangeDuplicate 两个模块声明同一段必须报错（Review Focus #2 号段冲突）。
+// TestScanEcodeRangeDuplicate 两个模块声明同一段必须报错（号段冲突）。
 func TestScanEcodeRangeDuplicate(t *testing.T) {
 	dir := t.TempDir()
-	writeModule(t, dir, "a", "ecode: 6xxx")
-	writeModule(t, dir, "b", "ecode: 6xxx")
+	writeModule(t, dir, "a", "ecode: 11xxx")
+	writeModule(t, dir, "b", "ecode: 11xxx")
 
 	_, err := ScanEcodeRange(dir)
 	if err == nil {
 		t.Fatal("重复号段应报错")
 	}
-	if !strings.Contains(err.Error(), "6xxx") || !strings.Contains(err.Error(), "a") {
+	if !strings.Contains(err.Error(), "11xxx") || !strings.Contains(err.Error(), "a") {
 		t.Errorf("错误应点名冲突段与模块，实际: %v", err)
 	}
 }
 
+// TestScanEcodeRangeOldFormatRejected 旧制式声明（一位段 5xxx-9xxx）不被
+// 新正则认可——该模块按「缺少声明」报错而非静默跳过（fail loud 防漏迁：
+// 残留旧声明的仓若被静默跳过，会把占用段重新分配给新模块）。
+func TestScanEcodeRangeOldFormatRejected(t *testing.T) {
+	dir := t.TempDir()
+	writeModule(t, dir, "example", "ecode: 10xxx")
+	writeModule(t, dir, "legacy", "ecode: 5xxx")
+
+	_, err := ScanEcodeRange(dir)
+	if err == nil {
+		t.Fatal("旧格式声明（5xxx 一位段）应按缺声明报错，不得静默跳过")
+	}
+	if !strings.Contains(err.Error(), "legacy") {
+		t.Errorf("错误应列出声明未被识别的模块名，实际: %v", err)
+	}
+}
+
 // TestScanEcodeRangeMissingREADME 存在无 README 声明的模块目录时必须报错（不猜）：
-// 模板仓 account 曾无 README——漏掉它会把 5xxx 分配给新模块造成号段冲突，
-// 所以列出缺失模块名并提示显式 --ecode-start 或补 README。
+// 漏掉它会把已占用段分配给新模块造成号段冲突，所以列出缺失模块名并提示显式
+// --ecode-start 或补 README。
 func TestScanEcodeRangeMissingREADME(t *testing.T) {
 	dir := t.TempDir()
-	writeModule(t, dir, "example", "ecode: 6xxx")
+	writeModule(t, dir, "example", "ecode: 10xxx")
 	if err := os.MkdirAll(filepath.Join(dir, "account"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -90,13 +108,13 @@ func TestScanEcodeRangeMissingREADME(t *testing.T) {
 // TestEcodeSegmentTaken 显式指定号段时的占用检查：已声明段拒绝、空段通过。
 func TestEcodeSegmentTaken(t *testing.T) {
 	dir := t.TempDir()
-	writeModule(t, dir, "example", "ecode: 6xxx")
+	writeModule(t, dir, "example", "ecode: 10xxx")
 
-	if err := CheckEcodeSegment(dir, 6); err == nil {
-		t.Error("显式指定已声明的 6 段应报错")
+	if err := CheckEcodeSegment(dir, 10); err == nil {
+		t.Error("显式指定已声明的 10 段应报错")
 	}
-	if err := CheckEcodeSegment(dir, 7); err != nil {
-		t.Errorf("空段 7 不应报错: %v", err)
+	if err := CheckEcodeSegment(dir, 11); err != nil {
+		t.Errorf("空段 11 不应报错: %v", err)
 	}
 }
 
@@ -112,13 +130,13 @@ func writeModule(t *testing.T, modulesDir, name, readmeContent string) {
 }
 
 // TestScanEcodeRangeNoDir modules 目录不存在（全新项目）与显式段语义对齐：
-// 视为无声明，自动分配从 5 起（I2：两路径对同一输入不得给出相反结论）。
+// 视为无声明，自动分配从 10 起（两路径对同一输入不得给出相反结论）。
 func TestScanEcodeRangeNoDir(t *testing.T) {
 	seg, err := ScanEcodeRange(filepath.Join(t.TempDir(), "nonexistent"))
 	if err != nil {
 		t.Fatalf("目录不存在应视为无声明: %v", err)
 	}
-	if seg != 5 {
-		t.Errorf("空仓自动分配应 5，实际 %d", seg)
+	if seg != 10 {
+		t.Errorf("空仓自动分配应 10，实际 %d", seg)
 	}
 }

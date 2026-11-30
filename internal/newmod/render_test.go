@@ -18,7 +18,7 @@ func TestRenderGolden(t *testing.T) {
 	opts := Options{
 		Name:       "example",
 		Faces:      []Face{FaceJob, FaceConsumer},
-		EcodeStart: 6,
+		EcodeStart: 10,
 		ModulesDir: filepath.Join(dir, "modules"),
 	}
 	if err := Render(opts); err != nil {
@@ -36,7 +36,7 @@ func TestRenderFaceComposition(t *testing.T) {
 	opts := Options{
 		Name:       "demo",
 		Faces:      []Face{FaceUser, FaceAdmin, FaceConsumer},
-		EcodeStart: 7,
+		EcodeStart: 12,
 		ModulesDir: filepath.Join(dir, "modules"),
 	}
 	if err := Render(opts); err != nil {
@@ -121,14 +121,14 @@ func TestRenderRefusesExisting(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "modules", "demo"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	opts := Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 7, ModulesDir: filepath.Join(dir, "modules")}
+	opts := Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 12, ModulesDir: filepath.Join(dir, "modules")}
 	if err := Render(opts); err == nil {
 		t.Fatal("目标模块目录已存在时 Render 应报错")
 	}
 }
 
 // TestRenderEcodeAutoAssign ecode-start=0 时自动扫描分配（M1 fixture：
-// account 5xxx + example 6xxx + audit 7xxx（审计模块化入列）→ 下一空段 8）。
+// example 10xxx + account 11xxx + audit 12xxx（审计模块化入列）→ 下一空段 13）。
 func TestRenderEcodeAutoAssign(t *testing.T) {
 	dir := t.TempDir()
 	golden := filepath.Join("..", "..", "testdata", "golden", "modules")
@@ -143,8 +143,8 @@ func TestRenderEcodeAutoAssign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(readme, []byte("ecode: 8xxx")) {
-		t.Errorf("自动分配应为 8xxx 号段，README 实际:\n%s", readme)
+	if !bytes.Contains(readme, []byte("ecode: 13xxx")) {
+		t.Errorf("自动分配应为 13xxx 号段，README 实际:\n%s", readme)
 	}
 }
 

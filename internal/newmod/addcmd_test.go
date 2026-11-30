@@ -17,7 +17,7 @@ import (
 // context/log/slog import 行级补齐（闭包引用三包；context 模板已在不重复）。
 func TestAddCmd(t *testing.T) {
 	dir := t.TempDir()
-	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 7, ModulesDir: dir}); err != nil {
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 12, ModulesDir: dir}); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
@@ -89,7 +89,7 @@ func TestAddCmd(t *testing.T) {
 // 文件名把 `:` 归一为词界——RunDemoReload 落 internal/core/demo_reload.go。
 func TestAddCmdNameSeparatorColon(t *testing.T) {
 	dir := t.TempDir()
-	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 7, ModulesDir: dir}); err != nil {
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 12, ModulesDir: dir}); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
@@ -120,7 +120,7 @@ func TestAddCmdNameSeparatorColon(t *testing.T) {
 // Name: "<name>" 为标记跳过插入（不重复登记），文件重建。
 func TestAddCmdIdempotent(t *testing.T) {
 	dir := t.TempDir()
-	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 7, ModulesDir: dir}); err != nil {
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 12, ModulesDir: dir}); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
@@ -190,7 +190,7 @@ func TestAddCmdIdempotent(t *testing.T) {
 // 警告，对齐 TestAddJobRegisterMarkSkip 先例）。
 func TestAddCmdRegisterMarkSkip(t *testing.T) {
 	dir := t.TempDir()
-	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 7, ModulesDir: dir}); err != nil {
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 12, ModulesDir: dir}); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
@@ -223,7 +223,7 @@ func TestAddCmdRegisterMarkSkip(t *testing.T) {
 // 数字非合法标识符，须走到标识符校验而非模块缺失报错。
 func TestAddCmdInvalidName(t *testing.T) {
 	dir := t.TempDir()
-	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 7, ModulesDir: dir}); err != nil {
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 12, ModulesDir: dir}); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 	for _, name := range []string{"demosimple", "demo", "Demo-Simple", "demo:", "", "1demo-sync"} {
@@ -273,7 +273,7 @@ func TestAddCmdRequiresCore(t *testing.T) {
 // 独立插入。
 func TestAddCmdNamePrefixNoFalseMark(t *testing.T) {
 	dir := t.TempDir()
-	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 7, ModulesDir: dir}); err != nil {
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 12, ModulesDir: dir}); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
@@ -302,7 +302,7 @@ func TestAddCmdNamePrefixNoFalseMark(t *testing.T) {
 // core 包跨文件双重声明（gofmt 门只做逐文件语法校验，捕获不了跨文件重复符号）。
 func TestAddCmdConsecutiveSeparatorName(t *testing.T) {
 	dir := t.TempDir()
-	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 7, ModulesDir: dir}); err != nil {
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 12, ModulesDir: dir}); err != nil {
 		t.Fatalf("基座渲染失败: %v", err)
 	}
 
@@ -361,7 +361,7 @@ func TestAddCmdGolden(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := Render(Options{Name: "demo", Faces: tc.faces, EcodeStart: 7, ModulesDir: dir}); err != nil {
+			if err := Render(Options{Name: "demo", Faces: tc.faces, EcodeStart: 12, ModulesDir: dir}); err != nil {
 				t.Fatalf("基座渲染失败: %v", err)
 			}
 			opts := tc.opts

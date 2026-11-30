@@ -1,10 +1,10 @@
-// Package ecode demo 模块私有错误码（ ，号段 7xxx）。
-// 通用 3xxx/4xxx 见 shared/ecode；本模块码从 700001 起递增。
+// Package ecode demo 模块私有错误码（ ，号段 12xxx）。
+// 通用 3xxx/4xxx 见 shared/ecode；本模块码从 12001 起递增。
 package ecode
 
 import "github.com/gomooth/xerror/xcode"
 
-// NOTE: 模块业务错误码（7xxx 段，文案登记进模块 langs/）
+// NOTE: 模块业务错误码（12xxx 段，文案登记进模块 langs/）
 // 下方首个码为号段锚样例：演示 xcode 形态与 langs 联动位；首个真实业务码
 // 出现时可改名复用或删除本行（保留 NOTE 锚）。
-var DemoInternalError = xcode.NewWithMessage(700001, "demo 模块内部错误")
+var DemoInternalError = xcode.NewWithMessage(12001, "demo 模块内部错误")
