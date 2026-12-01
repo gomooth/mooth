@@ -10,6 +10,30 @@ import (
 	"strings"
 )
 
+// removeConfigSection 清理 storage/config/config.toml 的 [modules.<name>]
+// 段（段边界精确：从段声明行到下一个 [ 段前；无段零动作幂等）。
+func removeConfigSection(name string) {
+	path := filepath.Join("storage", "config", "config.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return // 无本地配置零动作
+	}
+	src := string(data)
+	section := "\n[modules." + name + "]\n"
+	idx := strings.Index(src, section)
+	if idx < 0 {
+		return // 无段零动作
+	}
+	rest := src[idx+len(section):]
+	end := strings.Index(rest, "\n[")
+	if end < 0 {
+		rest = ""
+	} else {
+		rest = rest[end:]
+	}
+	_ = os.WriteFile(path, []byte(src[:idx]+rest), 0o644)
+}
+
 // RemoveOptions remove-module 的编排选项。
 type RemoveOptions struct {
 	// Name 模块名（= modules/ 下目录名）。
@@ -107,6 +131,9 @@ func RemoveModule(opts RemoveOptions) error {
 	if err := RegenManifest(modulesDir); err != nil {
 		return fmt.Errorf("模块 %s 树已删除, 但清单重生成失败: %w; 执行 mooth regen-manifest 修复清单", opts.Name, err)
 	}
+
+	// 配置段清理（[modules.<name>]——装时追加段的对称退役；幂等）
+	removeConfigSection(opts.Name)
 	fmt.Fprintf(out, "✅ 模块清单已重生成: %s\n", filepath.Join(modulesDir, ManifestFile))
 	fmt.Fprintf(out, "🎉 模块 %s 退役完成（ecode 号段随删除自动释放）\n", opts.Name)
 	return nil

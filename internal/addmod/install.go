@@ -1,0 +1,204 @@
+// Package addmod 成品模块安装器：从本地市场仓（完整模板同构仓）抽取
+// modules/<name> 子树落盘到目标模板仓并接线（清单重生成+配置段追加）。
+// 安装器不触碰目标仓任何既有模块文件——守卫/登录闸反转随模块 Register
+// 的注入位自动生效（段反转设计红利）。
+package addmod
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/gomooth/mooth/internal/newmod"
+)
+
+// moduleVarRe V4 模块根包的生命周期实例标记（与 newmod 清单扫描同口径）。
+var moduleVarRe = regexp.MustCompile(`(?m)^var Module \w+\.IModule`)
+
+// Options 安装参数。
+type Options struct {
+	Name   string // 模块名（市场仓 modules/<name>）
+	Source string // 本地市场仓路径（完整模板同构 clone；远端形态后续版本）
+	// ModulesDir 目标 modules 目录；空串按 newmod.DefaultModulesDir（cwd 模板根）。
+	ModulesDir string
+	// ConfigPath 目标配置文件路径；空串按 storage/config/config.toml（cwd 模板根）。
+	ConfigPath string
+	// Remote 市场仓远端（空=github.com/gomooth/modules；--source 优先级最高）
+	Remote string
+	// Version 远端 tag 取版（空=默认分支 HEAD；如 v0.3.0）
+	Version string
+	// CacheDir 远端克隆缓存目录（空=~/.mooth/market；测试注入）
+	CacheDir string
+}
+
+// Install 安装成品模块：源校验（子树存在+V4 标记）→ 目标幂等校验 →
+// 子树复制 → 配置段追加 → 清单重生成。
+func Install(opts Options) error {
+	if opts.Name == "" {
+		return fmt.Errorf("name 必填")
+	}
+
+	// 源解析（本地直通/远端浅克隆缓存）——安装的后续步骤统一用 resolved 本地路径
+	srcDir, err := ResolveSource(opts)
+	if err != nil {
+		return err
+	}
+	opts.Source = srcDir
+	if !isValidName(opts.Name) {
+		return fmt.Errorf("非法模块名 %q（小写字母/数字，字母开头）", opts.Name)
+	}
+
+	moduleRoot := filepath.Join(srcDir, "modules", opts.Name)
+	if _, err := os.Stat(moduleRoot); err != nil {
+		return fmt.Errorf("市场源 %s 缺少 modules/%s（检查 --source 路径或 tag）: %w", srcDir, opts.Name, err)
+	}
+	// V4 形态校验（var Module 标记——清单扫描会找它，缺标记=装完清单不接线）
+	moduleGo, err := os.ReadFile(filepath.Join(moduleRoot, "module.go"))
+	if err != nil {
+		return fmt.Errorf("市场源 modules/%s 缺少 module.go: %w", opts.Name, err)
+	}
+	if !moduleVarRe.Match(moduleGo) {
+		return fmt.Errorf("市场源 modules/%s 非 V4 生命周期形态（缺 var Module 标记）——拒绝安装", opts.Name)
+	}
+
+	modulesDir := opts.ModulesDir
+	if modulesDir == "" {
+		modulesDir = newmod.DefaultModulesDir
+	}
+
+	// 特征对拍闸（先于一切落盘）：模块声明所需模板仓能力，缺失即拒绝
+	// （升级模板后重装），杜绝装完编译红
+	targetRoot := filepath.Dir(modulesDir)
+	if meta, err := LoadModuleMeta(moduleRoot); err != nil {
+		return fmt.Errorf("读模块元数据失败: %w", err)
+	} else if meta != nil && len(meta.Requires) > 0 {
+		missing, err := CheckFeatures(targetRoot, meta.Requires)
+		if err != nil {
+			return err
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("目标模板仓缺少本模块所需能力（%s）——先升级模板仓再安装:\n  缺失: %s", opts.Name, strings.Join(missing, "\n        "))
+		}
+	}
+
+	// 三方依赖检测：模块引入而目标 go.mod 未声明的包——报错指路 go get
+	//（不自动拉取——网络形态保守；零新依赖模块常态空过）
+	goModPath := filepath.Join(targetRoot, "go.mod")
+	if missing, err := CheckThirdParty(moduleRoot, goModPath); err == nil && len(missing) > 0 {
+		return fmt.Errorf("模块引入了目标仓未声明的依赖——先执行:\n  go get %s", strings.Join(missing, " \n  go get "))
+	}
+
+	dstDir := filepath.Join(modulesDir, opts.Name)
+	if _, err := os.Stat(dstDir); err == nil {
+		return fmt.Errorf("目标仓已存在 modules/%s——重复安装拒绝（如需重装先 remove-module）", opts.Name)
+	}
+	if _, err := os.Stat(modulesDir); err != nil {
+		return fmt.Errorf("目标 %s 不存在（请在模板仓根目录执行）: %w", modulesDir, err)
+	}
+
+	// 子树复制（同构 module path——零 import 重写）；后续步骤失败即回滚
+	// 子树（防半装态——失败不残留子树；清单 regen
+	// 与配置段追加均幂等，回滚安全）
+	if err := copyTree(moduleRoot, dstDir); err != nil {
+		return fmt.Errorf("复制模块子树失败: %w", err)
+	}
+	rollback := func() { _ = os.RemoveAll(dstDir) }
+
+	configPath := opts.ConfigPath
+	if configPath == "" {
+		configPath = filepath.Join("storage", "config", "config.toml")
+	}
+	if err := appendConfigSection(opts.Name, configPath); err != nil {
+		rollback()
+		return fmt.Errorf("追加配置段失败: %w", err)
+	}
+
+	if err := newmod.RegenManifest(modulesDir); err != nil {
+		rollback()
+		return fmt.Errorf("重生成模块清单失败: %w", err)
+	}
+	return nil
+}
+
+// appendConfigSection 向配置文件追加模块段（幂等：段已存在跳过）。
+func appendConfigSection(name, path string) error {
+	if name == "account" || name == "audit" || name == "example" {
+		return nil // 出厂模块自带段样例，不追加
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil // 无本地配置（fresh clone 未建）——安装器零动作
+		}
+		return err
+	}
+	section := fmt.Sprintf("\n[modules.%s]\n", name)
+	if strings.Contains(string(content), section) {
+		return nil
+	}
+	block := fmt.Sprintf(`
+[modules.%s]
+# db_connect = "platform"      # 数据库连接名（缺省 platform）
+# strict = true                # 未登记路由拦截（fail-secure 缺省）；false=放行+告警
+`, name)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	_, err = f.WriteString(block)
+	return err
+}
+
+// copyTree 递归复制目录树。
+func copyTree(src, dst string) error {
+	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		return copyFile(path, target)
+	})
+}
+
+func copyFile(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = out.Close() }()
+	_, err = io.Copy(out, in)
+	return err
+}
+
+// isValidName 模块名合法（与 newmod 同口径：小写字母/数字，字母开头）。
+func isValidName(name string) bool {
+	if len(name) == 0 {
+		return false
+	}
+	for i, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9' && i > 0) {
+			continue
+		}
+		return false
+	}
+	return name[0] >= 'a' && name[0] <= 'z'
+}

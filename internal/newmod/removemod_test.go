@@ -187,3 +187,45 @@ func TestRemoveModuleRegenFails(t *testing.T) {
 		t.Fatalf("半途态: 树已删是事实, 应如实（树不存在）, stat err=%v", err)
 	}
 }
+
+// TestRemoveModuleCleansConfigSection 卸载清配置段：装时追加的
+// [modules.x] 段随模块退役精确剥离（相邻段保留）。
+func TestRemoveModuleCleansConfigSection(t *testing.T) {
+	base := t.TempDir()
+	os.MkdirAll(filepath.Join(base, "modules", "demo"), 0o755)
+	os.WriteFile(filepath.Join(base, "modules", "demo", "module.go"),
+		[]byte("package demo\n\nimport fwmod \"github.com/gomooth/framework/module\"\n\nvar Module fwmod.IModule = &module{}\n"), 0o644)
+	os.WriteFile(filepath.Join(base, "modules", "modules.go"), []byte("package modules\n"), 0o644)
+	cfgDir := filepath.Join(base, "storage", "config")
+	os.MkdirAll(cfgDir, 0o755)
+	os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(`
+[app]
+id = "x"
+
+[modules.account]
+db_connect = "platform"
+
+[modules.demo]
+# strict = true
+
+[modules.audit]
+enabled = true
+`), 0o644)
+
+	// cwd 切到 base（removeConfigSection 相对路径形态）——用工作目录切换
+	old, _ := os.Getwd()
+	os.Chdir(base)
+	defer os.Chdir(old)
+
+	if err := RemoveModule(RemoveOptions{Name: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(cfgDir, "config.toml"))
+	src := string(got)
+	if strings.Contains(src, "[modules.demo]") {
+		t.Errorf("demo 段应被剥离:\n%s", src)
+	}
+	if !strings.Contains(src, "[modules.account]") || !strings.Contains(src, "[modules.audit]") {
+		t.Errorf("相邻段应保留:\n%s", src)
+	}
+}

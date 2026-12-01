@@ -1,0 +1,103 @@
+package addmod
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+// buildGitRemote 构造本地 git 仓作为远端（含 rbac 模块树+tag v0.9.9）。
+func buildGitRemote(t *testing.T) string {
+	t.Helper()
+	remote := filepath.Join(t.TempDir(), "remote")
+	if err := os.MkdirAll(filepath.Join(remote, "modules", "rbac"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(remote, "modules", "rbac", "module.go"),
+		[]byte("package rbac\n\nimport fwmod \"github.com/gomooth/framework/module\"\n\nvar Module fwmod.IModule = &module{}\n"), 0o644)
+	os.WriteFile(filepath.Join(remote, "modules", "rbac", "langs", "zh-CN.json"), []byte("{}\n"), 0o644)
+	os.MkdirAll(filepath.Join(remote, "modules", "rbac", "langs"), 0o755)
+
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = remote
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	run("config", "user.email", "t@t")
+	run("config", "user.name", "t")
+	run("add", "-A")
+	run("commit", "-q", "-m", "init")
+	run("tag", "v0.9.9")
+	return remote
+}
+
+// TestResolveSourceLocal 本地路径直通。
+func TestResolveSourceLocal(t *testing.T) {
+	remote := buildGitRemote(t)
+	got, err := ResolveSource(Options{Source: remote, Version: ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != remote {
+		t.Errorf("本地源应直通: %s", got)
+	}
+}
+
+// TestResolveSourceRemoteTag 远端 tag 形态：浅克隆到缓存（tag 目录），
+// 二次命中缓存零克隆（缓存目录已存在即复用）。
+func TestResolveSourceRemoteTag(t *testing.T) {
+	remote := buildGitRemote(t)
+	cache := filepath.Join(t.TempDir(), "market")
+
+	opts := Options{Remote: remote, Version: "v0.9.9", CacheDir: cache}
+	got, err := ResolveSource(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(got, "modules", "rbac", "module.go")); err != nil {
+		t.Fatalf("克隆树应含模块: %v", err)
+	}
+
+	// 二次：缓存命中（目录存在零克隆——删掉 .git 证复用不重拉）
+	if err := os.RemoveAll(filepath.Join(got, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	got2, err := ResolveSource(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(got2, ".git")); err == nil {
+		t.Error("tag 形态缓存命中应零克隆")
+	}
+}
+
+// TestResolveSourceRemoteMain 无版本=main 形态：每次重拉（HEAD 移动）。
+func TestResolveSourceRemoteMain(t *testing.T) {
+	remote := buildGitRemote(t)
+	cache := filepath.Join(t.TempDir(), "market")
+
+	got, err := ResolveSource(Options{Remote: remote, CacheDir: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(got, ".git")); err != nil {
+		t.Fatal(err)
+	}
+
+	// 再拉（main 形态强制刷新——目录存在也重新 clone（浅克隆覆盖）
+	if err := os.RemoveAll(filepath.Join(got, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	got2, err := ResolveSource(Options{Remote: remote, CacheDir: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(got2, ".git")); err != nil {
+		t.Error("main 形态应每次重拉")
+	}
+}

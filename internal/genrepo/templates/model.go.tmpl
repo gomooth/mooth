@@ -9,12 +9,13 @@ import (
 
 // {{.StructName}} {{.TableComment}}
 type {{.StructName}} struct {
-	ID        uint           `gorm:"primaryKey"`
-	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
-	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`
-	DeletedAt gorm.DeletedAt `gorm:"index"`
+	ID uint `gorm:"primaryKey"`
 
 	{{range .Fields}}
 	{{.FieldName}} {{.GoType}} `gorm:"column:{{.ColumnName}}"`
 	{{- end}}
+
+	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	DeletedAt gorm.DeletedAt `gorm:"index"`
 }
