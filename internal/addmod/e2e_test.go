@@ -49,7 +49,7 @@ func TestE2EInstallFromMarket(t *testing.T) {
 	opts := Options{
 		Name:     "rbac",
 		Remote:   market, // 本地 git 仓作远端（真 clone 链路）
-		Version:  "v0.3.0",
+		Version:  "v0.4.0",
 		CacheDir: filepath.Join(work, "market-cache"),
 	}
 	old, _ := os.Getwd()

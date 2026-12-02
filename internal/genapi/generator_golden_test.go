@@ -269,7 +269,9 @@ func TestGenerateAPIEcodeLinkIdempotent(t *testing.T) {
 	}
 }
 
-// TestGenerateAPIEcodeLinkMissingFiles 模块联动资产缺失（无 ecode.go / 无 langs/）
+// TestGenerateAPIEcodeLinkMissingFiles 模块联动资产缺失的分叉语义：ecode.go
+// 缺失且无 README 号段声明可依 → 报错指路；langs 缺失 → 连带创建三语言骨架
+// 后生成成功（既有 ecode.go 的场景走码侧正常追加）。
 // 时 GenerateAPI 报错指路（联动资产是 new-module 产物恒有项，缺失即手删，指路
 // 不静默创建——与 I3 孤儿树哲学一致）。
 func TestGenerateAPIEcodeLinkMissingFiles(t *testing.T) {
@@ -311,10 +313,15 @@ func TestGenerateAPIEcodeLinkMissingFiles(t *testing.T) {
 		}
 	})
 	t.Run("无 langs 目录", func(t *testing.T) {
-		newRoot(t, true, false)
+		root := newRoot(t, true, false)
 		err := GenerateAPI(genInfo())
-		if err == nil || !strings.Contains(err.Error(), "langs") {
-			t.Fatalf("无 langs 应报错指路，实际: %v", err)
+		if err != nil {
+			t.Fatalf("无 langs 应连带创建三语言骨架（新语义），实际报错: %v", err)
+		}
+		for _, lang := range []string{"zh-CN", "en-US", "zh-HK"} {
+			if _, statErr := os.Stat(filepath.Join(root, "modules", "order", "langs", lang+".json")); statErr != nil {
+				t.Fatalf("语言文件 %s 应连带创建: %v", lang, statErr)
+			}
 		}
 	})
 }

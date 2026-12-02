@@ -128,7 +128,7 @@ func TestRenderRefusesExisting(t *testing.T) {
 }
 
 // TestRenderEcodeAutoAssign ecode-start=0 时自动扫描分配（M1 fixture：
-// example 10xxx + account 11xxx + audit 12xxx（审计模块化入列）→ 下一空段 13）。
+// example 10xxx + account 11xxx + audit 12xxx + system 13xxx（系统域入列）→ 下一空段 14）。
 func TestRenderEcodeAutoAssign(t *testing.T) {
 	dir := t.TempDir()
 	golden := filepath.Join("..", "..", "testdata", "golden", "modules")
@@ -143,8 +143,8 @@ func TestRenderEcodeAutoAssign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(readme, []byte("ecode: 13xxx")) {
-		t.Errorf("自动分配应为 13xxx 号段，README 实际:\n%s", readme)
+	if !bytes.Contains(readme, []byte("ecode: 14xxx")) {
+		t.Errorf("自动分配应为 14xxx 号段，README 实际:\n%s", readme)
 	}
 }
 

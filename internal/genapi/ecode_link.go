@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gomooth/mooth/internal/importfmt"
+	"github.com/gomooth/mooth/internal/newmod"
 )
 
 // ecodeNewCodeRe ecode 文件中 xcode 构造调用的字面量码号（NewWithMessage 与
@@ -36,6 +37,17 @@ func appendDomainEcode(projectRoot, module, title string) (int, error) {
 	path := filepath.Join(projectRoot, "modules", module, "internal", "ecode", "ecode.go")
 	src, err := os.ReadFile(path)
 	if err != nil {
+		// 目录存在而主文件缺失（手删场景）：旁文件码表是权威（max 推导基线），
+		// 连带创建会无视旁文件写出撞码——报错指路手工补建，不 scaffold
+		if os.IsNotExist(err) {
+			if _, derr := os.Stat(filepath.Dir(path)); derr == nil {
+				return 0, fmt.Errorf("读取 %s 失败（internal/ecode 目录存在而主文件缺失——手删场景请手工补建 ecode.go 或恢复后重跑）: %w", path, err)
+			}
+			// 整目录缺失：无码模块（手写无表域，如模板仓 system）首次 gen-api——
+			// 按 README 号段声明连带创建最小骨架（锚+段首域码），而非报错指路
+			// 手工补建；README 无声明仍 fail loud（号段是分配权威，无声明不猜）
+			return scaffoldEcodeFile(projectRoot, module, title, path)
+		}
 		return 0, fmt.Errorf("读取 %s 失败（new-module 产物应含 ecode.go；手删过的模块请手工补建或手工加码）: %w", path, err)
 	}
 	orig := string(src)
@@ -107,6 +119,54 @@ func appendDomainEcode(projectRoot, module, title string) (int, error) {
 	}
 	fmt.Printf("ecode 已追加 %s（%d）: %s\n", title+"NotFound", next, relativePath(path))
 	return next, nil
+}
+
+// scaffoldEcodeFile ecode.go 缺失时连带创建最小骨架（无码模块首跑 gen-api）：
+// 段号取模块 README 的 `ecode: NNxxx` 声明（newmod.ParseEcodeSegment 单一权威），
+// 首个域码 = 段首（NN001，即 NN*1000+1）。锚形态与 newmod ecode.go.tmpl 产物
+// 同构（NOTE 锚带段后缀）。README 无声明报错指路，不落任何文件（不猜号段）。
+func scaffoldEcodeFile(projectRoot, module, title, path string) (int, error) {
+	readme, err := os.ReadFile(filepath.Join(projectRoot, "modules", module, "README.md"))
+	if err != nil {
+		return 0, fmt.Errorf("模块 %s 无 internal/ecode/ecode.go 且读不到 README（%w）——无法连带创建错误码骨架；请先在 README 首部补 `ecode: NNxxx` 号段声明后重跑", module, err)
+	}
+	seg, ok := newmod.ParseEcodeSegment(string(readme))
+	if !ok {
+		return 0, fmt.Errorf("模块 %s 的 README 缺少 ecode 号段声明（首部 `ecode: NNxxx`（两位模块序号）），无法连带创建错误码骨架；请补声明后重跑", module)
+	}
+	// 跨模块段唯一性对拍（号段必须全仓唯一——与 new-module 分配同权威）：
+	// 同段双声明静默撞码会导致词条运行期跨模块交叉污染，fail loud
+	owner, derr := newmod.DeclaredSegmentOwner(filepath.Join(projectRoot, "modules"), seg)
+	if derr != nil {
+		return 0, fmt.Errorf("号段声明对拍失败（%w）；请修正各模块 README 的 ecode 号段声明后重跑", derr)
+	}
+	if owner != "" && owner != module {
+		return 0, fmt.Errorf("模块 %s 声明的 ecode 号段 %dxxx 已被模块 %s 声明占用（同段双声明），无法连带创建错误码骨架；请修正 README 号段声明后重跑", module, seg, owner)
+	}
+	first := seg*1000 + 1
+
+	scaffold := fmt.Sprintf(`// Package ecode %s 模块私有错误码（gen-api 连带创建；号段 %dxxx）。
+// 通用 3xxx/4xxx 见 shared/ecode；本模块码从 %d 起递增。
+package ecode
+
+import "github.com/gomooth/xerror/xcode"
+
+// NOTE: 模块业务错误码（%dxxx 段，文案登记进模块 langs/）
+var %sNotFound = xcode.NewWithMessage(%d, "记录不存在")
+`, module, seg, first, seg, title, first)
+
+	processed, err := importfmt.Process(path, []byte(scaffold))
+	if err != nil {
+		return 0, fmt.Errorf("骨架 %s 规范化失败（校验拒写，未落盘）: %w", path, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return 0, fmt.Errorf("创建 %s 失败: %w", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, processed, 0o644); err != nil {
+		return 0, fmt.Errorf("写入 %s 失败: %w", path, err)
+	}
+	fmt.Printf("ecode 骨架已连带创建 %s（%sNotFound %d，段 %dxxx）\n", relativePath(path), title, first, seg)
+	return first, nil
 }
 
 // splitCodeLines 按行拆分，剔除空行与注释行（码表与幂等扫描只认代码行）。

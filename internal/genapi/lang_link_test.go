@@ -109,18 +109,106 @@ func TestInsertLangEntriesOnlyOneLangFile(t *testing.T) {
 	}
 }
 
-// TestInsertLangEntriesNoDir langs 目录不存在报错指路（new-module 产物恒有；
-// 手删过的模块提示手工登记），不静默创建。
-func TestInsertLangEntriesNoDir(t *testing.T) {
+// TestInsertLangEntriesScaffoldOnMissing langs 目录缺失（无码模块首跑
+// gen-api）时连带创建三语言骨架（zh-CN/en-US/zh-HK 各含该码词条）；
+// zh 系中文文案、en 英文文案、2 空格缩进+末尾换行；重跑幂等（键已存在
+// 跳过，文件内容不变）。
+func TestInsertLangEntriesScaffoldOnMissing(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "modules", "demo"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	err := insertLangEntries(dir, "demo", 600002)
-	if err == nil {
-		t.Fatal("langs 目录缺失应报错")
+
+	if err := insertLangEntries(dir, "demo", 13001); err != nil {
+		t.Fatalf("连带创建失败: %v", err)
 	}
-	if !strings.Contains(err.Error(), "langs") {
-		t.Fatalf("报错应点名 langs: %v", err)
+	for _, lang := range []string{"zh-CN", "en-US", "zh-HK"} {
+		data, err := os.ReadFile(langPath(dir, lang))
+		if err != nil {
+			t.Fatalf("语言文件 %s 应连带创建: %v", lang, err)
+		}
+		msg := "record not found"
+		if lang == "zh-CN" || lang == "zh-HK" {
+			msg = "记录不存在"
+		}
+		want := "{\n  \"13001\": \"" + msg + "\"\n}\n"
+		if string(data) != want {
+			t.Fatalf("%s 内容不符:\n got: %q\nwant: %q", lang, string(data), want)
+		}
+	}
+
+	// 重跑幂等：键已存在跳过（不覆盖手写文案）
+	if err := insertLangEntries(dir, "demo", 13001); err != nil {
+		t.Fatalf("重跑应幂等: %v", err)
+	}
+	data, err := os.ReadFile(langPath(dir, "zh-CN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "{\n  \"13001\": \"记录不存在\"\n}\n" {
+		t.Fatalf("重跑后内容应不变: %q", string(data))
+	}
+}
+
+// TestInsertLangEntriesScaffoldOnEmptyDir langs 目录存在但无 json 文件时
+// 同样连带创建三语言骨架（空目录与缺失目录同构处理）。
+func TestInsertLangEntriesScaffoldOnEmptyDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "modules", "demo", "langs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := insertLangEntries(dir, "demo", 13001); err != nil {
+		t.Fatalf("空目录应连带创建: %v", err)
+	}
+	for _, lang := range []string{"zh-CN", "en-US", "zh-HK"} {
+		if _, err := os.Stat(langPath(dir, lang)); err != nil {
+			t.Fatalf("语言文件 %s 应连带创建: %v", lang, err)
+		}
+	}
+}
+
+// TestInsertLangEntriesScaffoldLangSetFromShared 语言集合从仓现状推导：
+// shared/lang/langs/*.json 是机制级语言权威（支持的语言标识以实际文件为准）——
+// 仓内含 fr-FR（第四语言）时无码模块的词条骨架必须跟齐，缺语言=该语言下
+// 词条静默回退内置文案；shared 不可达/为空时 fallback 三语言（见
+// TestInsertLangEntriesScaffoldOnMissing）。
+func TestInsertLangEntriesScaffoldLangSetFromShared(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "modules", "demo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sharedLangs := filepath.Join(dir, "shared", "lang", "langs")
+	if err := os.MkdirAll(sharedLangs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"zh-CN", "en-US", "fr-FR"} {
+		if err := os.WriteFile(filepath.Join(sharedLangs, lang+".json"), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := insertLangEntries(dir, "demo", 13001); err != nil {
+		t.Fatalf("连带创建失败: %v", err)
+	}
+	for _, lang := range []string{"zh-CN", "en-US", "fr-FR"} {
+		if _, err := os.Stat(langPath(dir, lang)); err != nil {
+			t.Fatalf("语言文件 %s 应按仓现状连带创建: %v", lang, err)
+		}
+	}
+	// 非 zh 语言用英文文案（fallback 语义与插入循环一致）
+	data, err := os.ReadFile(langPath(dir, "fr-FR"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLangEntry(t, string(data), "13001", "record not found")
+}
+
+// assertLangEntry 断言词条文件为单键形态 { "<code>": "<msg>" }。
+func assertLangEntry(t *testing.T, got, code, msg string) {
+	t.Helper()
+	want := "{\n  \"" + code + "\": \"" + msg + "\"\n}\n"
+	if got != want {
+		t.Fatalf("词条文件不符:\n got: %q\nwant: %q", got, want)
 	}
 }

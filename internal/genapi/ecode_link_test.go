@@ -140,8 +140,9 @@ const baseCode = 700001
 	}
 }
 
-// TestAppendDomainEcodeMissingFile ecode.go 不存在时报错指路（new-module
-// 产物恒有；手删过的模块提示手工补），不静默创建。
+// TestAppendDomainEcodeMissingFile ecode.go 不存在且模块无 README（无号段
+// 声明可依）时报错指路（补声明），不静默创建、不猜号段。有 README 声明的
+// 缺失场景走连带创建（见 TestAppendDomainEcodeScaffoldOnMissing）。
 func TestAppendDomainEcodeMissingFile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "modules", "demo"), 0o755); err != nil {
@@ -310,5 +311,167 @@ var broken = {  // 语法破坏：缺类型与右括号
 	}
 	if string(got) != broken {
 		t.Fatalf("拒写语义：文件应零改动:\n--- 预期 ---\n%s--- 实际 ---\n%s", broken, got)
+	}
+}
+
+// writeModuleReadme 预写 modules/<m>/README.md（含 ecode 号段声明行）。
+func writeModuleReadme(t *testing.T, dir, decl string) {
+	t.Helper()
+	path := filepath.Join(dir, "modules", "demo", "README.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "# demo\n\n" + decl + "\n\n示例模块。\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAppendDomainEcodeScaffoldOnMissing ecode.go 缺失（无码模块首跑
+// gen-api）时按 README 号段声明连带创建最小骨架：NOTE 锚 + 段首域码
+// （NNxxx → NN001），importfmt 规范形态；重跑幂等（标识符存在走既有
+// 码号分支，零重复声明）。
+func TestAppendDomainEcodeScaffoldOnMissing(t *testing.T) {
+	dir := t.TempDir()
+	writeModuleReadme(t, dir, "ecode: 13xxx")
+	path := filepath.Join(dir, "modules", "demo", "internal", "ecode", "ecode.go")
+
+	code, err := appendDomainEcode(dir, "demo", "Demo")
+	if err != nil {
+		t.Fatalf("连带创建失败: %v", err)
+	}
+	if code != 13001 {
+		t.Fatalf("段首域码应 13001（13xxx 段首个码），实际 %d", code)
+	}
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "// NOTE: 模块业务错误码") {
+		t.Fatalf("骨架应含 NOTE 锚:\n%s", src)
+	}
+	if !strings.Contains(string(src), `var DemoNotFound = xcode.NewWithMessage(13001, "记录不存在")`) {
+		t.Fatalf("骨架应含段首域码 DemoNotFound 13001:\n%s", src)
+	}
+	// imports.Process 幂等（产应已是 goimports 规范形态）
+	imports.LocalPrefix = importfmt.LocalPrefix
+	processed, err := imports.Process(path, src, nil)
+	if err != nil {
+		t.Fatalf("语法破坏: %v", err)
+	}
+	if string(processed) != string(src) {
+		t.Fatalf("骨架应 goimports 幂等:\n--- 产物 ---\n%s\n--- 规范化 ---\n%s", src, processed)
+	}
+
+	// 重跑幂等：标识符已存在，返回既有码号、零重复声明
+	code2, err := appendDomainEcode(dir, "demo", "Demo")
+	if err != nil {
+		t.Fatalf("重跑应幂等: %v", err)
+	}
+	if code2 != 13001 {
+		t.Fatalf("重跑应返回既有码号 13001，实际 %d", code2)
+	}
+	second, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(second), "DemoNotFound") != strings.Count(string(src), "DemoNotFound") {
+		t.Fatalf("重跑不应重复声明:\n%s", second)
+	}
+}
+
+// TestAppendDomainEcodeScaffoldNoSegment README 无号段声明时连带创建
+// 拒绝（fail loud 指路补声明），目录不落任何文件——号段是分配权威，
+// 无声明不猜。
+func TestAppendDomainEcodeScaffoldNoSegment(t *testing.T) {
+	dir := t.TempDir()
+	writeModuleReadme(t, dir, "（无声明）")
+	ecodeDir := filepath.Join(dir, "modules", "demo", "internal", "ecode")
+
+	_, err := appendDomainEcode(dir, "demo", "Demo")
+	if err == nil {
+		t.Fatal("无号段声明应报错")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "ecode 号段声明") {
+		t.Fatalf("报错应指路补 README 号段声明: %s", msg)
+	}
+	if _, statErr := os.Stat(ecodeDir); !os.IsNotExist(statErr) {
+		t.Fatalf("报错时不应创建 ecode 目录: %s", ecodeDir)
+	}
+}
+
+// writeSiblingModule 预写一个兄弟模块（README 号段声明 + 可选 ecode 内容）。
+func writeSiblingModule(t *testing.T, dir, name, decl, ecodeSrc string) {
+	t.Helper()
+	base := filepath.Join(dir, "modules", name)
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "README.md"), []byte("# "+name+"\n\n"+decl+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ecodeSrc != "" {
+		ed := filepath.Join(base, "internal", "ecode")
+		if err := os.MkdirAll(ed, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ed, "ecode.go"), []byte(ecodeSrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestAppendDomainEcodeScaffoldSegmentConflict 跨模块同段双声明时连带创建
+// 拒绝（号段必须全仓唯一——与 new-module 分配同权威）：兄弟模块已声明 13xxx，
+// 本模块 README 同段声明 → 报错指路、不落任何文件（静默撞码 = 词条运行期
+// 跨模块交叉污染）。
+func TestAppendDomainEcodeScaffoldSegmentConflict(t *testing.T) {
+	dir := t.TempDir()
+	writeModuleReadme(t, dir, "ecode: 13xxx")
+	writeSiblingModule(t, dir, "other", "ecode: 13xxx", ecodeTplSrc)
+
+	_, err := appendDomainEcode(dir, "demo", "Demo")
+	if err == nil {
+		t.Fatal("同段双声明应报错")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "13xxx") || !strings.Contains(msg, "other") {
+		t.Fatalf("报错应点名冲突段与占用模块: %s", msg)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "modules", "demo", "internal", "ecode")); !os.IsNotExist(statErr) {
+		t.Fatalf("报错时不应创建 ecode 目录")
+	}
+}
+
+// TestAppendDomainEcodeScaffoldSiblingCodes internal/ecode 目录存在但主文件
+// 缺失（手删场景）时连带创建拒绝：旁文件码表是权威（max 推导基线），
+// scaffold 无视旁文件会写出撞码——恢复旧语义报错指路手工补建。
+func TestAppendDomainEcodeScaffoldSiblingCodes(t *testing.T) {
+	dir := t.TempDir()
+	writeModuleReadme(t, dir, "ecode: 13xxx")
+	ed := filepath.Join(dir, "modules", "demo", "internal", "ecode")
+	if err := os.MkdirAll(ed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ed, "vars.go"), []byte(`package ecode
+
+import "github.com/gomooth/xerror/xcode"
+
+var DemoOther = xcode.NewWithMessage(13005, "旁文件码")
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := appendDomainEcode(dir, "demo", "Demo")
+	if err == nil {
+		t.Fatal("旁文件有码而主文件缺失应报错（手删场景）")
+	}
+	if !strings.Contains(err.Error(), "手工") {
+		t.Fatalf("报错应指路手工补建: %s", err)
+	}
+	data, rerr := os.ReadFile(filepath.Join(ed, "ecode.go"))
+	if rerr == nil {
+		t.Fatalf("不应写出 ecode.go:\n%s", data)
 	}
 }

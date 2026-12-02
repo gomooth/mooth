@@ -31,7 +31,7 @@ func ScanEcodeRange(modulesDir string) (int, error) {
 	if _, err := os.Stat(modulesDir); err != nil {
 		return minSegment, nil
 	}
-	taken, missing, err := declaredSegments(modulesDir)
+	taken, _, missing, err := declaredSegments(modulesDir)
 	if err != nil {
 		return 0, err
 	}
@@ -54,7 +54,7 @@ func CheckEcodeSegment(modulesDir string, seg int) error {
 	if _, err := os.Stat(modulesDir); err != nil {
 		return nil
 	}
-	taken, _, err := declaredSegments(modulesDir)
+	taken, _, _, err := declaredSegments(modulesDir)
 	if err != nil {
 		return err
 	}
@@ -64,12 +64,39 @@ func CheckEcodeSegment(modulesDir string, seg int) error {
 	return nil
 }
 
-// declaredSegments 收集各模块声明的号段：返回占用表与缺少声明的模块名列表。
-// 声明重复（同段两模块）视为硬错误（Review Focus #2 号段冲突）。
-func declaredSegments(modulesDir string) (map[int]bool, []string, error) {
+// ParseEcodeSegment 从 README 源文本解析 ecode 号段声明（两位段号 10-99），
+// 无声明（或旧制式一位段残留——按无声明处理）返回 false。genapi 的联动
+// 连带创建共用此单一权威（声明行式样见 ecodeLineRe）。
+func ParseEcodeSegment(readmeSrc string) (int, bool) {
+	m := ecodeLineRe.FindStringSubmatch(readmeSrc)
+	if m == nil {
+		return 0, false
+	}
+	var seg int
+	if _, err := fmt.Sscanf(m[1], "%d", &seg); err != nil {
+		return 0, false
+	}
+	return seg, true
+}
+
+// DeclaredSegmentOwner 返回声明占用 <seg> 段的模块名（空串=无占用）。
+// 同段双声明（declaredSegments 硬错误）与目录读取错误均返回 error——
+// genapi 连带创建用它做跨模块段唯一性对拍：占用者是模块自身时合法
+// （自声明的段对自身是分配结果），跨模块占用/双声明 fail loud。
+func DeclaredSegmentOwner(modulesDir string, seg int) (string, error) {
+	_, owner, _, err := declaredSegments(modulesDir)
+	if err != nil {
+		return "", err
+	}
+	return owner[seg], nil
+}
+
+// declaredSegments 收集各模块声明的号段：返回占用表、占用者表与缺少声明的
+// 模块名列表。声明重复（同段两模块）视为硬错误（Review Focus #2 号段冲突）。
+func declaredSegments(modulesDir string) (map[int]bool, map[int]string, []string, error) {
 	entries, err := os.ReadDir(modulesDir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("读取模块目录 %s 失败: %w", modulesDir, err)
+		return nil, nil, nil, fmt.Errorf("读取模块目录 %s 失败: %w", modulesDir, err)
 	}
 
 	taken := map[int]bool{}
@@ -92,13 +119,13 @@ func declaredSegments(modulesDir string) (map[int]bool, []string, error) {
 		}
 		var seg int
 		if _, err := fmt.Sscanf(m[1], "%d", &seg); err != nil {
-			return nil, nil, fmt.Errorf("解析模块 %s 的号段声明失败: %w", name, err)
+			return nil, nil, nil, fmt.Errorf("解析模块 %s 的号段声明失败: %w", name, err)
 		}
 		if prev, ok := owner[seg]; ok {
-			return nil, nil, fmt.Errorf("模块 %s 与 %s 声明了同一 ecode 号段 %dxxx（号段必须全仓唯一）", prev, name, seg)
+			return nil, nil, nil, fmt.Errorf("模块 %s 与 %s 声明了同一 ecode 号段 %dxxx（号段必须全仓唯一）", prev, name, seg)
 		}
 		owner[seg] = name
 		taken[seg] = true
 	}
-	return taken, missing, nil
+	return taken, owner, missing, nil
 }

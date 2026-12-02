@@ -24,11 +24,15 @@ const (
 //
 // 幂等：键已存在跳过该文件（不覆盖手写文案）。归一：读经 Unmarshal、写按键
 // 字典序 + 2 空格缩进 + 末尾换行（手写乱序形态归一到约定，语义不丢）。
-// langs 目录不存在报错指路，不静默创建。
+// langs 目录缺失或无 json 文件（无码模块首跑 gen-api）时连带创建三语言骨架
+// （zh-CN/en-US/zh-HK，语言集合与模板仓现状同源）。
 func insertLangEntries(projectRoot, module string, code int) error {
 	langsDir := filepath.Join(projectRoot, "modules", module, "langs")
 	if _, err := os.Stat(langsDir); err != nil {
-		return fmt.Errorf("模块 %s 缺少 langs 目录（%s；new-module 产物恒有，手删过的模块请手工登记词条），无法联动词条", module, langsDir)
+		// 目录缺失：连带创建三语言骨架后继续走插入循环
+		if err := scaffoldLangFiles(projectRoot, langsDir, code); err != nil {
+			return err
+		}
 	}
 
 	files, err := filepath.Glob(filepath.Join(langsDir, "*.json"))
@@ -36,7 +40,13 @@ func insertLangEntries(projectRoot, module string, code int) error {
 		return fmt.Errorf("扫描 %s 失败: %w", langsDir, err)
 	}
 	if len(files) == 0 {
-		return fmt.Errorf("模块 %s 的 langs 目录无 json 语言文件（%s），无法联动词条", module, langsDir)
+		// 空目录（手删过语言文件）与目录缺失同构：连带创建后重扫
+		if err := scaffoldLangFiles(projectRoot, langsDir, code); err != nil {
+			return err
+		}
+		if files, err = filepath.Glob(filepath.Join(langsDir, "*.json")); err != nil || len(files) == 0 {
+			return fmt.Errorf("模块 %s 的 langs 目录创建后仍无 json 语言文件（%s），无法联动词条", module, langsDir)
+		}
 	}
 
 	key := strconv.Itoa(code)
@@ -71,6 +81,53 @@ func insertLangEntries(projectRoot, module string, code int) error {
 		fmt.Printf("词条 %s 已插入 %s\n", key, relativePath(file))
 	}
 	return nil
+}
+
+// scaffoldLangFiles langs 缺失时连带创建语言骨架文件（各含单词条 <code>）：
+// 语言集合从仓现状推导（langScaffoldSet）；zh 系中文文案、en 英文文案；
+// 序列化口径与插入路径一致（字典序+2 空格缩进+末尾换行——首词条即唯一键）。
+// 幂等：文件已存在跳过（不覆盖）。
+func scaffoldLangFiles(projectRoot, langsDir string, code int) error {
+	if err := os.MkdirAll(langsDir, 0o755); err != nil {
+		return fmt.Errorf("创建 %s 失败: %w", langsDir, err)
+	}
+	key := strconv.Itoa(code)
+	for _, lang := range langScaffoldSet(projectRoot) {
+		path := filepath.Join(langsDir, lang+".json")
+		if _, err := os.Stat(path); err == nil {
+			continue // 已存在不覆盖（幂等）
+		}
+		msg := langsOtherMsg
+		if strings.HasPrefix(lang, "zh-") || lang == "zh" {
+			msg = langsZhCNMsg
+		}
+		out, err := marshalLangEntries(map[string]string{key: msg})
+		if err != nil {
+			return fmt.Errorf("序列化 %s 失败: %w", path, err)
+		}
+		if err := os.WriteFile(path, out, 0o644); err != nil {
+			return fmt.Errorf("写入 %s 失败: %w", path, err)
+		}
+		fmt.Printf("词条骨架已连带创建 %s\n", relativePath(path))
+	}
+	return nil
+}
+
+// langScaffoldSet 词条骨架的语言集合：以 shared/lang/langs/*.json 为机制级
+// 权威（「支持的语言标识以这两处实际文件为准」——仓内扩语言时无码模块的
+// 骨架跟齐，缺语言=该语言下词条静默回退内置文案）；shared 不可达或为空时
+// fallback 三语言（与模板仓现状语言集合同源）。
+func langScaffoldSet(projectRoot string) []string {
+	files, err := filepath.Glob(filepath.Join(projectRoot, "shared", "lang", "langs", "*.json"))
+	if err != nil || len(files) == 0 {
+		return []string{"zh-CN", "en-US", "zh-HK"}
+	}
+	langs := make([]string, 0, len(files))
+	for _, f := range files {
+		langs = append(langs, strings.TrimSuffix(filepath.Base(f), ".json"))
+	}
+	sort.Strings(langs)
+	return langs
 }
 
 // marshalLangEntries 按键字典序序列化为 2 空格缩进 + 末尾换行的 json 对象。
