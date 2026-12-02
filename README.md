@@ -43,6 +43,7 @@ mooth gen-api --help
 - [gen-repo](./docs/gen-repo.md) - 生成数据库仓库代码
 - doctor - 一键体检（模板仓识别 / layout 版本对拍 / config 完整性 / 引擎接线一致性 / 编译；`--json` 机器读）
 - regen-manifest / remove-module - 模块清单重生成 / 模块退役
+- [add-module](./docs/add-module.md) - 从市场仓安装成品模块（默认拉最新；`--version` 选 tag、`--source` 本地源；特征闸 + 依赖检测 + 失败回滚）
 
 ### 非交互安全
 

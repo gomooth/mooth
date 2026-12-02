@@ -126,7 +126,7 @@ func promptForAddModuleArgs(name *string) error {
 
 func init() {
 	addModuleCmd.Flags().StringVar(&addModuleSource, "source", "", "本地市场仓 clone 路径（优先级最高——离线/开发态逃生门）")
-	addModuleCmd.Flags().StringVar(&addModuleVersion, "version", "", "远端 tag 取版（如 v0.3.0；缺省=默认分支 HEAD）")
+	addModuleCmd.Flags().StringVar(&addModuleVersion, "version", "", "远端 tag 取版（如 v0.4.0；缺省=默认分支 HEAD）")
 	addModuleCmd.Flags().StringVar(&addModuleRemote, "remote", "", "市场仓远端地址（缺省 github.com/gomooth/modules）")
 	rootCmd.AddCommand(addModuleCmd)
 }
