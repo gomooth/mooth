@@ -39,6 +39,7 @@ func TestE2EInstallFromMarket(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(tmpl, "go.mod")); err != nil {
 		t.Skipf("兄弟目录无模板仓（%s），跳过", tmpl)
 	}
+	skipIfTemplateDevState(t, tmpl)
 
 	work := t.TempDir()
 	t.Cleanup(func() { _ = os.RemoveAll(work) })
@@ -136,6 +137,7 @@ func TestE2EDualModuleInstall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(tmpl, "go.mod")); err != nil {
 		t.Skipf("兄弟目录无模板仓（%s），跳过", tmpl)
 	}
+	skipIfTemplateDevState(t, tmpl)
 
 	work := t.TempDir()
 	app := filepath.Join(work, "app")
@@ -329,5 +331,18 @@ func removeIndexEntry(t *testing.T, market, name string) {
 	}
 	if err := os.WriteFile(path, []byte(strings.Join(kept, "")), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// skipIfTemplateDevState 模板仓开发中间态（本地 replace 指向未发布依赖）
+// 无法在临时目录解析：跳过，发布态（replace 撤除后）自动恢复运行
+func skipIfTemplateDevState(t *testing.T, tmpl string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(tmpl, "go.mod"))
+	if err != nil {
+		t.Skipf("读模板仓 go.mod 失败: %v", err)
+	}
+	if strings.Contains(string(raw), "=> ../mq") {
+		t.Skip("模板仓处于开发中间态（本地 replace + 未发布依赖），跳过——发布态自动恢复")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -29,6 +30,16 @@ func TestE2EConsumerTemplateCompiles(t *testing.T) {
 	tmplRepo := filepath.Join(filepath.Dir(thisFile), "..", "..", "quick-server-template")
 	if _, err := os.Stat(filepath.Join(tmplRepo, "go.mod")); err != nil {
 		t.Skipf("兄弟目录无 quick-server-template（%s），跳过（独立环境正常形态）", tmplRepo)
+	}
+
+	// 模板仓开发中间态（本地 replace 指向未发布依赖）无法在临时目录
+	// 解析：跳过，发布态（replace 撤除后）自动恢复运行
+	gomodBytes, err := os.ReadFile(filepath.Join(tmplRepo, "go.mod"))
+	if err != nil {
+		t.Skipf("读模板仓 go.mod 失败: %v", err)
+	}
+	if strings.Contains(string(gomodBytes), "=> ../mq") {
+		t.Skip("模板仓处于开发中间态（本地 replace + 未发布依赖），跳过——发布态自动恢复")
 	}
 
 	work := t.TempDir()

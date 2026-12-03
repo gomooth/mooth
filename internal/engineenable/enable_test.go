@@ -53,7 +53,7 @@ func init() {
 			Addr:     pc.Addr,
 			Password: pc.Password,
 			DB:       pc.DB,
-		}), nil
+		})
 	})
 
 	// NOTE: 新生产引擎注册块加在此处之前
@@ -130,12 +130,12 @@ func init() {
 			Addr:     pc.Addr,
 			Password: pc.Password,
 			DB:       pc.DB,
-		}), nil
+		})
 	})
 
 	mqhelper.RegisterProducer("kafka", func() (mq.IProducer, error) {
 		kc := config.Current().Producer.Kafka
-		return mqkafka.NewProducer(mqkafka.ProducerConfig{Addrs: kc.Addrs}), nil
+		return mqkafka.NewProducer(mqkafka.ProducerConfig{Addrs: kc.Addrs})
 	})
 
 	mqhelper.RegisterProducer("httpsqs", func() (mq.IProducer, error) {
@@ -229,9 +229,9 @@ func TestPreA2FixtureMatchesReference(t *testing.T) {
 // TestDrivers 引擎表与驱动仓坐标（go get 用）。
 func TestDrivers(t *testing.T) {
 	want := map[string]Driver{
-		"kafka":    {"github.com/gomooth/mq-kafka", "v0.4.0"},
-		"httpsqs":  {"github.com/gomooth/mq-httpsqs", "v0.4.0"},
-		"rabbitmq": {"github.com/gomooth/mq-rabbit", "v0.4.0"},
+		"kafka":    {"github.com/gomooth/mq-kafka", "v0.7.0"},
+		"httpsqs":  {"github.com/gomooth/mq-httpsqs", "v0.7.0"},
+		"rabbitmq": {"github.com/gomooth/mq-rabbit", "v0.7.0"},
 	}
 	if !reflect.DeepEqual(Drivers, want) {
 		t.Errorf("Drivers 表不符:\n得到: %+v\n期望: %+v", Drivers, want)
