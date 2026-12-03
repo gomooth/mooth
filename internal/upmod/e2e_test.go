@@ -83,8 +83,13 @@ func e2eApp(t *testing.T) string {
 	if err := os.MkdirAll(filepath.Join(app, "storage", "config"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	src, _ := os.ReadFile(filepath.Join(app, "storage", "config", "config.example.toml"))
-	os.WriteFile(filepath.Join(app, "storage", "config", "config.toml"), src, 0o644)
+	src, err := os.ReadFile(filepath.Join(app, "storage", "config", "config.example.toml"))
+	if err != nil {
+		t.Fatalf("读 config.example 失败: %v", err)
+	}
+	if werr := os.WriteFile(filepath.Join(app, "storage", "config", "config.toml"), src, 0o644); werr != nil {
+		t.Fatal(werr)
+	}
 	return app
 }
 
@@ -395,5 +400,64 @@ func TestE2EUpgradeMergeConflict(t *testing.T) {
 	b, err := addmod.LoadBaseline(filepath.Join(app, "modules", "rbac"))
 	if err != nil || b == nil || b.Version != "v2.0.0" {
 		t.Fatalf("冲突形态基线仍 v2.0.0: %v %v", b, err)
+	}
+}
+
+// TestE2EUpgradeSiblingUntouched 升级隔离：双模块装（rbac+notify）后
+// 升级 rbac——兄弟模块 notify 的树、装时基线、配置段零感知（升级按
+// 模块独立作用，非单模块仓假设）。
+func TestE2EUpgradeSiblingUntouched(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short 模式跳过 E2E")
+	}
+	market := buildE2EMarket(t)
+	app := e2eApp(t)
+	cache := filepath.Join(t.TempDir(), "cache")
+	e2eInstall(t, app, market, cache)
+	// 第二模块（零依赖静态模块）
+	if err := addmod.Install(addmod.Options{
+		Name: "notify", Remote: market, Version: "v1.0.0", CacheDir: cache,
+		ModulesDir: filepath.Join(app, "modules"),
+		ConfigPath: filepath.Join(app, "storage", "config", "config.toml"),
+	}); err != nil {
+		t.Fatalf("安装 notify v1 失败: %v", err)
+	}
+	e2eSetStrictValue(t, app)
+
+	cfgPath := filepath.Join(app, "storage", "config", "config.toml")
+	notifySectionBefore, ok := CaptureSection("notify", cfgPath)
+	if !ok {
+		t.Fatal("装后应有 [modules.notify] 段")
+	}
+	before := e2eTreeSnapshot(t, app)
+
+	var buf bytes.Buffer
+	opts := e2eOpts(app, market, cache, "v2.0.0")
+	opts.Out = &buf
+	if err := Upgrade(opts); err != nil {
+		t.Fatalf("升级 rbac 失败: %v", err)
+	}
+
+	// 全树 scope 断言：modules/notify/** 任何变化（含 .mooth-install 基线）即红
+	e2eAssertScope(t, before, e2eTreeSnapshot(t, app))
+
+	// notify 装时基线逐字节未变（快照已覆盖——显式断言给失败信息点名语义）
+	b, err := addmod.LoadBaseline(filepath.Join(app, "modules", "notify"))
+	if err != nil || b == nil {
+		t.Fatalf("notify 基线应仍在: %v %v", b, err)
+	}
+
+	// notify 配置段原文未变（rbac 段回放不误伤兄弟段）
+	notifySectionAfter, ok := CaptureSection("notify", cfgPath)
+	if !ok || notifySectionAfter != notifySectionBefore {
+		t.Fatalf("notify 配置段应零变化:\n前: %q\n后: %q", notifySectionBefore, notifySectionAfter)
+	}
+
+	// 升级后编译（双模块态）
+	old, _ := os.Getwd()
+	os.Chdir(app)
+	defer os.Chdir(old)
+	if out, err := exec.Command("go", "build", "./...").CombinedOutput(); err != nil {
+		t.Fatalf("升级后编译失败: %v\n%s", err, out)
 	}
 }

@@ -58,6 +58,10 @@ func cloneOf(t *testing.T, origin string) string {
 	if err := CloneUpstream(origin, "", dst); err != nil {
 		t.Fatal(err)
 	}
+	// clone 不继承 origin 的本地身份配置——补齐，测试不依赖机器 global
+	// user.name/email（与 buildOrigin 同值同式）
+	execGit(t, dst, "config", "user.email", "t@example.com")
+	execGit(t, dst, "config", "user.name", "t")
 	return dst
 }
 

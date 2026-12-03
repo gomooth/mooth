@@ -1,9 +1,11 @@
 package addmod
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -130,7 +132,7 @@ func TestInstallNoLocalConfig(t *testing.T) {
 }
 
 // TestInstallRollbackOnFailure 半装态回滚：清单重生成失败（modules 目录被
-// 破坏）时子树不残留。
+// 破坏）时子树与配置段零残留。
 func TestInstallRollbackOnFailure(t *testing.T) {
 	target, source := buildFixture(t)
 	// 破坏目标 modules 目录形态（RegenManifest 扫描会炸：模块缺 var Module
@@ -148,6 +150,81 @@ func TestInstallRollbackOnFailure(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(target, "modules", "rbac")); err == nil {
 		t.Error("失败后子树应回滚不残留（半装态）")
+	}
+	// 配置段零残留：回滚清子树时不得留下已追加的段（文件回到原文）
+	data, err := os.ReadFile(filepath.Join(target, "storage/config/config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "[modules.rbac]") {
+		t.Error("失败后配置段应零残留（文件须回到安装前原文）")
+	}
+}
+
+// TestAppendConfigSectionPartialWriteRecovery 半写自恢复：写入中途
+// 失败（RLIMIT_FSIZE 注入——文件超过限制即 write 报错）时截断回
+// 原大小，段零残留。
+func TestAppendConfigSectionPartialWriteRecovery(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	orig := "[app]\nid = \"x\"\n"
+	if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origSize := int64(len(orig))
+
+	// 写限=原大小+4：追加段必然超限中断（进程级——本包测试串行，
+	// cleanup 恢复）
+	var origLimit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &origLimit); err != nil {
+		t.Skipf("读 FSIZE 限制失败，跳过注入: %v", err)
+	}
+	capSize := uint64(origSize) + 4
+	if origLimit.Max != math.MaxUint64 && origLimit.Max < capSize {
+		t.Skipf("硬限制过低（%d），无法注入写失败", origLimit.Max)
+	}
+	limited := syscall.Rlimit{Cur: capSize, Max: origLimit.Max}
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limited); err != nil {
+		t.Skipf("设 FSIZE 限制失败，跳过注入: %v", err)
+	}
+	t.Cleanup(func() { _ = syscall.Setrlimit(syscall.RLIMIT_FSIZE, &origLimit) })
+
+	err := appendConfigSection("rbac", path)
+	if err == nil {
+		t.Fatal("超限写入应报错")
+	}
+	data, rerr := os.ReadFile(path)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if string(data) != orig {
+		t.Fatalf("写失败后文件应截断回原文（半写段零残留）: %q", string(data))
+	}
+}
+
+// TestInstallRollbackCleansManifest 清单维度零残留：配置段追加失败
+// （ConfigPath 指向目录——读写皆失败）时，已重生成的模块清单须随回滚
+// 恢复安装前形态——清单 import 已删子树会留下编译破坏的半装态。
+func TestInstallRollbackCleansManifest(t *testing.T) {
+	target, source := buildFixture(t)
+	// ConfigPath 指向目录：appendConfigSection 读写失败
+	blockedCfg := filepath.Join(target, "storage", "config", "blocked")
+	if err := os.MkdirAll(blockedCfg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Install(Options{Name: "rbac", Source: source, ModulesDir: filepath.Join(target, "modules"), ConfigPath: blockedCfg}); err == nil {
+		t.Fatal("预期安装失败（配置段追加失败）")
+	}
+	if _, err := os.Stat(filepath.Join(target, "modules", "rbac")); err == nil {
+		t.Error("失败后子树应回滚不残留")
+	}
+	manifest, err := os.ReadFile(filepath.Join(target, "modules", "modules.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contains(string(manifest), "rbac.Module") {
+		t.Error("失败后清单应恢复安装前形态（import 已删子树=编译破坏的半装态）")
 	}
 }
 
@@ -178,5 +255,38 @@ requires = [
 	}
 	if _, err := os.Stat(filepath.Join(target, "modules", "rbac")); err == nil {
 		t.Error("闸失败零落盘")
+	}
+}
+
+// TestAppendConfigSectionExemptsFactoryModules 出厂模块豁免：配置段
+// 追加对出厂名零动作（样例段由模板 config 承载——remove 后重装路径
+// 可达）；非出厂名正常追加。
+func TestAppendConfigSectionExemptsFactoryModules(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	orig := "[app]\nid = \"x\"\n"
+	if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"system", "account", "audit", "example"} {
+		if err := appendConfigSection(name, path); err != nil {
+			t.Fatalf("豁免名 %s 追加应零错误: %v", name, err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != orig {
+			t.Errorf("出厂名 %s 应零追加（文件须逐字节不变）: %q", name, string(data))
+		}
+	}
+
+	if err := appendConfigSection("rbac", path); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "[modules.rbac]") {
+		t.Error("非出厂名 rbac 应正常追加段")
 	}
 }

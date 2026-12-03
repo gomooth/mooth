@@ -101,18 +101,28 @@ func Install(opts Options) error {
 	}
 
 	// 子树复制（同构 module path——零 import 重写）；后续步骤失败即回滚
-	// 子树（防半装态——失败不残留子树；清单 regen
-	// 与配置段追加均幂等，回滚安全）
+	// 子树并重生成清单（清单由树派生——删树重扫即安装前形态；清单若已
+	// 写入新模块接线而树被删，残留 import 会留下编译破坏的半装态）
 	if err := copyTree(moduleRoot, dstDir); err != nil {
 		return fmt.Errorf("复制模块子树失败: %w", err)
 	}
-	rollback := func() { _ = os.RemoveAll(dstDir) }
+	rollback := func() {
+		_ = os.RemoveAll(dstDir)
+		_ = newmod.RegenManifest(modulesDir)
+	}
 
 	// 装时基线戳记（升级链地基：判脏与破坏闸对拍基准；在基线文件随子树
 	// 落盘，失败回滚随子树自含）
 	if err := stampBaseline(opts, srcDir, moduleRoot, dstDir); err != nil {
 		rollback()
 		return fmt.Errorf("写装时基线失败: %w", err)
+	}
+
+	// 清单重生成先于配置段追加（段殿后）：任何前置步骤失败时段未写入，
+	// 目标仓零残留；段自身写失败由 appendConfigSection 截断自恢复
+	if err := newmod.RegenManifest(modulesDir); err != nil {
+		rollback()
+		return fmt.Errorf("重生成模块清单失败: %w", err)
 	}
 
 	configPath := opts.ConfigPath
@@ -122,11 +132,6 @@ func Install(opts Options) error {
 	if err := appendConfigSection(opts.Name, configPath); err != nil {
 		rollback()
 		return fmt.Errorf("追加配置段失败: %w", err)
-	}
-
-	if err := newmod.RegenManifest(modulesDir); err != nil {
-		rollback()
-		return fmt.Errorf("重生成模块清单失败: %w", err)
 	}
 	return nil
 }
@@ -160,10 +165,21 @@ func DefaultSectionKeys() []string {
 	return keys
 }
 
+// FactoryModules 模板出厂模块名单（单一权威：安装链的配置段豁免与
+// 升级链的出厂指路共用）。出厂模块随模板仓演进、不由市场安装形态
+// 管理——remove 后 add-module 重装（路径可达）时安装器对其配置段
+// 零追加（出厂模块无独立段亦可运行——段说明由模板配置自行演进）。
+var FactoryModules = map[string]bool{
+	"account": true,
+	"audit":   true,
+	"example": true,
+	"system":  true,
+}
+
 // appendConfigSection 向配置文件追加模块段（幂等：段已存在跳过）。
 func appendConfigSection(name, path string) error {
-	if name == "account" || name == "audit" || name == "example" {
-		return nil // 出厂模块自带段样例，不追加
+	if FactoryModules[name] {
+		return nil // 出厂名零追加（段说明由模板配置承载与演进）
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -176,13 +192,20 @@ func appendConfigSection(name, path string) error {
 	if strings.Contains(string(content), section) {
 		return nil
 	}
+	// 写前记原大小：追加中途失败（半写段）时截断恢复，段零残留
+	origSize := int64(len(content))
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	_, err = f.WriteString(defaultSectionBlock(name))
-	return err
+	if _, err := f.WriteString(defaultSectionBlock(name)); err != nil {
+		if terr := os.Truncate(path, origSize); terr != nil {
+			return fmt.Errorf("写段失败且截断恢复失败（文件可能残留半段，须手工检查）: %w / %v", err, terr)
+		}
+		return err
+	}
+	return nil
 }
 
 // copyTree 递归复制目录树。

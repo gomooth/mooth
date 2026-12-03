@@ -69,8 +69,8 @@ func Upgrade(opts Options) error {
 	}
 
 	// 出厂模块专属指路（随模板仓演进，非市场安装形态——防 remove+add
-	// 把出厂件换成市场镜像）
-	if factoryModules[opts.Name] {
+	// 把出厂件换成市场镜像；名单单一权威在 addmod.FactoryModules）
+	if addmod.FactoryModules[opts.Name] {
 		return fmt.Errorf("%s 是模板出厂模块（随模板仓演进，非市场安装形态）——升级模板仓即获得其演进；勿 remove+add 重装（会把出厂件换成市场镜像）", opts.Name)
 	}
 
@@ -220,15 +220,6 @@ func Upgrade(opts Options) error {
 		}
 	}
 	return err
-}
-
-// factoryModules 模板出厂模块名单（升级指路须区分市场形态——名单滞后
-// 时回退通用报错，无害）。
-var factoryModules = map[string]bool{
-	"account": true,
-	"audit":   true,
-	"example": true,
-	"system":  true,
 }
 
 // dirtyReportText 判脏报告的紧凑文本（中止报文用；顺序确定：已改→新增→删除）。
