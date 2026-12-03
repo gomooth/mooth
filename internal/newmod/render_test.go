@@ -11,14 +11,14 @@ import (
 // 锁渲染器输出漂移；与模板仓的一致性由端到端验收兜底）。
 var goldenRenderDir = filepath.Join("..", "..", "testdata", "golden", "render")
 
-// TestRenderGolden 渲染 example faces=job,consumer ecodeStart=6 的输出
+// TestRenderGolden 渲染 example faces=job,consumer ecodeStart=14 的输出
 // 必须与定稿快照逐字节一致（归一化：无，快照即该参数的渲染结果）。
 func TestRenderGolden(t *testing.T) {
 	dir := t.TempDir()
 	opts := Options{
 		Name:       "example",
 		Faces:      []Face{FaceJob, FaceConsumer},
-		EcodeStart: 10,
+		EcodeStart: 14,
 		ModulesDir: filepath.Join(dir, "modules"),
 	}
 	if err := Render(opts); err != nil {
@@ -128,7 +128,7 @@ func TestRenderRefusesExisting(t *testing.T) {
 }
 
 // TestRenderEcodeAutoAssign ecode-start=0 时自动扫描分配（M1 fixture：
-// example 10xxx + account 11xxx + audit 12xxx + system 13xxx（系统域入列）→ 下一空段 14）。
+// example 14xxx + account 11xxx + audit 12xxx + system 13xxx（系统域入列）→ 下一空段 15）。
 func TestRenderEcodeAutoAssign(t *testing.T) {
 	dir := t.TempDir()
 	golden := filepath.Join("..", "..", "testdata", "golden", "modules")
@@ -143,8 +143,8 @@ func TestRenderEcodeAutoAssign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(readme, []byte("ecode: 14xxx")) {
-		t.Errorf("自动分配应为 14xxx 号段，README 实际:\n%s", readme)
+	if !bytes.Contains(readme, []byte("ecode: 15xxx")) {
+		t.Errorf("自动分配应为 15xxx 号段，README 实际:\n%s", readme)
 	}
 }
 

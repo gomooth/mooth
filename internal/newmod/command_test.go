@@ -120,19 +120,19 @@ func TestValidateModuleExists(t *testing.T) {
 	}
 }
 
-// TestValidateEcodeStart 模块序号参数：0 为自动分配；10-99 合法（边界含）；
-// 旧制式值 5-9、越界 100、负值拒绝。
+// TestValidateEcodeStart 模块序号参数：0 为自动分配；11-99 合法（边界含）；
+// 旧制式值 5-10、越界 100、负值拒绝（10 段属族平台码）。
 func TestValidateEcodeStart(t *testing.T) {
-	for _, n := range []int{0, 10, 50, 99} {
+	for _, n := range []int{0, 11, 50, 99} {
 		opts := Options{Name: "order", Faces: []Face{FaceUser}, EcodeStart: n, ModulesDir: t.TempDir()}
 		if err := opts.Validate(); err != nil {
 			t.Errorf("ecode-start=%d 不应报错: %v", n, err)
 		}
 	}
-	for _, n := range []int{5, 9, 100, -1} {
+	for _, n := range []int{5, 9, 10, 100, -1} {
 		opts := Options{Name: "order", Faces: []Face{FaceUser}, EcodeStart: n, ModulesDir: t.TempDir()}
 		if err := opts.Validate(); err == nil {
-			t.Errorf("ecode-start=%d 应报错（0=自动，合法段 10-99）", n)
+			t.Errorf("ecode-start=%d 应报错（0=自动，合法段 11-99）", n)
 		}
 	}
 }

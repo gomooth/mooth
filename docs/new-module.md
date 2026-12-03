@@ -86,7 +86,7 @@ mooth new-module approval --faces user,admin,job --ecode-start 13
 |------|------|
 | `<name>` | 模块名：小写字母数字、字母开头（将成为包名与 `modules/<name>/` 目录名） |
 | `--faces, -f` | 面集合（逗号分隔）：`user, admin, openapi, job, consumer`，至少一面 |
-| `--ecode-start` | ecode 模块序号：`0`=自动分配，或显式 `10-99`（模块码五位制 10001-99999；4 位段与 6 位消息码为平台保留） |
+| `--ecode-start` | ecode 模块序号：`0`=自动分配，或显式 `11-99`（模块码五位制 11001-99999；10 段 10000-10999 为族平台码、6 位为市场模块码保留） |
 
 ### 生成物解剖
 
@@ -104,7 +104,7 @@ mooth new-module approval --faces user,admin,job --ecode-start 13
 
 ### 号段自动分配
 
-扫描 `modules/*/README.md` 的 `ecode: NNxxx` 声明取下一空段（两位模块序号 10-99）。不猜：
+扫描 `modules/*/README.md` 的 `ecode: NNxxx` 声明取下一空段（两位模块序号 11-99）。不猜：
 存在无声明模块、同段重复或号段占满时报错，提示补声明或显式 `--ecode-start`。
 
 ## add-face：给既有模块补面

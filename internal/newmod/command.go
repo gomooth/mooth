@@ -47,7 +47,7 @@ type Options struct {
 	Name string
 	// Faces 面集合：至少一面，值域 AllFaces，不含重复。
 	Faces []Face
-	// EcodeStart ecode 模块序号（两位段）：0 = 自动扫描分配；手动指定 10-99
+	// EcodeStart ecode 模块序号（两位段）：0 = 自动扫描分配；手动指定 11-99
 	//（4 位段与 6 位消息码为平台保留，模块码五位制 10001-99999）。
 	EcodeStart int
 	// ModulesDir 目标 modules 目录；空串按 DefaultModulesDir。
@@ -97,8 +97,8 @@ func (o Options) Validate() error {
 		}
 		seen[f] = true
 	}
-	if o.EcodeStart != 0 && (o.EcodeStart < 10 || o.EcodeStart > 99) {
-		return fmt.Errorf("--ecode-start 取值 0（自动分配）或 10-99（模块码五位制 10001-99999；4 位段与 6 位消息码为平台保留）")
+	if o.EcodeStart != 0 && (o.EcodeStart < minSegment || o.EcodeStart > maxSegment) {
+		return fmt.Errorf("--ecode-start 取值 0（自动分配）或 11-99（模块码五位制 11001-99999；10 段 10000-10999 为族平台码、6 位为市场模块码保留）")
 	}
 
 	dir := o.ModulesDir

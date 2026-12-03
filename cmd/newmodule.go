@@ -27,7 +27,7 @@ var newModuleCmd = &cobra.Command{
   mooth new-module sync --faces consumer
 
 面集合合法值: user, admin, openapi, job, consumer（可多选）。
---ecode-start 缺省 0 = 自动扫描分配下一空模块序号（10-99）。
+--ecode-start 缺省 0 = 自动扫描分配下一空模块序号（11-99）。
 
 如果没有提供参数，将进入交互式模式询问参数。`,
 	Args: cobra.MaximumNArgs(1),
@@ -105,7 +105,7 @@ func init() {
 	newModuleCmd.Flags().StringVarP(&newModuleFaces, "faces", "f", "",
 		"面集合（逗号分隔）: user,admin,openapi,job,consumer")
 	newModuleCmd.Flags().IntVar(&newModuleEcodeStart, "ecode-start", 0,
-		"ecode 模块序号: 0=自动分配，或 10-99")
+		"ecode 模块序号: 0=自动分配，或 11-99")
 }
 
 // promptForNewModuleArgs 交互式补齐模块名与面集合。

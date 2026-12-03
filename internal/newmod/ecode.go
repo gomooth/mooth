@@ -9,23 +9,28 @@ import (
 	"strings"
 )
 
-// ecodeLineRe README 中的 ecode 号段声明行（声明形如 `ecode: 10xxx`，
-// 五位制两位段 10-99；位置容错——模板仓 example 的声明在标题之后）。
-// 旧制式一位段（5xxx-9xxx）不匹配——按「缺少声明」报错而非静默跳过
-// （fail loud 防漏迁：残留旧声明的仓静默跳过会把占用段重新分配）。
-var ecodeLineRe = regexp.MustCompile(`(?m)^\s*ecode:\s*([1-9][0-9])xxx\s*$`)
+// ecodeLineRe README 中的 ecode 号段声明行（声明形如 `ecode: 11xxx`，
+// 五位制两位段 11-99；位置容错——模板仓 example 的声明在标题之后）。
+// 旧制式一位段（5xxx-9xxx）与族平台段 10xxx 均不匹配——按「缺少声明」
+// 报错而非静默跳过（fail loud 防漏迁：残留旧声明的仓静默跳过会把
+// 占用段重新分配）。
+var ecodeLineRe = regexp.MustCompile(`(?m)^\s*ecode:\s*((1[1-9]|[2-9][0-9]))xxx\s*$`)
+
+// ecodeLooseLineRe 任意数字段的 ecode 声明行（宽松形态）——用于在严格
+// 正则未命中时区分「无声明」与「声明越域」。
+var ecodeLooseLineRe = regexp.MustCompile(`(?m)^\s*ecode:\s*(\d+)xxx\s*$`)
 
 // minSegment / maxSegment 可分配模块序号范围（模块码 = 序号×1000+序号位，
-// 五位 10001-99999；4 位段为 shared 语义码（3xxx/4xxx）、6 位为消息码
-// （100000+）保留，不参与模块分配）。
+// 五位 11001-99999；10 段 10000-10999 为族平台码（shared 语义码与框架
+// 域码）、6 位为市场模块码保留，不参与模块分配）。
 const (
-	minSegment = 10
+	minSegment = 11
 	maxSegment = 99
 )
 
 // ScanEcodeRange 扫描 modulesDir 下各模块 README 的 ecode 号段声明，返回下一空段。
-// 不猜：存在无声明（缺 README 或 README 无 10-99 段声明）的模块目录、同段重复声明、
-// 或 10-99 段全部占用时返回 error（提示补 README 或用 --ecode-start 显式指定）。
+// 不猜：存在无声明（缺 README 或 README 无 11-99 段声明）的模块目录、同段重复声明、
+// 或 11-99 段全部占用时返回 error（提示补 README 或用 --ecode-start 显式指定）。
 // modules 目录不存在视为无声明（与显式段检查语义一致，I2）。
 func ScanEcodeRange(modulesDir string) (int, error) {
 	if _, err := os.Stat(modulesDir); err != nil {
@@ -37,7 +42,7 @@ func ScanEcodeRange(modulesDir string) (int, error) {
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		return 0, fmt.Errorf("以下模块缺少 ecode 号段声明（README 首部 `ecode: NNxxx`（两位模块序号）），无法自动分配，请补声明或用 --ecode-start 显式指定: %s",
+		return 0, fmt.Errorf("以下模块缺少 ecode 号段声明（README 首部 `ecode: NNxxx`（两位模块序号 11-99）），无法自动分配，请补声明或用 --ecode-start 显式指定: %s",
 			strings.Join(missing, ", "))
 	}
 	for seg := minSegment; seg <= maxSegment; seg++ {
@@ -45,12 +50,16 @@ func ScanEcodeRange(modulesDir string) (int, error) {
 			return seg, nil
 		}
 	}
-	return 0, fmt.Errorf("ecode 号段 10-99 已全部占用，请检查各模块 README 声明或用 --ecode-start 显式指定")
+	return 0, fmt.Errorf("ecode 号段 11-99 已全部占用，请检查各模块 README 声明或用 --ecode-start 显式指定")
 }
 
 // CheckEcodeSegment 校验显式指定的号段未被任何模块声明占用。
 // modules 目录不存在（如渲染全新项目）视为无声明，检查通过。
+// 段域校验先于占用检查——显式入口与自动扫描同一号段纪律。
 func CheckEcodeSegment(modulesDir string, seg int) error {
+	if seg < minSegment || seg > maxSegment {
+		return fmt.Errorf("ecode 号段 %dxxx 越可分配区间（11-99；10 段属族平台码）", seg)
+	}
 	if _, err := os.Stat(modulesDir); err != nil {
 		return nil
 	}
@@ -64,7 +73,7 @@ func CheckEcodeSegment(modulesDir string, seg int) error {
 	return nil
 }
 
-// ParseEcodeSegment 从 README 源文本解析 ecode 号段声明（两位段号 10-99），
+// ParseEcodeSegment 从 README 源文本解析 ecode 号段声明（两位段号 11-99），
 // 无声明（或旧制式一位段残留——按无声明处理）返回 false。genapi 的联动
 // 连带创建共用此单一权威（声明行式样见 ecodeLineRe）。
 func ParseEcodeSegment(readmeSrc string) (int, bool) {
@@ -114,6 +123,12 @@ func declaredSegments(modulesDir string) (map[int]bool, map[int]string, []string
 		}
 		m := ecodeLineRe.FindStringSubmatch(string(readme))
 		if m == nil {
+			// 宽松回查：存在 ecode 声明行但段不在可分配区间（如 10xxx
+			// 族平台段、旧一位段）——报「段越域」而非「缺少声明」，
+			// 避免误导用户去补一条本就存在的声明。
+			if loose := ecodeLooseLineRe.FindStringSubmatch(string(readme)); loose != nil {
+				return nil, nil, nil, fmt.Errorf("模块 %s 声明段 %sxxx 越可分配区间（11-99；10 段属族平台码），请迁移该模块号段或用 --ecode-start 显式指定", name, loose[1])
+			}
 			missing = append(missing, name)
 			continue
 		}
