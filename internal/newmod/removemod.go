@@ -10,19 +10,23 @@ import (
 	"strings"
 )
 
-// removeConfigSection 清理 storage/config/config.toml 的 [modules.<name>]
-// 段（段边界精确：从段声明行到下一个 [ 段前；无段零动作幂等）。
-func removeConfigSection(name string) {
-	path := filepath.Join("storage", "config", "config.toml")
-	data, err := os.ReadFile(path)
+// StripModuleConfigSection 清理配置文件的 [modules.<name>] 段（段边界
+// 精确：从段声明行到下一个 [ 段前；无段零动作幂等；无文件零动作）。
+// remove-module 与升级链共用的单一剥段实现（路径注入口径——升级链带
+// Options.ConfigPath，remove-module 走 cwd 相对缺省）。
+func StripModuleConfigSection(name, configPath string) error {
+	data, err := os.ReadFile(configPath)
 	if err != nil {
-		return // 无本地配置零动作
+		if os.IsNotExist(err) {
+			return nil // 无本地配置零动作
+		}
+		return fmt.Errorf("读配置文件失败: %w", err)
 	}
 	src := string(data)
 	section := "\n[modules." + name + "]\n"
 	idx := strings.Index(src, section)
 	if idx < 0 {
-		return // 无段零动作
+		return nil // 无段零动作
 	}
 	rest := src[idx+len(section):]
 	end := strings.Index(rest, "\n[")
@@ -31,7 +35,10 @@ func removeConfigSection(name string) {
 	} else {
 		rest = rest[end:]
 	}
-	_ = os.WriteFile(path, []byte(src[:idx]+rest), 0o644)
+	if err := os.WriteFile(configPath, []byte(src[:idx]+rest), 0o644); err != nil {
+		return fmt.Errorf("写配置文件失败: %w", err)
+	}
+	return nil
 }
 
 // RemoveOptions remove-module 的编排选项。
@@ -132,8 +139,11 @@ func RemoveModule(opts RemoveOptions) error {
 		return fmt.Errorf("模块 %s 树已删除, 但清单重生成失败: %w; 执行 mooth regen-manifest 修复清单", opts.Name, err)
 	}
 
-	// 配置段清理（[modules.<name>]——装时追加段的对称退役；幂等）
-	removeConfigSection(opts.Name)
+	// 配置段清理（[modules.<name>]——装时追加段的对称退役；幂等；
+	// 失败仅警告——树已删，段残留可人工清，不反向报失败）
+	if err := StripModuleConfigSection(opts.Name, filepath.Join("storage", "config", "config.toml")); err != nil {
+		fmt.Fprintf(out, "⚠️  配置段清理失败: %v\n", err)
+	}
 	fmt.Fprintf(out, "✅ 模块清单已重生成: %s\n", filepath.Join(modulesDir, ManifestFile))
 	fmt.Fprintf(out, "🎉 模块 %s 退役完成（ecode 号段随删除自动释放）\n", opts.Name)
 	return nil

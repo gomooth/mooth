@@ -44,6 +44,7 @@ mooth gen-api --help
 - doctor - 一键体检（模板仓识别 / layout 版本对拍 / config 完整性 / 引擎接线一致性 / 编译；`--json` 机器读）
 - regen-manifest / remove-module - 模块清单重生成 / 模块退役
 - [add-module](./docs/add-module.md) - 从市场仓安装成品模块（默认拉最新；`--version` 选 tag、`--source` 本地源；特征闸 + 依赖检测 + 失败回滚）
+- [upgrade-module](./docs/upgrade-module.md) - 升级已装市场模块（判脏 + 破坏性变更闸 + 失败恢复原状；本地修改出路 `--merge` / `--force`）
 - [sync-market](./docs/sync-market.md) - 推进市场仓基线至模板仓最新提交（维护侧命令，在市场仓根执行；`--check` 漂移守护、`--dry-run` 预演）
 
 ### 非交互安全

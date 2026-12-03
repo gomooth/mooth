@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/gomooth/mooth/internal/newmod"
@@ -107,6 +108,13 @@ func Install(opts Options) error {
 	}
 	rollback := func() { _ = os.RemoveAll(dstDir) }
 
+	// 装时基线戳记（升级链地基：判脏与破坏闸对拍基准；在基线文件随子树
+	// 落盘，失败回滚随子树自含）
+	if err := stampBaseline(opts, srcDir, moduleRoot, dstDir); err != nil {
+		rollback()
+		return fmt.Errorf("写装时基线失败: %w", err)
+	}
+
 	configPath := opts.ConfigPath
 	if configPath == "" {
 		configPath = filepath.Join("storage", "config", "config.toml")
@@ -121,6 +129,35 @@ func Install(opts Options) error {
 		return fmt.Errorf("重生成模块清单失败: %w", err)
 	}
 	return nil
+}
+
+// defaultSectionBlock 模块缺省配置段模板（appendConfigSection 与升级
+// 预演的「新增键」预告共用——单一权威）。
+func defaultSectionBlock(name string) string {
+	return fmt.Sprintf(`
+[modules.%s]
+# db_connect = "platform"      # 数据库连接名（缺省 platform）
+# strict = true                # 未登记路由拦截（fail-secure 缺省）；false=放行+告警
+`, name)
+}
+
+// DefaultSectionKeys 缺省段声明的配置键（键序确定——升级预演预告用）。
+func DefaultSectionKeys() []string {
+	var keys []string
+	for _, raw := range strings.Split(defaultSectionBlock("x"), "\n") {
+		line := strings.TrimSpace(raw)
+		if !strings.HasPrefix(line, "#") {
+			continue
+		}
+		text := strings.TrimSpace(strings.TrimPrefix(line, "#"))
+		if k, _, ok := strings.Cut(text, "="); ok {
+			if key := strings.TrimSpace(k); key != "" {
+				keys = append(keys, key)
+			}
+		}
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // appendConfigSection 向配置文件追加模块段（幂等：段已存在跳过）。
@@ -139,17 +176,12 @@ func appendConfigSection(name, path string) error {
 	if strings.Contains(string(content), section) {
 		return nil
 	}
-	block := fmt.Sprintf(`
-[modules.%s]
-# db_connect = "platform"      # 数据库连接名（缺省 platform）
-# strict = true                # 未登记路由拦截（fail-secure 缺省）；false=放行+告警
-`, name)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	_, err = f.WriteString(block)
+	_, err = f.WriteString(defaultSectionBlock(name))
 	return err
 }
 
@@ -187,6 +219,11 @@ func copyFile(src, dst string) error {
 	defer func() { _ = out.Close() }()
 	_, err = io.Copy(out, in)
 	return err
+}
+
+// IsValidName 模块名合法（升级链与安装链共用的同口径校验）。
+func IsValidName(name string) bool {
+	return isValidName(name)
 }
 
 // isValidName 模块名合法（与 newmod 同口径：小写字母/数字，字母开头）。

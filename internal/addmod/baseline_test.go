@@ -1,0 +1,218 @@
+package addmod
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestBaselineRoundtrip 往返：json 落盘 → LoadBaseline 全字段一致。
+func TestBaselineRoundtrip(t *testing.T) {
+	root := t.TempDir()
+	want := &Baseline{
+		Version:     "v1.0.0",
+		Source:      "https://example.com/modules",
+		InstalledAt: "2026-12-03T01:00:00+08:00",
+		Files:       map[string]string{"module.go": "abc123", "internal/model/thing.go": "def456"},
+		Models: ModelSnapshot{
+			"internal/model/thing.go": {"Thing": {{Name: "ID", Type: "int64", Tag: ""}}},
+		},
+	}
+	data, err := json.MarshalIndent(want, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, BaselineFile), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadBaseline(root)
+	if err != nil {
+		t.Fatalf("LoadBaseline: %v", err)
+	}
+	if got.Version != want.Version || got.Source != want.Source || got.InstalledAt != want.InstalledAt {
+		t.Fatalf("标量字段不一致: %+v vs %+v", got, want)
+	}
+	if got.Files["module.go"] != "abc123" || got.Files["internal/model/thing.go"] != "def456" {
+		t.Fatalf("Files 不一致: %v", got.Files)
+	}
+	if len(got.Models["internal/model/thing.go"]["Thing"]) != 1 || got.Models["internal/model/thing.go"]["Thing"][0].Name != "ID" {
+		t.Fatalf("Models 不一致: %v", got.Models)
+	}
+}
+
+// TestLoadBaselineMissing 无基线文件：nil 零错误（存量安装形态）。
+func TestLoadBaselineMissing(t *testing.T) {
+	got, err := LoadBaseline(t.TempDir())
+	if err != nil {
+		t.Fatalf("无文件应零错误: %v", err)
+	}
+	if got != nil {
+		t.Fatalf("无文件应返回 nil, 实得 %+v", got)
+	}
+}
+
+// TestLoadBaselineCorrupt 坏 JSON：报错含「基线文件损坏」并指路重装。
+func TestLoadBaselineCorrupt(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, BaselineFile), []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadBaseline(root)
+	if err == nil {
+		t.Fatal("坏 JSON 应报错")
+	}
+	if !strings.Contains(err.Error(), "基线文件损坏") {
+		t.Fatalf("错误应含基线文件损坏指引: %v", err)
+	}
+}
+
+// TestTreeHashes 逐文件哈希：根下 .mooth-install 跳过、嵌套键为斜杠相对路径。
+func TestTreeHashes(t *testing.T) {
+	root := t.TempDir()
+	for rel, content := range map[string]string{
+		"module.go":               "package rbac\n",
+		"internal/model/thing.go": "package model\n",
+		BaselineFile:              "{}\n",
+		"nested/.mooth-module":    "name = \"rbac\"\n", // 非根下同名文件不跳过
+	} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := TreeHashes(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("恰 3 键（根下 .mooth-install 跳过）, 实得 %d: %v", len(got), got)
+	}
+	if _, ok := got["module.go"]; !ok {
+		t.Fatal("缺 module.go 键")
+	}
+	if _, ok := got["internal/model/thing.go"]; !ok {
+		t.Fatal("缺嵌套斜杠键 internal/model/thing.go")
+	}
+	if _, ok := got["nested/.mooth-module"]; !ok {
+		t.Fatal("嵌套同名文件不应被跳过")
+	}
+}
+
+// TestInstallStampsBaselineTagAndRemote Install 戳记：tag+remote 形态
+// （Remote 优先于已解析的本地源路径——升级链咬合）。
+func TestInstallStampsBaselineTagAndRemote(t *testing.T) {
+	target, source := buildFixture(t)
+	if err := Install(Options{
+		Name: "rbac", Source: source, Remote: "https://example.com/m", Version: "v9.9.9",
+		ModulesDir: filepath.Join(target, "modules"),
+		ConfigPath: filepath.Join(target, "storage/config/config.toml"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadBaseline(filepath.Join(target, "modules", "rbac"))
+	if err != nil || b == nil {
+		t.Fatalf("装后应有基线: %v %v", b, err)
+	}
+	if b.Version != "v9.9.9" {
+		t.Fatalf("Version = %q, want v9.9.9", b.Version)
+	}
+	if b.Source != "https://example.com/m" {
+		t.Fatalf("Source = %q, want remote（优先于缓存路径）", b.Source)
+	}
+	if b.InstalledAt == "" {
+		t.Fatal("InstalledAt 应非空")
+	}
+}
+
+// TestInstallStampsBaselineGitSha 本地 git clone 源：Version=HEAD sha、Source=路径。
+func TestInstallStampsBaselineGitSha(t *testing.T) {
+	target, source := buildFixture(t)
+	gitInit(t, source)
+	head := gitHead(t, source)
+	if err := Install(Options{
+		Name: "rbac", Source: source,
+		ModulesDir: filepath.Join(target, "modules"),
+		ConfigPath: filepath.Join(target, "storage/config/config.toml"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadBaseline(filepath.Join(target, "modules", "rbac"))
+	if err != nil || b == nil {
+		t.Fatalf("装后应有基线: %v %v", b, err)
+	}
+	if b.Version != head {
+		t.Fatalf("Version = %q, want HEAD sha %q", b.Version, head)
+	}
+	if b.Source != source {
+		t.Fatalf("Source = %q, want 本地路径 %q", b.Source, source)
+	}
+}
+
+// TestInstallStampsBaselineLocalFallback 非 git 目录源：local:<路径> 形态
+// （无升级基线形态）；Files 覆盖模块树、Models 捕获 model 文件。
+func TestInstallStampsBaselineLocalFallback(t *testing.T) {
+	target, source := buildFixture(t)
+	modelDir := filepath.Join(source, "modules", "rbac", "internal", "model")
+	if err := os.MkdirAll(modelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modelDir, "thing.go"), []byte("package model\n\ntype Thing struct {\n\tID int64\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(Options{
+		Name: "rbac", Source: source,
+		ModulesDir: filepath.Join(target, "modules"),
+		ConfigPath: filepath.Join(target, "storage/config/config.toml"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadBaseline(filepath.Join(target, "modules", "rbac"))
+	if err != nil || b == nil {
+		t.Fatalf("装后应有基线: %v %v", b, err)
+	}
+	if b.Version != "local:"+source {
+		t.Fatalf("Version = %q, want local:%s", b.Version, source)
+	}
+	for _, key := range []string{"module.go", "README.md", "langs/zh-CN.json", "internal/model/thing.go"} {
+		if _, ok := b.Files[key]; !ok {
+			t.Errorf("Files 缺 %q: %v", key, b.Files)
+		}
+	}
+	if _, ok := b.Files[BaselineFile]; ok {
+		t.Error("Files 不应含基线自身")
+	}
+	if len(b.Models["internal/model/thing.go"]["Thing"]) != 1 {
+		t.Fatalf("Models 应捕获 Thing: %v", b.Models)
+	}
+}
+
+// gitInit 临时仓初始化（测试夹具）。
+func gitInit(t *testing.T, dir string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "-A"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"},
+	} {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v 失败: %v\n%s", args, err, out)
+		}
+	}
+}
+
+// gitHead 取 HEAD sha（测试期望值）。
+func gitHead(t *testing.T, dir string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").CombinedOutput()
+	if err != nil {
+		t.Fatalf("rev-parse 失败: %v", err)
+	}
+	return strings.TrimSpace(string(out))
+}

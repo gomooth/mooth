@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -99,5 +100,45 @@ func TestResolveSourceRemoteMain(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(got2, ".git")); err != nil {
 		t.Error("main 形态应每次重拉")
+	}
+}
+
+// TestResolveSourceRemoteIsolatedCache 缓存按远端+取版双键：换源同名
+// tag 不命中旧源缓存（防静默用错版本谱系）。
+func TestResolveSourceRemoteIsolatedCache(t *testing.T) {
+	r1 := buildGitRemote(t)
+	r2 := buildGitRemote(t)
+	if err := os.WriteFile(filepath.Join(r2, "modules", "rbac", "module.go"),
+		[]byte("package rbac\n\n// remote-two\n\nimport fwmod \"github.com/gomooth/framework/module\"\n\nvar Module fwmod.IModule = &module{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run(r2, "add", "-A")
+	run(r2, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two")
+	run(r2, "tag", "-f", "v0.9.9")
+
+	cache := filepath.Join(t.TempDir(), "market")
+	src1, err := ResolveSource(Options{Remote: r1, Version: "v0.9.9", CacheDir: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data1, _ := os.ReadFile(filepath.Join(src1, "modules", "rbac", "module.go"))
+	if strings.Contains(string(data1), "remote-two") {
+		t.Fatal("第一个远端的内容不应含 remote-two 标记")
+	}
+	src2, err := ResolveSource(Options{Remote: r2, Version: "v0.9.9", CacheDir: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data2, _ := os.ReadFile(filepath.Join(src2, "modules", "rbac", "module.go"))
+	if !strings.Contains(string(data2), "remote-two") {
+		t.Fatalf("换源同名 tag 应重新取版（不命中旧源缓存）:\n%s", data2)
 	}
 }

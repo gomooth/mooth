@@ -50,3 +50,8 @@ mooth add-module rbac --source /path/to/modules-clone
 
 远端克隆失败、tag 取版 404、代理与 GOSUMDB 问题见
 [INSTALL 故障排除](./INSTALL.md)。
+
+## 相关
+
+已装模块的升级见 [upgrade-module](./upgrade-module.md)（受守护升级：
+本地修改检测、破坏性变更拒绝、失败恢复原状、配置值保留）。
