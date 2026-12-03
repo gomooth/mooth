@@ -8,32 +8,22 @@ Mooth 是一个 Go 语言编写的 CLI 工具，用于生成 [quick-server-templ
 
 ```
 mooth/
-├── cmd/                 # CLI 命令（动宾命名：gen-api / gen-repo / new-module / add-face / add-consumer / add-producer / add-job / add-cmd）
-│   ├── root.go          # 根命令定义（--version 输出模板结构配套版本）
-│   ├── genapi.go        # gen-api 子命令
-│   ├── genrepo.go       # gen-repo 子命令
-│   ├── newmodule.go     # new-module 子命令
-│   ├── addface.go       # add-face 子命令
-│   ├── addconsumer.go   # add-consumer 子命令
-│   ├── addproducer.go   # add-producer 子命令
-│   ├── addjob.go        # add-job 子命令
-│   ├── addcmd.go        # add-cmd 子命令
-│   ├── regenmanifest.go # regen-manifest 子命令（清单重生成）
-│   └── removemodule.go  # remove-module 子命令（模块退役）
-├── internal/
-│   ├── genapi/          # API 生成核心逻辑（包名与命令名解耦）
-│   │   ├── generator.go
-│   │   └── templates/
-│   ├── genrepo/         # 仓库代码生成核心逻辑
+├── cmd/                 # CLI 命令（动宾命名；逐命令用法见「核心功能」清单与 docs/）
+├── internal/            # 内部包（包名与命令名解耦）
+│   ├── genapi/          # API 生成核心逻辑
+│   ├── genrepo/         # 仓库代码生成核心逻辑（含 schema 子包）
 │   ├── newmod/          # 模块渲染/清单重生成/补面/四追加/退役（依赖扫描+删树）
+│   ├── addmod/          # 成品模块安装器（克隆/特征闸/依赖检测/子树落位）
+│   ├── marketmod/       # 市场仓基线同步（元数据/四分类/git 操作/Sync+Check）
 │   ├── engineenable/    # 引擎连带启用（go get + engines.go 注册块 + tidy + 配置段）
+│   ├── importfmt/       # import 归一（gofmt 超集 + 三段制重排）
+│   ├── anchor/          # 锚点插入原语（newmod/engineenable 共享）
+│   ├── preflight/       # 前置对拍（layout 版本）与编译收尾
 │   └── golden/          # 模板仓结构快照一致性哨兵
 ├── main.go              # 程序入口
 ├── go.mod               # Go 模块定义
 ├── testdata/golden/     # golden fixture
-├── docs/
-│   ├── gen-api.md       # gen-api 命令文档
-│   └── INSTALL.md       # 安装和使用说明
+├── docs/                # 命令文档（逐命令一册，链接见「核心功能」）
 └── LICENSE.md           # MIT 许可证
 ```
 
@@ -47,6 +37,9 @@ mooth/
 - [add-cmd](./docs/new-module.md) - 给既有模块追加一次性命令
 - [remove-module](./docs/new-module.md) - 退役领域模块（AST 依赖扫描 + 删树 + 清单重生成）
 - [regen-manifest](./docs/new-module.md) - 重生成模块装配清单（损坏/漂移修复，幂等）
+- [add-module](./docs/add-module.md) - 从市场仓安装成品模块（克隆/特征闸/依赖检测/子树落位/配置段/清单接线）
+- [sync-market](./docs/sync-market.md) - 推进市场仓基线至模板仓最新提交（维护侧；`--check` 漂移守护双报告）
+- doctor - 一键体检（模板仓识别 / layout 版本对拍 / config 完整性 / 引擎接线一致性 / 编译；`--json` 机器读）
 - [gen-api](./docs/gen-api.md) - 用于生成 `quick-server-template` 项目生成 API 代码
 - [gen-repo](./docs/gen-repo.md) - 用于根据 SQL Schema 生成 `quick-server-template` 项目的数据库仓库 repository 代码
 

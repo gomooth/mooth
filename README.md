@@ -44,6 +44,7 @@ mooth gen-api --help
 - doctor - 一键体检（模板仓识别 / layout 版本对拍 / config 完整性 / 引擎接线一致性 / 编译；`--json` 机器读）
 - regen-manifest / remove-module - 模块清单重生成 / 模块退役
 - [add-module](./docs/add-module.md) - 从市场仓安装成品模块（默认拉最新；`--version` 选 tag、`--source` 本地源；特征闸 + 依赖检测 + 失败回滚）
+- [sync-market](./docs/sync-market.md) - 推进市场仓基线至模板仓最新提交（维护侧命令，在市场仓根执行；`--check` 漂移守护、`--dry-run` 预演）
 
 ### 非交互安全
 
@@ -65,31 +66,18 @@ mooth 每条生成命令执行前对拍——**漂移在第一秒硬报错**并�
 
 ```
 .
-├── cmd/              # CLI命令
-│   ├── root.go      # 根命令（含 --version 配套声明）
-│   ├── genapi.go     # gen-api子命令
-│   ├── genrepo.go    # gen-repo子命令
-│   ├── newmodule.go # new-module子命令
-│   ├── addface.go   # add-face子命令
-│   ├── addconsumer.go # add-consumer子命令
-│   ├── addproducer.go # add-producer子命令
-│   ├── addjob.go    # add-job子命令
-│   └── addcmd.go    # add-cmd子命令
+├── cmd/              # CLI 命令（动宾命名；逐命令用法见「子命令」清单与 docs/）
 ├── internal/         # 内部包
-│   ├── newmod/      # 模块渲染/清单重生成/补面/四追加命令核心逻辑
-│   │   ├── templates/
-│   │   ├── command.go / render.go / ecode.go
-│   │   ├── manifest.go / addface.go / addfeature.go
-│   │   ├── addconsumer.go / addproducer.go / addjob.go / addcmd.go
+│   ├── newmod/      # 模块渲染/清单重生成/补面/四追加/退役
+│   ├── addmod/      # 成品模块安装器（克隆/特征闸/依赖检测/子树落位）
+│   ├── marketmod/   # 市场仓基线同步（元数据/四分类/git 操作/Sync+Check）
+│   ├── genapi/      # API 生成器核心逻辑
+│   ├── genrepo/     # 仓库代码生成器核心逻辑（含 schema 子包）
 │   ├── engineenable/ # 引擎连带启用（go get + engines.go 注册块 + tidy + 配置段）
-│   ├── golden/      # 模板仓结构快照一致性哨兵
-│   ├── genapi/      # API生成器核心逻辑
-│   │   ├── templates
-│   │   └── generator.go
-│   └── genrepo/     # 仓库代码生成器核心逻辑
-│       ├── schema/
-│       ├── templates/
-│       └── generator.go
+│   ├── importfmt/   # import 归一（gofmt 超集 + 三段制重排）
+│   ├── anchor/      # 锚点插入原语（newmod/engineenable 共享）
+│   ├── preflight/   # 前置对拍（layout 版本）与编译收尾
+│   └── golden/      # 模板仓结构快照一致性哨兵
 ├── testdata/golden/ # golden fixture（模块快照 + 渲染定稿快照 + 四命令追加快照）
 ├── main.go          # 程序入口
 └── go.mod           # 依赖管理

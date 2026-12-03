@@ -1,0 +1,97 @@
+package marketmod
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCheckCleanSynced(t *testing.T) {
+	market, _, _, _ := buildFixturePair(t, "internal/registry/registry.go:"+fixtureFeature)
+	if err := Sync(syncOpts(market, &strings.Builder{})); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Check(syncOpts(market, &strings.Builder{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.PinDivergence) != 0 {
+		t.Errorf("刚同步应零分叉: %v", report.PinDivergence)
+	}
+	if report.BehindCommits != 0 {
+		t.Errorf("刚同步落后数应=0: %d", report.BehindCommits)
+	}
+}
+
+func TestCheckDisciplineDivergence(t *testing.T) {
+	market, _, _, _ := buildFixturePair(t, "internal/registry/registry.go:"+fixtureFeature)
+	if err := Sync(syncOpts(market, &strings.Builder{})); err != nil {
+		t.Fatal(err)
+	}
+	// 手滑改基线文件（脏树不影响 Check——只读）
+	if err := os.WriteFile(filepath.Join(market, "main.go"), []byte("hand edited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Check(syncOpts(market, &strings.Builder{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.PinDivergence) != 1 || report.PinDivergence[0] != "main.go" {
+		t.Errorf("分叉应恰含 main.go: %v", report.PinDivergence)
+	}
+}
+
+func TestCheckBehindHead(t *testing.T) {
+	// fixture 默认形态：市场停在第一 commit（baseline=sha1）、上游已进第二 commit
+	market, _, _, _ := buildFixturePair(t, "internal/registry/registry.go:"+fixtureFeature)
+	var buf strings.Builder
+	report, err := Check(syncOpts(market, &buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.PinDivergence) != 0 {
+		t.Errorf("市场==sha1 镜像，纪律对拍应零分叉: %v", report.PinDivergence)
+	}
+	if report.BehindCommits != 1 {
+		t.Errorf("落后数应=1: %d", report.BehindCommits)
+	}
+	// 变更清单=sync 实际会带来的变更：上游新增文件、修改文件、派生 go.mod
+	// （派生文件随同步拷贝——新鲜度报告不得漏报依赖升版）
+	joined := strings.Join(report.HeadChanged, ",")
+	if !strings.Contains(joined, "docs/x.md") || !strings.Contains(joined, "main.go") {
+		t.Errorf("变更清单应含 docs/x.md 与 main.go: %v", report.HeadChanged)
+	}
+	if !strings.Contains(joined, "go.mod") {
+		t.Errorf("派生 go.mod 变更应入新鲜度报告: %v", report.HeadChanged)
+	}
+	if len(report.HeadChanged) != 3 {
+		t.Errorf("本例变更清单应恰 3 文件: %v", report.HeadChanged)
+	}
+	// 输出格式：分叉/落后字样与文件名
+	out := buf.String()
+	if !strings.Contains(out, "分叉") || !strings.Contains(out, "落后") {
+		t.Errorf("输出应含分叉/落后字样: %q", out)
+	}
+	if !strings.Contains(out, "docs/x.md") {
+		t.Errorf("输出应含文件名: %q", out)
+	}
+}
+
+func TestCheckModeDivergence(t *testing.T) {
+	market, _, _, _ := buildFixturePair(t, "internal/registry/registry.go:"+fixtureFeature)
+	if err := Sync(syncOpts(market, &strings.Builder{})); err != nil {
+		t.Fatal(err)
+	}
+	// 市场侧手滑改模式位（内容不变）——纪律对拍应可检出
+	if err := os.Chmod(filepath.Join(market, "main.go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Check(syncOpts(market, &strings.Builder{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.PinDivergence) != 1 || report.PinDivergence[0] != "main.go" {
+		t.Errorf("模式位分叉应可检出: %v", report.PinDivergence)
+	}
+}
