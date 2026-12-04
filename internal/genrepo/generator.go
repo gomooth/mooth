@@ -1,10 +1,10 @@
 package genrepo
 
 import (
+	"embed"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"text/template"
@@ -12,6 +12,11 @@ import (
 	"github.com/gomooth/mooth/internal/genrepo/schema"
 	"github.com/gomooth/mooth/internal/importfmt"
 )
+
+// templateFS 模板资产内嵌（随二进制分发——安装产物不依赖源码磁盘路径）。
+//
+//go:embed templates/*.tmpl
+var templateFS embed.FS
 
 // GeneratorConfig 生成器配置
 type GeneratorConfig struct {
@@ -851,26 +856,23 @@ func (g *Generator) prepareFilterTemplateData(data TemplateData) TemplateData {
 
 // loadTemplates 加载模板
 func (g *Generator) loadTemplates() {
-	// 获取当前文件所在目录
-	_, filename, _, _ := runtime.Caller(0)
-	currentDir := filepath.Dir(filename)
-
-	// 模板目录路径
-	templateDir := filepath.Join(currentDir, "templates")
-
 	templateFiles := map[string]string{
-		"model":  filepath.Join(templateDir, "model.go.tmpl"),
-		"dao":    filepath.Join(templateDir, "dao.go.tmpl"),
-		"cache":  filepath.Join(templateDir, "cache.go.tmpl"),
-		"filter": filepath.Join(templateDir, "filter.go.tmpl"),
-		"attr":   filepath.Join(templateDir, "attr.go.tmpl"),
+		"model":  "templates/model.go.tmpl",
+		"dao":    "templates/dao.go.tmpl",
+		"cache":  "templates/cache.go.tmpl",
+		"filter": "templates/filter.go.tmpl",
+		"attr":   "templates/attr.go.tmpl",
 	}
 
-	for name, path := range templateFiles {
-		tmpl, err := template.ParseFiles(path)
+	for name, tmplPath := range templateFiles {
+		content, err := templateFS.ReadFile(tmplPath)
 		if err != nil {
-			// 模板文件不存在，直接报错
-			panic(fmt.Sprintf("模板文件 %s 不存在: %v", path, err))
+			// 内嵌资产缺失属构建期问题，直接报错
+			panic(fmt.Sprintf("内嵌模板 %s 缺失: %v", tmplPath, err))
+		}
+		tmpl, err := template.New(name).Parse(string(content))
+		if err != nil {
+			panic(fmt.Sprintf("解析模板 %s 失败: %v", tmplPath, err))
 		}
 		g.templates[name] = tmpl
 	}

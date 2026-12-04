@@ -2,15 +2,21 @@ package newmod
 
 import (
 	"bytes"
+	"embed"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"text/template"
 
 	"github.com/gomooth/mooth/internal/importfmt"
 )
+
+// templateFS 模板资产内嵌（随二进制分发——安装产物不依赖源码磁盘路径，
+// module cache 清理后生成链不断）。
+//
+//go:embed templates/*.tmpl
+var templateFS embed.FS
 
 // faceInfo HTTP 面渲染信息（user/admin/openapi）。
 type faceInfo struct {
@@ -184,11 +190,7 @@ func renderFile(ctx renderCtx, f fileSpec, moduleRoot string) error {
 			return nil // 已存在（可能含手写 topic 常量）不覆盖
 		}
 	}
-	tmplDir, err := templatesDir()
-	if err != nil {
-		return err
-	}
-	content, err := os.ReadFile(filepath.Join(tmplDir, f.tmpl))
+	content, err := templateFS.ReadFile("templates/" + f.tmpl)
 	if err != nil {
 		return fmt.Errorf("读模板 %s 失败: %w", f.tmpl, err)
 	}
@@ -225,15 +227,6 @@ func renderFile(ctx renderCtx, f fileSpec, moduleRoot string) error {
 		return fmt.Errorf("写文件 %s 失败: %w", target, err)
 	}
 	return nil
-}
-
-// templatesDir 模板目录（internal/newmod/templates，随源码分发）。
-func templatesDir() (string, error) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", fmt.Errorf("无法定位模板目录")
-	}
-	return filepath.Join(filepath.Dir(file), "templates"), nil
 }
 
 // toTitle 首字母大写（标识符用，其余保持原样）。

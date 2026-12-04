@@ -2,15 +2,20 @@ package genapi
 
 import (
 	"bytes"
+	"embed"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"text/template"
 
 	"github.com/gomooth/mooth/internal/importfmt"
 )
+
+// templateFS 模板资产内嵌（随二进制分发——安装产物不依赖源码磁盘路径）。
+//
+//go:embed templates/*.tmpl
+var templateFS embed.FS
 
 // APIInfo 包含API创建所需的所有信息
 type APIInfo struct {
@@ -293,19 +298,12 @@ func renderTemplate(tmplStr string, data APIInfo) (string, error) {
 	return buf.String(), nil
 }
 
-// loadTemplate 从文件加载模板
+// loadTemplate 从内嵌文件系统加载模板。
 func loadTemplate(templateName string) (string, error) {
-	// 获取当前文件所在目录
-	_, filename, _, _ := runtime.Caller(0)
-	baseDir := filepath.Dir(filename)
-
-	templatePath := filepath.Join(baseDir, "templates", templateName)
-
-	content, err := os.ReadFile(templatePath)
+	content, err := templateFS.ReadFile("templates/" + templateName)
 	if err != nil {
-		return "", fmt.Errorf("读取模板文件失败: %s: %v", templatePath, err)
+		return "", fmt.Errorf("读取模板文件失败: %s: %v", templateName, err)
 	}
-
 	return string(content), nil
 }
 
