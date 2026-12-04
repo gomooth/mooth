@@ -46,6 +46,7 @@ mooth gen-api --help
 - [add-module](./docs/add-module.md) - 从市场仓安装成品模块（默认拉最新；`--version` 选 tag、`--source` 本地源；特征闸 + 依赖检测 + 失败回滚）
 - [upgrade-module](./docs/upgrade-module.md) - 升级已装市场模块（判脏 + 破坏性变更闸 + 失败恢复原状；本地修改出路 `--merge` / `--force`）
 - [sync-market](./docs/sync-market.md) - 推进市场仓基线至模板仓最新提交（维护侧命令，在市场仓根执行；`--check` 漂移守护、`--dry-run` 预演）
+- upgrade-template - 升级模板平台至上游 tag（使用侧命令，在项目仓根执行；三方合并护本地修改、编译自检失败自动恢复；首跑对拍建基线，`--dry-run` 预演；使用指南见模板仓 docs/upgrade-template.md）
 
 ### 非交互安全
 
