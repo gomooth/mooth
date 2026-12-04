@@ -54,9 +54,9 @@ factory = false
 
 	write("modules/account/module.go", "package account\n\nvar Module interface{}\n")
 	write("modules/rbac/module.go", "package rbac\n\nvar Module interface{}\n")
-	write("modules/rbac/.mooth-module", "name = \"rbac\"\nrequires = [\n    \"internal/registry/registry.go:func RegisterAdminRoleCheck\",\n]\n")
+	write("modules/rbac/.mooth-module.toml", "name = \"rbac\"\nrequires = [\n    \"internal/registry/registry.go:func RegisterAdminRoleCheck\",\n]\n")
 	write("modules/notify/module.go", "package notify\n\nvar Module interface{}\n")
-	write("modules/notify/.mooth-module", "name = \"notify\"\n")
+	write("modules/notify/.mooth-module.toml", "name = \"notify\"\n")
 	write("modules/modules.go", "package modules\n")
 	for _, extra := range treeExtras {
 		write("modules/"+extra+"/module.go", "package "+extra+"\n\nvar Module interface{}\n")
@@ -89,7 +89,7 @@ func TestLoadIndexBasics(t *testing.T) {
 	if !entries[0].Factory {
 		t.Errorf("account 应为出厂: %+v", entries[0])
 	}
-	// requires 从 .mooth-module 聚合
+	// requires 从模块声明聚合
 	if len(entries[2].Requires) != 1 || !strings.Contains(entries[2].Requires[0], "RegisterAdminRoleCheck") {
 		t.Errorf("rbac requires 应聚合: %v", entries[2].Requires)
 	}

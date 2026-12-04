@@ -75,10 +75,18 @@ func TestCheckFeatures(t *testing.T) {
 	}
 }
 
+// TestModuleMarkFileSuffix 契约名钉测：结构化声明标记带格式后缀（家族
+// 命名规则统一）。
+func TestModuleMarkFileSuffix(t *testing.T) {
+	if ModuleMarkFile != ".mooth-module.toml" {
+		t.Fatalf("ModuleMarkFile = %q, want .mooth-module.toml", ModuleMarkFile)
+	}
+}
+
 // TestLoadModuleMeta 元数据解析（TOML 极简形态：requires 数组）。
 func TestLoadModuleMeta(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, ".mooth-module"), []byte(`
+	os.WriteFile(filepath.Join(dir, ModuleMarkFile), []byte(`
 # 模块安装前置声明
 name = "rbac"
 requires = [

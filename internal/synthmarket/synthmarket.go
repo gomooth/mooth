@@ -13,7 +13,7 @@ import (
 )
 
 // 合成模块源内容：最小可编译形态（fwmod.IModule 两方法 + 模型字段集 +
-// service），.mooth-module 与真实 rbac 同锚（特征闸对拍真模板锚点）。
+// service），声明标记与真实 rbac 同锚（特征闸对拍真模板锚点）。
 const (
 	ModuleGo = `package rbac
 
@@ -142,11 +142,11 @@ func Build(dir string) (string, error) {
 
 	for rel, content := range map[string]string{
 		"modules/rbac/module.go":                  ModuleGo,
-		"modules/rbac/.mooth-module":              ModuleMeta,
+		"modules/rbac/.mooth-module.toml":         ModuleMeta,
 		"modules/rbac/internal/model/thing.go":    ModelV1,
 		"modules/rbac/service.go":                 SvcV1,
 		"modules/notify/module.go":                NotifyModuleGo,
-		"modules/notify/.mooth-module":            NotifyMeta,
+		"modules/notify/.mooth-module.toml":       NotifyMeta,
 		"modules/notify/internal/model/notice.go": NotifyModel,
 		"modules/modules.go":                      "package modules\n",
 		".mooth-index.toml":                       IndexTOML,

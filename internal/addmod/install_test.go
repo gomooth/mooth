@@ -236,7 +236,7 @@ func TestInstallFeatureGate(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(source, "modules", "rbac"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(source, "modules", "rbac", ".mooth-module"), []byte(`
+	os.WriteFile(filepath.Join(source, "modules", "rbac", ModuleMarkFile), []byte(`
 name = "rbac"
 requires = [
     "internal/registry/registry.go:func RegisterAdminRoleCheck",

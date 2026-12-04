@@ -238,7 +238,7 @@ func TestE2EListModules(t *testing.T) {
 		t.Errorf("应零漂移: %+v", drift)
 	}
 	if len(entries[1].Requires) != 3 {
-		t.Errorf("rbac requires 应聚合 3 条（.mooth-module 声明）: %v", entries[1].Requires)
+		t.Errorf("rbac requires 应聚合 3 条（模块声明）: %v", entries[1].Requires)
 	}
 	// Build 尾态=v2 提交：索引 version 须随 tag 演进（v2.0.0）
 	if entries[1].Version != "v2.0.0" {

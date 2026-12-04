@@ -1,32 +1,35 @@
 package addmod
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
-// BaselineFile 模块根下的安装态基线文件（与市场侧 .mooth-module 声明分离：
-// 声明归市场、基线归安装器）。
-const BaselineFile = ".mooth-install"
+// BaselineFile 模块根下的安装态基线文件（与市场侧声明标记分离：
+// 声明归市场、基线归安装器）。结构化元数据带格式后缀（家族命名规则）。
+const BaselineFile = ".mooth-install.toml"
 
 // Baseline 装时基线——升级链的判脏与破坏闸对拍基准。
 type Baseline struct {
-	Version     string            `json:"version"`      // tag、源 commit sha、或 "local:<路径>"（无升级基线形态）
-	Source      string            `json:"source"`       // 实际源（remote 优先于缓存路径）
-	InstalledAt string            `json:"installed_at"` // RFC3339
-	Files       map[string]string `json:"files"`        // 模块内斜杠相对路径 → sha256 hex
-	Models      ModelSnapshot     `json:"models"`       // 模型字段集快照（破坏闸基线）
+	Version     string            `toml:"version"`      // tag、源 commit sha、或 "local:<路径>"（无升级基线形态）
+	Source      string            `toml:"source"`       // 实际源（remote 优先于缓存路径）
+	InstalledAt string            `toml:"installed_at"` // RFC3339
+	Files       map[string]string `toml:"files"`        // 模块内斜杠相对路径 → sha256 hex
+	Models      ModelSnapshot     `toml:"models"`       // 模型字段集快照（破坏闸基线）
 }
 
 // LoadBaseline 读模块基线；无文件返回 (nil, nil)——存量安装形态，升级链
-// 据此给「remove+add 重装获得基线」指引。
+// 据此给「remove+add 重装获得基线」指引。严格未知键：文件含结构体未声明
+// 的键即报错（基线字段拼错不能静默丢弃）。
 func LoadBaseline(moduleRoot string) (*Baseline, error) {
 	data, err := os.ReadFile(filepath.Join(moduleRoot, BaselineFile))
 	if err != nil {
@@ -36,8 +39,12 @@ func LoadBaseline(moduleRoot string) (*Baseline, error) {
 		return nil, fmt.Errorf("读基线文件失败: %w", err)
 	}
 	var b Baseline
-	if err := json.Unmarshal(data, &b); err != nil {
+	md, err := toml.Decode(string(data), &b)
+	if err != nil {
 		return nil, fmt.Errorf("基线文件损坏（%s）: %v——remove-module 后 add-module 重装获得基线", BaselineFile, err)
+	}
+	if undecoded := md.Undecoded(); len(undecoded) > 0 {
+		return nil, fmt.Errorf("基线文件（%s）含未知键 %v——remove-module 后 add-module 重装获得基线", BaselineFile, undecoded)
 	}
 	return &b, nil
 }
@@ -107,11 +114,11 @@ func stampBaseline(opts Options, srcDir, srcModuleRoot, dstModuleRoot string) er
 		Files:       files,
 		Models:      models,
 	}
-	data, err := json.MarshalIndent(b, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(b); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dstModuleRoot, BaselineFile), data, 0o644)
+	return os.WriteFile(filepath.Join(dstModuleRoot, BaselineFile), buf.Bytes(), 0o644)
 }
 
 // gitHeadSha 源仓 HEAD sha；非 git 仓或 git 不可用返回空串（调用方落 local 形态）。

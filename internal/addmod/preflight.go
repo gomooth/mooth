@@ -7,7 +7,11 @@ import (
 	"strings"
 )
 
-// ModuleMeta 模块安装前置声明（modules/<name>/.mooth-module——市场模块
+// ModuleMarkFile 市场侧模块声明标记（结构化元数据带格式后缀——家族命名
+// 规则统一，2026-12-04 收口带后缀形态）。
+const ModuleMarkFile = ".mooth-module.toml"
+
+// ModuleMeta 模块安装前置声明（modules/<name>/ModuleMarkFile——市场模块
 // 声明对目标模板仓的能力依赖，安装器据此对拍拒绝不兼容基线）。
 type ModuleMeta struct {
 	Name     string
@@ -16,7 +20,7 @@ type ModuleMeta struct {
 
 // LoadModuleMeta 读模块元数据（无文件返回 nil 非错误——无声明不设闸）。
 func LoadModuleMeta(moduleRoot string) (*ModuleMeta, error) {
-	data, err := os.ReadFile(filepath.Join(moduleRoot, ".mooth-module"))
+	data, err := os.ReadFile(filepath.Join(moduleRoot, ModuleMarkFile))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

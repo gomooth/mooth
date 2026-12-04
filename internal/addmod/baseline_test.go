@@ -1,15 +1,24 @@
 package addmod
 
 import (
-	"encoding/json"
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/BurntSushi/toml"
 )
 
-// TestBaselineRoundtrip 往返：json 落盘 → LoadBaseline 全字段一致。
+// TestBaselineFileSuffix 契约名钉测：结构化元数据带格式后缀（家族命名规则）。
+func TestBaselineFileSuffix(t *testing.T) {
+	if BaselineFile != ".mooth-install.toml" {
+		t.Fatalf("BaselineFile = %q, want .mooth-install.toml", BaselineFile)
+	}
+}
+
+// TestBaselineRoundtrip 往返：TOML 落盘 → LoadBaseline 全字段一致。
 func TestBaselineRoundtrip(t *testing.T) {
 	root := t.TempDir()
 	want := &Baseline{
@@ -21,11 +30,11 @@ func TestBaselineRoundtrip(t *testing.T) {
 			"internal/model/thing.go": {"Thing": {{Name: "ID", Type: "int64", Tag: ""}}},
 		},
 	}
-	data, err := json.MarshalIndent(want, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(want); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, BaselineFile), data, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, BaselineFile), buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	got, err := LoadBaseline(root)
@@ -43,6 +52,47 @@ func TestBaselineRoundtrip(t *testing.T) {
 	}
 }
 
+// TestBaselineRejectsUnknownKeys 严格键：文件含结构体未声明的键即报错
+// （防拼错静默失效——基线字段拼写错误不能静默丢弃）。
+func TestBaselineRejectsUnknownKeys(t *testing.T) {
+	root := t.TempDir()
+	content := "version = \"v1\"\nunexpected_key = \"x\"\n"
+	if err := os.WriteFile(filepath.Join(root, BaselineFile), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadBaseline(root)
+	if err == nil {
+		t.Fatal("未知键应报错")
+	}
+	if !strings.Contains(err.Error(), "未知键") {
+		t.Fatalf("错误应指明未知键: %v", err)
+	}
+}
+
+// TestInstallWritesToml Install 落盘介质断言：基线文件是 TOML 形态
+// （键值行而非 JSON 对象）。
+func TestInstallWritesToml(t *testing.T) {
+	target, source := buildFixture(t)
+	if err := Install(Options{
+		Name: "rbac", Source: source, Version: "v9.9.9",
+		ModulesDir: filepath.Join(target, "modules"),
+		ConfigPath: filepath.Join(target, "storage/config/config.toml"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(target, "modules", "rbac", BaselineFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, "version = \"v9.9.9\"") {
+		t.Fatalf("基线应为 TOML 键值形态, 实得:\n%s", text)
+	}
+	if strings.Contains(text, "{") {
+		t.Fatalf("不应为 JSON 形态:\n%s", text)
+	}
+}
+
 // TestLoadBaselineMissing 无基线文件：nil 零错误（存量安装形态）。
 func TestLoadBaselineMissing(t *testing.T) {
 	got, err := LoadBaseline(t.TempDir())
@@ -54,29 +104,29 @@ func TestLoadBaselineMissing(t *testing.T) {
 	}
 }
 
-// TestLoadBaselineCorrupt 坏 JSON：报错含「基线文件损坏」并指路重装。
+// TestLoadBaselineCorrupt 坏 TOML：报错含「基线文件损坏」并指路重装。
 func TestLoadBaselineCorrupt(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, BaselineFile), []byte("{not json"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, BaselineFile), []byte("= not toml"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, err := LoadBaseline(root)
 	if err == nil {
-		t.Fatal("坏 JSON 应报错")
+		t.Fatal("坏 TOML 应报错")
 	}
 	if !strings.Contains(err.Error(), "基线文件损坏") {
 		t.Fatalf("错误应含基线文件损坏指引: %v", err)
 	}
 }
 
-// TestTreeHashes 逐文件哈希：根下 .mooth-install 跳过、嵌套键为斜杠相对路径。
+// TestTreeHashes 逐文件哈希：根下 .mooth-install.toml 跳过、嵌套键为斜杠相对路径。
 func TestTreeHashes(t *testing.T) {
 	root := t.TempDir()
 	for rel, content := range map[string]string{
-		"module.go":               "package rbac\n",
-		"internal/model/thing.go": "package model\n",
-		BaselineFile:              "{}\n",
-		"nested/.mooth-module":    "name = \"rbac\"\n", // 非根下同名文件不跳过
+		"module.go":                 "package rbac\n",
+		"internal/model/thing.go":   "package model\n",
+		BaselineFile:                "version = \"x\"\n",
+		"nested/.mooth-module.toml": "name = \"rbac\"\n", // 非根下同名文件不跳过
 	} {
 		path := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -91,7 +141,7 @@ func TestTreeHashes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 3 {
-		t.Fatalf("恰 3 键（根下 .mooth-install 跳过）, 实得 %d: %v", len(got), got)
+		t.Fatalf("恰 3 键（根下 .mooth-install.toml 跳过）, 实得 %d: %v", len(got), got)
 	}
 	if _, ok := got["module.go"]; !ok {
 		t.Fatal("缺 module.go 键")
@@ -99,7 +149,7 @@ func TestTreeHashes(t *testing.T) {
 	if _, ok := got["internal/model/thing.go"]; !ok {
 		t.Fatal("缺嵌套斜杠键 internal/model/thing.go")
 	}
-	if _, ok := got["nested/.mooth-module"]; !ok {
+	if _, ok := got["nested/.mooth-module.toml"]; !ok {
 		t.Fatal("嵌套同名文件不应被跳过")
 	}
 }

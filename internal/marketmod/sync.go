@@ -194,7 +194,7 @@ func Sync(opts Options) error {
 	return nil
 }
 
-// CheckAnchors 锚自检：汇总全部 modules/*/.mooth-module 的 requires 对拍
+// CheckAnchors 锚自检：汇总全部模块声明标记的 requires 对拍
 // 市场树自身（无声明模块跳过）。空 = 全过。
 func CheckAnchors(marketRoot string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(marketRoot, "modules"))

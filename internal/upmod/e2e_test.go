@@ -294,7 +294,7 @@ func TestE2EUpgradeRestoreOnBadTarget(t *testing.T) {
 	if !strings.Contains(err.Error(), "已恢复") {
 		t.Fatalf("错误应说明已恢复: %v", err)
 	}
-	// 树与配置恢复（内容一致；.mooth-install 时间戳字段差异在作用域内）
+	// 树与配置恢复（内容一致；基线文件时间戳字段差异在作用域内）
 	e2eAssertScope(t, before, e2eTreeSnapshot(t, app))
 	svc, _ := os.ReadFile(filepath.Join(app, "modules", "rbac", "service.go"))
 	if string(svc) != synthmarket.SvcV1 {
@@ -447,7 +447,7 @@ func TestE2EUpgradeSiblingUntouched(t *testing.T) {
 		t.Fatalf("升级 rbac 失败: %v", err)
 	}
 
-	// 全树 scope 断言：modules/notify/** 任何变化（含 .mooth-install 基线）即红
+	// 全树 scope 断言：modules/notify/** 任何变化（含基线文件）即红
 	e2eAssertScope(t, before, e2eTreeSnapshot(t, app))
 
 	// notify 装时基线逐字节未变（快照已覆盖——显式断言给失败信息点名语义）

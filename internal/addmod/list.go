@@ -1,6 +1,6 @@
 // list.go 市场模块目录发现：读市场仓根索引文件并与 modules/ 树
-// 双向对拍（防索引漂移），逐条目聚合 .mooth-module 的依赖面声明。
-// 索引是目录卡片（人/AI 快速判断）；依赖面唯一权威在 .mooth-module，
+// 双向对拍（防索引漂移），逐条目聚合模块声明的依赖面声明。
+// 索引是目录卡片（人/AI 快速判断）；依赖面唯一权威在模块声明，
 // 索引不复述（复述必漂移）。
 package addmod
 
@@ -24,7 +24,7 @@ type ModuleEntry struct {
 	Version      string   `toml:"version" json:"version"`             // 模块形态版本（出厂件空串=随模板演进）
 	EcodeSegment string   `toml:"ecode_segment" json:"ecode_segment"` // 模块码区间（如 101000-101999；目录展示层，码权威在模块 internal/ecode）
 	Factory      bool     `toml:"factory" json:"factory"`             // 出厂模块（随模板仓演进，非市场安装形态）
-	Requires     []string `toml:"-" json:"requires"`                  // 依赖面（从 .mooth-module 实时聚合，索引不复述）
+	Requires     []string `toml:"-" json:"requires"`                  // 依赖面（从模块声明实时聚合，索引不复述）
 }
 
 // Drift 索引与树的对拍漂移（任一侧非空即红）。
@@ -39,7 +39,7 @@ type indexFileData struct {
 }
 
 // LoadIndex 读市场源目录索引并双向对拍：条目按 name 排序返回；
-// requires 逐条目从 modules/<name>/.mooth-module 聚合（无声明=空，
+// requires 逐条目从 modules/<name>/ 模块声明聚合（无声明=空，
 // 非错误）。缺索引文件报错指路（不静默降级扫树——降级会把漏登记
 // 伪装成正常输出）。
 func LoadIndex(source string) ([]ModuleEntry, Drift, error) {

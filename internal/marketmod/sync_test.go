@@ -14,7 +14,7 @@ const fixtureFeature = "func RegisterAdminRoleCheck"
 
 // buildFixturePair 双仓 fixture：upstream 两提交（c1 基线四文件；c2 新增
 // docs/x.md + 改 main.go），market 镜像 c1 + 市场自有三件（.mooth-market /
-// modules/rbac / .mooth-module 锚声明）。requires 传空串则不带锚声明。
+// modules/rbac / 声明标记锚）。requires 传空串则不带锚声明。
 // 返回 (market, upstream, sha1, sha2)。
 func buildFixturePair(t *testing.T, requires string) (string, string, string, string) {
 	t.Helper()
@@ -57,7 +57,7 @@ func buildFixturePair(t *testing.T, requires string) (string, string, string, st
 		".mooth-market.toml":            fmt.Sprintf("upstream = %q\nbaseline = %q\noverlay = [\n    \"modules/rbac\",\n]\n", upstream, sha1),
 	}
 	if requires != "" {
-		files["modules/rbac/.mooth-module"] = fmt.Sprintf("name = \"rbac\"\nrequires = [\n    %q,\n]\n", requires)
+		files["modules/rbac/.mooth-module.toml"] = fmt.Sprintf("name = \"rbac\"\nrequires = [\n    %q,\n]\n", requires)
 	}
 	writeTree(t, market, files)
 	execGit(t, market, "add", "-A")
@@ -249,7 +249,7 @@ func TestCheckAnchors(t *testing.T) {
 		t.Errorf("锚缺失清单应含该项: %v", missing)
 	}
 
-	// 无 .mooth-module 的模块（account）跳过不报错
+	// 无声明标记的模块（account）跳过不报错
 	market, _, _, _ = buildFixturePair(t, "")
 	missing, err = CheckAnchors(market)
 	if err != nil {
