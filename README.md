@@ -61,6 +61,11 @@ mooth 与 [quick-server-template](https://github.com/gomooth/quick-server-templa
 mooth 每条生成命令执行前对拍——**漂移在第一秒硬报错**并给出重装指令，不再依赖
 人工比对或「生成物必须过守护测试」兜底。`mooth doctor` 随时体检版本配套。
 
+v0.8.2 起，`regen-manifest` 生成的装配清单使用 `global.RegisterModuleRelease`
+（模块释放先于设施关闭的两级语义）；旧版 mooth 重新生成清单会把该行写回
+`RegisterRelease`（编译兼容但语义回退）——模板仓守护测试
+`TestModuleManifestUsesModuleLevelRelease` 红灯即提示升级 mooth。
+
 
 ## 开发
 

@@ -24,12 +24,12 @@ const (
 //
 // 幂等：键已存在跳过该文件（不覆盖手写文案）。归一：读经 Unmarshal、写按键
 // 字典序 + 2 空格缩进 + 末尾换行（手写乱序形态归一到约定，语义不丢）。
-// langs 目录缺失或无 json 文件（无码模块首跑 gen-api）时连带创建三语言骨架
-// （zh-CN/en-US/zh-HK，语言集合与模板仓现状同源）。
+// langs 目录缺失或无 json 文件（无码模块首跑 gen-api）时连带创建两语言
+// 骨架（zh-CN/en-US，模板出厂全集）。
 func insertLangEntries(projectRoot, module string, code int) error {
 	langsDir := filepath.Join(projectRoot, "modules", module, "langs")
 	if _, err := os.Stat(langsDir); err != nil {
-		// 目录缺失：连带创建三语言骨架后继续走插入循环
+		// 目录缺失：连带创建两语言骨架后继续走插入循环
 		if err := scaffoldLangFiles(projectRoot, langsDir, code); err != nil {
 			return err
 		}
@@ -116,11 +116,11 @@ func scaffoldLangFiles(projectRoot, langsDir string, code int) error {
 // langScaffoldSet 词条骨架的语言集合：以 shared/lang/langs/*.json 为机制级
 // 权威（「支持的语言标识以这两处实际文件为准」——仓内扩语言时无码模块的
 // 骨架跟齐，缺语言=该语言下词条静默回退内置文案）；shared 不可达或为空时
-// fallback 三语言（与模板仓现状语言集合同源）。
+// fallback 两语言（模板出厂全集 zh-CN/en-US）。
 func langScaffoldSet(projectRoot string) []string {
 	files, err := filepath.Glob(filepath.Join(projectRoot, "shared", "lang", "langs", "*.json"))
 	if err != nil || len(files) == 0 {
-		return []string{"zh-CN", "en-US", "zh-HK"}
+		return []string{"zh-CN", "en-US"}
 	}
 	langs := make([]string, 0, len(files))
 	for _, f := range files {

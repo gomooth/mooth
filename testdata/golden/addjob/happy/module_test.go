@@ -13,12 +13,12 @@ import (
 )
 
 // TestModuleRegisteredViaManifest 验证清单装配链路：RegisterAll 重复调用
-// 不 panic（会向全局 registry 追加重复登记——真实进程仅调用一次，此处仅
-// 验证装配不炸）、
+// 不 panic（同名任务/消费者登记幂等追加、命令重名 warn 跳过——registry
+// 现语义），
 // Facade 单例就位。
 func TestModuleRegisteredViaManifest(t *testing.T) {
 	modules.RegisterAll()
-	modules.RegisterAll() // 重复登记不 panic（幂等性不成立，语义见上注）
+	modules.RegisterAll() // 重复登记不 panic（幂等语义见上注）
 
 	assert.NotNil(t, demo.Facade)
 }

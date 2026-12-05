@@ -58,6 +58,9 @@ func TestRenderFaceComposition(t *testing.T) {
 		filepath.Join("internal", "filter"),
 		filepath.Join("internal", "ecode"),
 		"langs",
+		// 两语言词条（模板出厂全集 zh-CN/en-US；zh-HK 由使用方按需扩展）
+		filepath.Join("langs", "zh-CN.json"),
+		filepath.Join("langs", "en-US.json"),
 		"README.md",
 		"facade.go",
 		"migrate.go",

@@ -66,7 +66,7 @@ type renderCtx struct {
 	FirstCode    int       // 首个错误码（12001）
 	FirstCodeStr string    // "12001"（langs 键）
 	ModulePath   string    // import 前缀（server-api/modules/demo）
-	Lang         string    // lang.json 渲染时设置（zh-CN / en-US）
+	Lang         string    // lang.json 渲染时设置（zh-CN / en-US；扩语言加 spec 即可，语言发现是动态的）
 	CurFace      *faceInfo // 面模板（face_http/service）渲染时设置
 
 	HasJob      bool

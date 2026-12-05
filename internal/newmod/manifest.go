@@ -61,12 +61,12 @@ import (
 		fmt.Fprintf(&sb, "\t%s.Module,\n", name)
 	}
 	sb.WriteString("}\n\n")
-	sb.WriteString(`// RegisterAll 装配全部模块（Register 接线 + Release 挂链，LIFO 语义与
-// 改造前逐模块自挂完全一致）。
+	sb.WriteString(`// RegisterAll 装配全部模块（Register 接线 + 模块级 Release 挂链：Release
+// 时模块级先于设施级执行——模块收尾可能在 Release 里碰 DB/Redis）。
 func RegisterAll() {
 	for _, m := range all {
 		m.Register()
-		global.RegisterRelease(m.Release)
+		global.RegisterModuleRelease(m.Release)
 	}
 
 	// 平台级命令（shared 横切设施自带）
