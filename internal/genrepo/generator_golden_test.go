@@ -223,3 +223,30 @@ func TestRepogenRequiresModule(t *testing.T) {
 		t.Errorf("模块不存在应报错并点名，实际: %v", err)
 	}
 }
+
+// TestGenRepoNoTablesErrors 零输入表显式报错：无 SQL 输入、SQL 无建表
+// 语句、表名筛选不命中三种零产物形态都不得打印完成返回 nil——假成功
+// 会把零产物包装成完成。
+func TestGenRepoNoTablesErrors(t *testing.T) {
+	const sql = "CREATE TABLE `users` (`id` bigint unsigned NOT NULL AUTO_INCREMENT, PRIMARY KEY (`id`)) COMMENT='用户表';"
+	cases := []struct {
+		name   string
+		config GeneratorConfig
+	}{
+		{"无任何输入", GeneratorConfig{DBName: "platform", OutputDir: t.TempDir()}},
+		{"SQL 无建表语句", GeneratorConfig{DBName: "platform", OutputDir: t.TempDir(), SQLContent: "-- 仅注释\n"}},
+		{"表名筛选不命中", GeneratorConfig{DBName: "platform", OutputDir: t.TempDir(), SQLContent: sql, Tables: []string{"nope"}}},
+	}
+	for _, c := range cases {
+		if err := GenerateRepository(c.config); err == nil {
+			t.Errorf("%s: 无表可生成应显式报错（不得打印完成返回 nil）", c.name)
+		}
+	}
+
+	// 既有报错分支口径保留：指定表名而无 SQL 仍报错指路 SQL 输入
+	//（从数据库获取表结构的功能尚未实现，如实告知）
+	err := GenerateRepository(GeneratorConfig{DBName: "platform", OutputDir: t.TempDir(), Tables: []string{"users"}})
+	if err == nil || !strings.Contains(err.Error(), "SQL") {
+		t.Errorf("指定表名而无 SQL 应报错并指路 SQL 输入: %v", err)
+	}
+}

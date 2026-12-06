@@ -65,7 +65,7 @@ func Check(opts Options) (CheckReport, error) {
 
 	// 纪律闸：检出 pin 基线做内容+模式位对拍
 	if err := Checkout(clone, meta.Baseline); err != nil {
-		return report, fmt.Errorf("检出基线 pin %s 失败（pin 不可达或基线漂移）: %w", shortSHA(meta.Baseline), err)
+		return report, fmt.Errorf("检出基线 pin %s 失败（pin 不可达或基线漂移——上游历史被改写后旧 pin 即检不出；市场侧执行 mooth sync-market 重建基线后重试）: %w", shortSHA(meta.Baseline), err)
 	}
 	pinTracked, err := TrackedFiles(clone)
 	if err != nil {

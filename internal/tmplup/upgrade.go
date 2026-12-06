@@ -178,7 +178,7 @@ func standardUpgrade(repoRoot string, opts Options, origin Origin) error {
 
 	baseDir, baseCleanup, err := ResolveUpstream(opts.Source, origin.SHA)
 	if err != nil {
-		return fmt.Errorf("取装时基线树失败（origin %s）: %w", origin.Ref, err)
+		return fmt.Errorf("取装时基线树失败（origin %s——多为上游历史被改写致旧提交不可达；可用 --source 指向仍含该提交的本地仓逃生）: %w", origin.Ref, err)
 	}
 	defer baseCleanup()
 

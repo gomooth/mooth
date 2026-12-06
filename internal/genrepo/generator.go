@@ -139,6 +139,7 @@ func GenerateRepository(config GeneratorConfig) error {
 	}
 
 	// 如果有解析到的表，生成代码
+	generated := 0
 	if len(parsedTables) > 0 {
 		fmt.Printf("找到 %d 个表\n", len(parsedTables))
 
@@ -152,12 +153,19 @@ func GenerateRepository(config GeneratorConfig) error {
 			if err := gen.Generate(table); err != nil {
 				return fmt.Errorf("生成表 %s 失败: %v", table.Name, err)
 			}
+			generated++
 		}
 	} else if len(config.Tables) > 0 {
-		// TODO: 从数据库获取表结构
+		// 从数据库直接获取表结构的功能尚未实现，当前仅支持 SQL 输入形态
 		fmt.Println("从数据库获取表结构功能待实现")
 		fmt.Println("请使用 -sql 或 -sql-content 参数提供SQL内容")
 		return fmt.Errorf("需要SQL内容来生成代码")
+	}
+
+	// 零产物显式报错：「完成」必须对应真完成了什么——无输入表时打印
+	// 完成返回 nil 属于假成功（零产物被包装成成功）
+	if generated == 0 {
+		return fmt.Errorf("没有可生成的表：请用 -sql 或 -sql-content 提供建表语句（从数据库获取表结构功能待实现，暂不支持免 SQL 生成）；若已指定表名，请核对与建表语句中的表名一致")
 	}
 
 	fmt.Println("✅ 仓库代码生成完成！")

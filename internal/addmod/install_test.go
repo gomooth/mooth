@@ -161,6 +161,52 @@ func TestInstallRollbackOnFailure(t *testing.T) {
 	}
 }
 
+// TestInstallRollbackErrorsSurface 回滚失败上抛：主步骤失败（基线戳记
+// 落盘受阻——源模块基线文件落点被目录占用）且回滚的清单重生成同样失败
+// （目标 modules 混入旧形态模块）时，返回错误须同时携带原错误与回滚失败
+// 信息——吞错会把「树已删、清单仍接线」的编译破坏半装态藏进使用者盲区。
+func TestInstallRollbackErrorsSurface(t *testing.T) {
+	target, source := buildFixture(t)
+	modulesDir := filepath.Join(target, "modules")
+
+	// 源模块基线文件落点为目录：copyTree 原样复制目录形态，装时基线的
+	// 文件写入即失败（主步骤失败注入）
+	if err := os.MkdirAll(filepath.Join(source, "modules", "rbac", BaselineFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 目标 modules 混入旧形态模块：任何清单重生成（含回滚路径）都失败
+	v3 := filepath.Join(modulesDir, "v3mod")
+	if err := os.MkdirAll(v3, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(v3, "module.go"), []byte("package v3mod\n\nfunc Register() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := Install(Options{Name: "rbac", Source: source, ModulesDir: modulesDir, ConfigPath: filepath.Join(target, "storage/config/config.toml")})
+	if err == nil {
+		t.Fatal("预期安装失败")
+	}
+	// 留痕：原错误与回滚错误并轨后的完整形态（诊断辅助）
+	t.Logf("安装失败错误全文:\n%v", err)
+	// 原错误保留
+	if !strings.Contains(err.Error(), "写装时基线失败") {
+		t.Errorf("原错误应保留: %v", err)
+	}
+	// 回滚失败上抛（吞错即半装态不可见）
+	if !strings.Contains(err.Error(), "回滚失败") {
+		t.Errorf("回滚失败应上抛（不得吞错）: %v", err)
+	}
+	// 回滚错误内容可见：旧形态模块应被点名
+	if !strings.Contains(err.Error(), "v3mod") {
+		t.Errorf("回滚错误内容应随错误可见: %v", err)
+	}
+	// 子树删除是回滚第一步，失败上抛不得跳过它
+	if _, serr := os.Stat(filepath.Join(modulesDir, "rbac")); serr == nil {
+		t.Error("失败后子树应回滚不残留")
+	}
+}
+
 // TestAppendConfigSectionPartialWriteRecovery 半写自恢复：写入中途
 // 失败（RLIMIT_FSIZE 注入——文件超过限制即 write 报错）时截断回
 // 原大小，段零残留。

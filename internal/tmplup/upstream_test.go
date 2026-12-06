@@ -104,6 +104,31 @@ func TestResolveUpstreamLocalAtRef(t *testing.T) {
 	}
 }
 
+// TestResolveUpstreamRemoteUnreachableSHADiagnostics 远端源按不可达 sha
+// 检出失败：错误文案须带「上游历史被改写」判定与 --source 指路（基线
+// 断链排障知识固化）。
+func TestResolveUpstreamRemoteUnreachableSHADiagnostics(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", "-A")
+	git(t, repo, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "init")
+
+	unreachable := strings.Repeat("0", 40)
+	_, _, err := ResolveUpstream("file://"+repo, unreachable)
+	if err == nil {
+		t.Fatal("不可达 sha 应报错")
+	}
+	if !strings.Contains(err.Error(), "上游历史被改写") {
+		t.Errorf("错误应含历史改写判定: %v", err)
+	}
+	if !strings.Contains(err.Error(), "--source") {
+		t.Errorf("错误应含 --source 指路: %v", err)
+	}
+}
+
 // TestResolveUpstreamRemoteTag 远端 URL 按 tag 浅克隆（e2e 用 file:// 形态）。
 func TestResolveUpstreamRemoteTag(t *testing.T) {
 	repo := t.TempDir()

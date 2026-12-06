@@ -78,6 +78,33 @@ func TestCheckBehindHead(t *testing.T) {
 	}
 }
 
+// TestCheckUnreachablePinDiagnostics pin 不可达诊断：上游历史改写后旧
+// pin 检出失败，错误文案须带「上游历史被改写」判定与 sync-market 重建
+// 基线修复指引（排障知识固化进工具，而不是留给使用者猜）。
+func TestCheckUnreachablePinDiagnostics(t *testing.T) {
+	market, upstream, _, _ := buildFixturePair(t, "internal/registry/registry.go:"+fixtureFeature)
+
+	// 上游历史改写：orphan 新根 + 删旧分支 + 剪除不可达对象（等价远端
+	// force-push 改写后的克隆形态——旧 pin 对象确实缺失）
+	oldBranch := strings.TrimSpace(execGit(t, upstream, "symbolic-ref", "--short", "HEAD"))
+	execGit(t, upstream, "checkout", "--orphan", "rewritten")
+	execGit(t, upstream, "commit", "-q", "-m", "rewritten root")
+	execGit(t, upstream, "branch", "-D", oldBranch)
+	execGit(t, upstream, "reflog", "expire", "--expire=now", "--all")
+	execGit(t, upstream, "gc", "--prune=now", "--quiet")
+
+	_, err := Check(syncOpts(market, &strings.Builder{}))
+	if err == nil {
+		t.Fatal("pin 不可达应报错")
+	}
+	if !strings.Contains(err.Error(), "上游历史被改写") {
+		t.Errorf("错误应含历史改写判定: %v", err)
+	}
+	if !strings.Contains(err.Error(), "sync-market") {
+		t.Errorf("错误应含 sync-market 重建基线修复指引: %v", err)
+	}
+}
+
 func TestCheckModeDivergence(t *testing.T) {
 	market, _, _, _ := buildFixturePair(t, "internal/registry/registry.go:"+fixtureFeature)
 	if err := Sync(syncOpts(market, &strings.Builder{})); err != nil {

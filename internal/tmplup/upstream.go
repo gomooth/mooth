@@ -34,7 +34,7 @@ func checkoutToTemp(source, ref string) (string, func(), error) {
 	}
 	if out, err := runGit(dir, "checkout", "-q", ref); err != nil {
 		os.RemoveAll(dir)
-		return "", nil, fmt.Errorf("检出 %s 失败: %w\n%s", ref, err, out)
+		return "", nil, fmt.Errorf("检出 %s 失败（本地源不含该提交）: %w\n%s", ref, err, out)
 	}
 	return dir, func() { os.RemoveAll(dir) }, nil
 }
@@ -58,7 +58,7 @@ func cloneToTemp(url, ref string) (string, func(), error) {
 	if ref != "" && !isTagRef(ref) {
 		if out, err := runGit(dir, "checkout", "-q", ref); err != nil {
 			os.RemoveAll(dir)
-			return "", nil, fmt.Errorf("检出 %s 失败: %w\n%s", ref, err, out)
+			return "", nil, fmt.Errorf("检出 %s 失败（远端已无此提交——上游历史被改写后旧 sha 即不可达，可用 --source 指向仍含该提交的本地仓）: %w\n%s", ref, err, out)
 		}
 	}
 	return dir, func() { os.RemoveAll(dir) }, nil

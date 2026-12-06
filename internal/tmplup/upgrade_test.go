@@ -56,6 +56,31 @@ func buildUser(t *testing.T, files map[string]string) string {
 	return dir
 }
 
+// TestUpgradeOriginUnreachableDiagnostics origin 不可达诊断：装时基线
+// sha 在上游已不存在（历史被改写形态），错误文案须带「上游历史被改写」
+// 判定与 --source 本地逃生门修复指引。
+func TestUpgradeOriginUnreachableDiagnostics(t *testing.T) {
+	up := buildUpstream(t, 1)
+	repo := buildUser(t, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"internal/a.go": "package internal\n",
+	})
+	if err := WriteOrigin(repo, Origin{SHA: strings.Repeat("0", 40), Ref: "v0.1.0"}); err != nil {
+		t.Fatal(err)
+	}
+
+	err := Upgrade(repo, Options{Source: up, Tag: "v0.1.0"})
+	if err == nil {
+		t.Fatal("origin 不可达应报错")
+	}
+	if !strings.Contains(err.Error(), "上游历史被改写") {
+		t.Errorf("错误应含历史改写判定: %v", err)
+	}
+	if !strings.Contains(err.Error(), "--source") {
+		t.Errorf("错误应含 --source 逃生门修复指引: %v", err)
+	}
+}
+
 // TestUpgradeModuleGate 模块名非 server-api：硬报错指路。
 func TestUpgradeModuleGate(t *testing.T) {
 	up := buildUpstream(t, 2)

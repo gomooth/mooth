@@ -5,6 +5,7 @@
 package addmod
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -106,23 +107,22 @@ func Install(opts Options) error {
 	if err := copyTree(moduleRoot, dstDir); err != nil {
 		return fmt.Errorf("复制模块子树失败: %w", err)
 	}
-	rollback := func() {
-		_ = os.RemoveAll(dstDir)
-		_ = newmod.RegenManifest(modulesDir)
+	// 回滚错误逐项上抛（与升级链恢复口径一致）：吞错会把「树已删、清单
+	// 仍接线」的编译破坏半装态藏进使用者盲区
+	rollback := func() error {
+		return errors.Join(os.RemoveAll(dstDir), newmod.RegenManifest(modulesDir))
 	}
 
 	// 装时基线戳记（升级链地基：判脏与破坏闸对拍基准；在基线文件随子树
 	// 落盘，失败回滚随子树自含）
 	if err := stampBaseline(opts, srcDir, moduleRoot, dstDir); err != nil {
-		rollback()
-		return fmt.Errorf("写装时基线失败: %w", err)
+		return rollbackJoin(fmt.Errorf("写装时基线失败: %w", err), rollback())
 	}
 
 	// 清单重生成先于配置段追加（段殿后）：任何前置步骤失败时段未写入，
 	// 目标仓零残留；段自身写失败由 appendConfigSection 截断自恢复
 	if err := newmod.RegenManifest(modulesDir); err != nil {
-		rollback()
-		return fmt.Errorf("重生成模块清单失败: %w", err)
+		return rollbackJoin(fmt.Errorf("重生成模块清单失败: %w", err), rollback())
 	}
 
 	configPath := opts.ConfigPath
@@ -130,10 +130,19 @@ func Install(opts Options) error {
 		configPath = filepath.Join("storage", "config", "config.toml")
 	}
 	if err := appendConfigSection(opts.Name, configPath); err != nil {
-		rollback()
-		return fmt.Errorf("追加配置段失败: %w", err)
+		return rollbackJoin(fmt.Errorf("追加配置段失败: %w", err), rollback())
 	}
 	return nil
+}
+
+// rollbackJoin 回滚结果并轨：回滚成功只报原错误；回滚失败与原错误
+// errors.Join 上抛——须显式交代目标仓可能残留半装态（子树删除或清单
+// 重生成受阻），让使用者能手工核对而非留一个静默的编译破坏现场。
+func rollbackJoin(cause, rerr error) error {
+	if rerr == nil {
+		return cause
+	}
+	return errors.Join(cause, fmt.Errorf("回滚失败（目标仓可能残留半装态，请手工核对 modules 下子树与 modules.go 清单）: %w", rerr))
 }
 
 // defaultSectionBlock 模块缺省配置段模板（appendConfigSection 与升级
