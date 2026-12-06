@@ -153,14 +153,20 @@ func configCheck(cfg string) (Status, string) {
 // doctor 不得称已归一接线，结论须与运行时一致）；非 redis
 // 引擎三落点核对——engines.go 注册行 + go.mod 依赖 + config 段，缺口 fail 且
 // 点名（运行时确定红：启动即报错，doctor 把「启动才发现」提前到「上手第一
-// 天」）。单检查项承载双侧语义（Ruling：side 级状态入 detail，项级状态取
+// 天」）。httpsqs 三落点齐备时追加投递语义警示（at-most-once：破坏性读无
+// 备份协议，崩溃窗口丢消息——语义事实非接线缺陷，warn 放行不阻断）。
+// 单检查项承载双侧语义（Ruling：side 级状态入 detail，项级状态取
 // 最坏——JSON 消费者看整体状态足够决策）。
 func enginesCheck(cfg, enginesSrc, goModSrc string) (Status, string) {
 	consumer, _ := readEngineValue(cfg, "consumer")
 	producer, producerFound := readEngineValue(cfg, "producer")
 
+	// httpsqs 投递语义警示（去重：双侧同引擎只输出一行）
+	const httpsqsSemanticsWarn = "httpsqs 引擎投递语义为至多一次，崩溃窗口可能丢消息"
+
 	var parts []string
 	status := StatusOK
+	warnSemantics := false
 	for _, side := range []struct {
 		name      string
 		engine    string // 已归一小写（平台 normalizeEngine 大小写不敏感）
@@ -183,8 +189,17 @@ func enginesCheck(cfg, enginesSrc, goModSrc string) (Status, string) {
 				parts = append(parts, side.name+": "+side.engine+" 未接线——缺 "+strings.Join(gaps, "、"))
 			} else {
 				parts = append(parts, side.name+": "+side.engine+" 三落点齐备")
+				if side.engine == "httpsqs" {
+					warnSemantics = true
+				}
 			}
 		}
+	}
+	if warnSemantics {
+		if status == StatusOK {
+			status = StatusWarn
+		}
+		parts = append(parts, httpsqsSemanticsWarn)
 	}
 	return status, strings.Join(parts, "；")
 }

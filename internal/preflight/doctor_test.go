@@ -169,6 +169,43 @@ func TestDoctorEngineEmptySemantics(t *testing.T) {
 	}
 }
 
+// TestEnginesCheckHttpsqSemanticsWarn httpsqs 投递语义警示：三落点
+// 齐备时接线本身无缺口，但 httpsqs 是破坏性读无备份协议（at-most-once，
+// 崩溃窗口丢消息）——engines 项升 warn 放行并输出警示行（语义事实非接线
+// 缺陷，不阻断 exit 0）；接线有缺口时仍 fail 且不叠加警示行。
+func TestEnginesCheckHttpsqSemanticsWarn(t *testing.T) {
+	enginesSrc := "mqhelper.RegisterEngine(\"httpsqs\", nil)\n"
+	goModSrc := "require github.com/gomooth/mq-httpsqs v0.9.0\n"
+	cfg := "[consumer]\nengine = \"httpsqs\"\n\n[consumer.httpsqs]\naddr = \"http://localhost:1218\"\n"
+	warnLine := "httpsqs 引擎投递语义为至多一次，崩溃窗口可能丢消息"
+
+	t.Run("wired httpsqs warns semantics", func(t *testing.T) {
+		st, detail := enginesCheck(cfg, enginesSrc, goModSrc)
+		if st != StatusWarn {
+			t.Errorf("httpsqs 接线齐备应因投递语义警示为 warn，实际 %s: %s", st, detail)
+		}
+		if !strings.Contains(detail, warnLine) {
+			t.Errorf("detail 应含 httpsqs 投递语义警示行，实际: %s", detail)
+		}
+		if strings.Contains(detail, "未接线") {
+			t.Errorf("三落点齐备不应报接线缺口，实际: %s", detail)
+		}
+	})
+
+	t.Run("wiring gap stays fail without semantics line", func(t *testing.T) {
+		st, detail := enginesCheck(cfg, "mqhelper.RegisterEngine(\"redis\", nil)\n", goModSrc)
+		if st != StatusFail {
+			t.Errorf("缺 engines.go 注册块应 fail，实际 %s: %s", st, detail)
+		}
+		if !strings.Contains(detail, "未接线") || !strings.Contains(detail, "engines.go") {
+			t.Errorf("fail detail 应点名接线缺口，实际: %s", detail)
+		}
+		if strings.Contains(detail, warnLine) {
+			t.Errorf("未接线不应叠加投递语义警示行，实际: %s", detail)
+		}
+	})
+}
+
 // TestDoctorNotQstRoot go.mod module 名不符：repo 项 fail、下游四项 skip
 // （不误报一堆下游红）。
 func TestDoctorNotQstRoot(t *testing.T) {
