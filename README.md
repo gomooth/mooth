@@ -33,6 +33,7 @@ mooth gen-api --help
 
 ### 子命令
 
+- [init](./docs/init.md) - 初始化新项目（克隆官方模板仓：git 重立 + 装自基线 + 配置拷贝 + 编译自检；指定目录或当前目录两形态，`--source` 离线）
 - [new-module](./docs/new-module.md) - 生成新领域模块（整棵子树 + 模块清单）
 - [add-face](./docs/new-module.md) - 给既有模块补面
 - [add-consumer](./docs/module-additions.md) - 给既有模块追加消费者（topic 级，`--engine` 非 redis 时连带启用引擎接线）
