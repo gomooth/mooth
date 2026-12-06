@@ -37,3 +37,6 @@ go.work.sum
 mooth
 mooth-test
 internal/preflight/testdata/mini/mini
+
+# 本地工具工作区（执行台账等草稿，仓级忽略）
+.superpowers

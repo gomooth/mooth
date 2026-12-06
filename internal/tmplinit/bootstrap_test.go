@@ -1,0 +1,116 @@
+package tmplinit
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gomooth/mooth/internal/tmplup"
+)
+
+// cloneFixture 把合成模板仓 v0.1.0 克隆到全新目标目录（init 前半链形态）。
+func cloneFixture(t *testing.T) string {
+	t.Helper()
+	up := buildTemplateRepo(t)
+	target := filepath.Join(t.TempDir(), "app")
+	if err := Clone(target, up, "v0.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+// TestResetGit 剥离 .git 重立：sha 取剥离前 HEAD、新仓零提交、分支 main、文件原样。
+func TestResetGit(t *testing.T) {
+	target := cloneFixture(t)
+	pre := gitHeadOf(t, target)
+
+	sha, err := ResetGit(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sha != pre {
+		t.Fatalf("基线锚应取剥离前 HEAD %s，got %s", pre, sha)
+	}
+	if out := gitOut(t, target, "symbolic-ref", "HEAD"); out != "refs/heads/main" {
+		t.Fatalf("重立后应在 main 分支，got %q", out)
+	}
+	if out, err := runGit(target, "rev-parse", "HEAD"); err == nil {
+		t.Fatalf("重立后不应有提交，got HEAD=%s", strings.TrimSpace(out))
+	}
+	if _, err := os.Stat(filepath.Join(target, ".mooth-layout")); err != nil {
+		t.Fatalf("工作树文件应原样在盘: %v", err)
+	}
+}
+
+// TestSeedBaseline 基线三件：origin 写入、config 拷贝落盘不跟踪、单提交。
+func TestSeedBaseline(t *testing.T) {
+	setGitIdent(t) // 首提身份（实现不注入——真实用户环境语义）
+	target := cloneFixture(t)
+	sha, err := ResetGit(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SeedBaseline(target, sha, "v0.1.0"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. .mooth-origin 写入且可读回
+	o, found, err := tmplup.ReadOrigin(target)
+	if err != nil || !found {
+		t.Fatalf("origin 应写入: found=%v err=%v", found, err)
+	}
+	if o.SHA != sha || o.Ref != "v0.1.0" {
+		t.Fatalf("origin = %+v，期望 {SHA: %s, Ref: v0.1.0}", o, sha)
+	}
+
+	// 2. config.toml：盘上有、与 example 逐字节相等、跟踪面无
+	cfg := filepath.Join(target, "storage", "config", "config.toml")
+	data, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatalf("config.toml 应在盘: %v", err)
+	}
+	example, _ := os.ReadFile(filepath.Join(target, "storage", "config", "config.example.toml"))
+	if string(data) != string(example) {
+		t.Fatal("config.toml 应与 example 逐字节相等")
+	}
+	ls := gitOut(t, target, "ls-files")
+	if strings.Contains(ls, "config.toml") {
+		t.Fatalf("config.toml 不应被跟踪:\n%s", ls)
+	}
+	for _, want := range []string{"config.example.toml", ".mooth-origin"} {
+		if !strings.Contains(ls, want) {
+			t.Fatalf("跟踪面缺 %s:\n%s", want, ls)
+		}
+	}
+
+	// 3. 单提交、文案、工作树干净、零 remote
+	if got := gitOut(t, target, "rev-list", "--count", "HEAD"); got != "1" {
+		t.Fatalf("应单提交，got %s", got)
+	}
+	if got := gitOut(t, target, "log", "--format=%s"); got != "chore: 初始化自 quick-server-template v0.1.0" {
+		t.Fatalf("首提文案: %q", got)
+	}
+	if out := gitOut(t, target, "status", "--porcelain"); out != "" {
+		t.Fatalf("首提后工作树应干净:\n%s", out)
+	}
+	if out := gitOut(t, target, "remote"); out != "" {
+		t.Fatalf("应零 remote，got %q", out)
+	}
+}
+
+// TestSeedBaselineNoExample 模板缺 example → 结构性报错（上游异常）。
+func TestSeedBaselineNoExample(t *testing.T) {
+	target := cloneFixture(t)
+	if err := os.Remove(filepath.Join(target, "storage", "config", "config.example.toml")); err != nil {
+		t.Fatal(err)
+	}
+	sha, err := ResetGit(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = SeedBaseline(target, sha, "v0.1.0")
+	if err == nil || !strings.Contains(err.Error(), "上游异常") {
+		t.Fatalf("缺 example 应报上游异常，got %v", err)
+	}
+}
