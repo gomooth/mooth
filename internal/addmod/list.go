@@ -21,7 +21,7 @@ const indexFile = ".mooth-index.toml"
 type ModuleEntry struct {
 	Name         string   `toml:"name" json:"name"`
 	Description  string   `toml:"description" json:"description"`
-	Version      string   `toml:"version" json:"version"`             // 模块形态版本（出厂件空串=随模板演进）
+	Version      string   `toml:"version" json:"version"`             // 模块形态版本（空串：出厂件=随模板演进，成品件=随仓取整仓 tag）
 	EcodeSegment string   `toml:"ecode_segment" json:"ecode_segment"` // 模块码区间（如 101000-101999；目录展示层，码权威在模块 internal/ecode）
 	Factory      bool     `toml:"factory" json:"factory"`             // 出厂模块（随模板仓演进，非市场安装形态）
 	Requires     []string `toml:"-" json:"requires"`                  // 依赖面（从模块声明实时聚合，索引不复述）

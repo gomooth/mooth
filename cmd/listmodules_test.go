@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"path/filepath"
@@ -57,6 +58,77 @@ func captureOut(t *testing.T, f func()) (stdout, stderr string) {
 	out, _ := io.ReadAll(rOut)
 	errOut, _ := io.ReadAll(rErr)
 	return string(out), string(errOut)
+}
+
+// TestListModulesShowsFactoryTrackingForEmptyVersion 版本字段口径守护：
+// 索引条目 version 空串的成品件，人读输出渲染「（随仓）」——市场仓 tag
+// 供 --version 取版（README 版本语义），模块级无独立版本号，空串直出
+// 会留空版本列（读不出取版口径）；出厂件空串仍渲染「（随模板）」
+// （随模板仓演进，非市场安装形态）；非空版本原样显示。
+func TestListModulesShowsFactoryTrackingForEmptyVersion(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".mooth-index.toml", `[[module]]
+name = "account"
+description = "出厂件（空版本）"
+version = ""
+ecode_segment = "11000-11999"
+factory = true
+
+[[module]]
+name = "notify"
+description = "成品件（非空版本）"
+version = "v1.0.0"
+ecode_segment = "102000-102999"
+factory = false
+
+[[module]]
+name = "rbac"
+description = "成品件（版本字段退役）"
+version = ""
+ecode_segment = "101000-101999"
+factory = false
+`)
+	write("modules/account/.mooth-module", "name = \"account\"\n")
+	write("modules/notify/.mooth-module", "name = \"notify\"\n")
+	write("modules/rbac/.mooth-module", "name = \"rbac\"\n")
+
+	var out, errOut bytes.Buffer
+	if code := runListModules(&out, &errOut, root, "", "", false); code != 0 {
+		t.Fatalf("正常源应退出码 0: %d（stderr: %s）", code, errOut.String())
+	}
+	rendered := out.String()
+
+	findLine := func(name string) string {
+		for _, ln := range strings.Split(rendered, "\n") {
+			if strings.HasPrefix(ln, name) {
+				return ln
+			}
+		}
+		return ""
+	}
+	for _, want := range []struct{ name, label string }{
+		{"rbac", "（随仓）"},
+		{"account", "（随模板）"},
+		{"notify", "v1.0.0"},
+	} {
+		line := findLine(want.name)
+		if line == "" {
+			t.Fatalf("%s 行缺失:\n%s", want.name, rendered)
+		}
+		if !strings.Contains(line, want.label) {
+			t.Errorf("%s 行版本列应显示 %s（现为 %q）:\n%s", want.name, want.label, line, rendered)
+		}
+	}
 }
 
 func TestRunListModulesJSONOutputContract(t *testing.T) {

@@ -98,8 +98,14 @@ func renderListModules(src string, entries []addmod.ModuleEntry, drift addmod.Dr
 	fmt.Fprintf(&sb, "市场模块目录（源: %s）\n", src)
 	for _, m := range entries {
 		version := m.Version
-		if m.Factory {
+		switch {
+		case m.Factory:
+			// 出厂件随模板仓演进（非市场安装形态）
 			version = "（随模板）"
+		case version == "":
+			// 版本字段退役形态：无模块级版本号，取版走市场仓整仓 tag
+			// （--version，README 版本语义）——渲染随仓而非留空列
+			version = "（随仓）"
 		}
 		factory := "否"
 		if m.Factory {
