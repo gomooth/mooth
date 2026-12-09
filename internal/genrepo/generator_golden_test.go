@@ -1,9 +1,13 @@
 package genrepo
 
 import (
+	"flag"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +19,19 @@ import (
 
 	"github.com/gomooth/mooth/internal/genrepo/schema"
 )
+
+// updateGolden 为真时把生成结果写回快照文件（go test -args -update-golden），
+// 否则逐字节比对。
+var updateGolden = flag.Bool("update-golden", false, "把生成结果写回 testdata/golden 下的快照文件")
+
+// goldenDir 生成结果快照目录（绝对路径：用例会切换工作目录）。
+var goldenDir = func() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	return filepath.Join(dir, "testdata", "golden")
+}()
 
 // ensureModule 预建目标模块树（I3 校验要求 modules/<m> 存在）+ migrate.go
 // （A3 登记前置：new-module 产物形态含此文件）。
@@ -234,8 +251,8 @@ func TestRepogenRequiresModule(t *testing.T) {
 }
 
 // TestGenRepoNoTablesErrors 零输入表显式报错：无 SQL 输入、SQL 无建表
-// 语句、表名筛选不命中三种零产物形态都不得打印完成返回 nil——假成功
-// 会把零产物包装成完成。
+// 语句、表名筛选不命中三种零产物形态都不得返回 nil——假成功会把零产物
+// 包装成完成。
 func TestGenRepoNoTablesErrors(t *testing.T) {
 	const sql = "CREATE TABLE `users` (`id` bigint unsigned NOT NULL AUTO_INCREMENT, PRIMARY KEY (`id`)) COMMENT='用户表';"
 	cases := []struct {
@@ -772,5 +789,181 @@ func TestGeneratedEnumIsValid(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("attr 产物的行为验证失败: %v\n%s", err, out)
+	}
+}
+
+// generateCache 生成缓存文件并返回内容（表含过滤字段）。
+func generateCache(t *testing.T) string {
+	t.Helper()
+
+	root := t.TempDir()
+	ensureModule(t, root, "order")
+	t.Chdir(root)
+
+	sql := "CREATE TABLE `tags` (\n  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n  `user_id` bigint unsigned NOT NULL DEFAULT '0' COMMENT '所属用户',\n  `name` varchar(64) NOT NULL DEFAULT '' COMMENT '名称',\n  PRIMARY KEY (`id`),\n  KEY `idx_user_id` (`user_id`)\n) COMMENT='标签表';"
+	config := MultiDBGeneratorConfig{SQLContent: sql, SelectedDB: "platform", SelectedTables: []string{"tags"}, Module: "order", GenerateCache: true}
+	if err := GenerateRepositoryMultiDB(config); err != nil {
+		t.Fatalf("生成失败: %v", err)
+	}
+	src, err := os.ReadFile(filepath.Join(root, "modules", "order", "internal", "cache", "tag.go"))
+	if err != nil {
+		t.Fatalf("读缓存文件失败: %v", err)
+	}
+	return string(src)
+}
+
+// assertGolden 生成结果与快照逐字节一致；-update-golden 时改写快照。
+func assertGolden(t *testing.T, path, got string) {
+	t.Helper()
+
+	if *updateGolden {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("已更新快照 %s", path)
+		return
+	}
+
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读快照失败 %s: %v", path, err)
+	}
+	if string(want) != got {
+		t.Errorf("生成结果与快照不一致: %s\n--- 快照 ---\n%s\n--- 生成 ---\n%s", path, want, got)
+	}
+}
+
+// isDBCacheNew 判断被调用方是否为 dbcache.New[…]。
+func isDBCacheNew(fun ast.Expr) bool {
+	var x ast.Expr
+	switch e := fun.(type) {
+	case *ast.IndexExpr:
+		x = e.X
+	case *ast.IndexListExpr:
+		x = e.X
+	}
+	sel, ok := x.(*ast.SelectorExpr)
+	return ok && types.ExprString(sel.X) == "dbcache" && sel.Sel.Name == "New"
+}
+
+// TestCacheReusesCacher 生成的缓存层按（命名空间，缓存管理器）记住缓存实例：
+// 缓存实例只在 cacherFor 的重建分支里构造，getCacher 取实例经 cacherFor。
+func TestCacheReusesCacher(t *testing.T) {
+	src := generateCache(t)
+
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "cache.go", src, 0)
+	if err != nil {
+		t.Fatalf("生成的缓存文件不是合法的 Go 源码: %v\n%s", err, src)
+	}
+
+	// 逐个方法统计：构造缓存实例的调用数、其中不在任何 if 语句里的调用数、是否调用 cacherFor
+	type usage struct {
+		newCalls       int
+		newOutOfIf     int
+		callsCacherFor bool
+	}
+	usages := map[string]*usage{}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv == nil {
+			continue
+		}
+		u := &usage{}
+		var ifs []*ast.IfStmt
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			switch e := n.(type) {
+			case *ast.IfStmt:
+				ifs = append(ifs, e)
+			case *ast.CallExpr:
+				if isDBCacheNew(e.Fun) {
+					u.newCalls++
+					inIf := false
+					for _, stmt := range ifs {
+						if stmt.Pos() <= e.Pos() && e.End() <= stmt.End() {
+							inIf = true
+						}
+					}
+					if !inIf {
+						u.newOutOfIf++
+					}
+				}
+				if sel, ok := e.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "cacherFor" {
+					u.callsCacherFor = true
+				}
+			}
+			return true
+		})
+		usages[fn.Name.Name] = u
+	}
+
+	var problems []string
+	if cacherFor, ok := usages["cacherFor"]; !ok {
+		problems = append(problems, "生成的缓存文件应有 cacherFor（按命名空间与缓存管理器记住缓存实例）")
+	} else {
+		if cacherFor.newCalls == 0 {
+			problems = append(problems, "cacherFor 应在记忆未命中时构造缓存实例")
+		}
+		if cacherFor.newOutOfIf > 0 {
+			problems = append(problems, "cacherFor 只应在记忆未命中的分支里构造缓存实例")
+		}
+	}
+	for name, u := range usages {
+		if name != "cacherFor" && u.newCalls > 0 {
+			problems = append(problems, fmt.Sprintf("%s 不应构造缓存实例（缓存实例只在 cacherFor 里构造，其余方法取记忆里的实例）", name))
+		}
+	}
+	if getCacher, ok := usages["getCacher"]; !ok || !getCacher.callsCacherFor {
+		problems = append(problems, "getCacher 应经 cacherFor 取缓存实例")
+	}
+	if len(problems) > 0 {
+		t.Errorf("%s\n生成的缓存文件:\n%s", strings.Join(problems, "\n"), src)
+	}
+}
+
+// TestGenerateRepositoryCacheGolden 缓存文件的生成结果与快照逐字节一致。
+func TestGenerateRepositoryCacheGolden(t *testing.T) {
+	assertGolden(t, filepath.Join(goldenDir, "cache.go"), generateCache(t))
+}
+
+// captureStdout 在 fn 执行期间捕获标准输出。
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	saved := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	defer func() { os.Stdout = saved }()
+	fn()
+	_ = w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// TestGenerateRepositoryNoDoneBanner 生成器不打印「生成完成」：完成提示归命令层，
+// 在依赖补齐与收尾自检都通过之后打印一次（生成器与命令层各打印一次时，同一条
+// 命令的输出里会出现两遍）。
+func TestGenerateRepositoryNoDoneBanner(t *testing.T) {
+	root := t.TempDir()
+	ensureModule(t, root, "order")
+	t.Chdir(root)
+
+	const sql = "CREATE TABLE `users` (`id` bigint unsigned NOT NULL AUTO_INCREMENT, PRIMARY KEY (`id`)) COMMENT='用户表';"
+	config := MultiDBGeneratorConfig{SQLContent: sql, SelectedDB: "platform", SelectedTables: []string{"users"}, Module: "order"}
+	out := captureStdout(t, func() {
+		if err := GenerateRepositoryMultiDB(config); err != nil {
+			t.Errorf("GenerateRepositoryMultiDB 失败: %v", err)
+		}
+	})
+	if got := strings.Count(out, "生成完成"); got != 0 {
+		t.Errorf("生成器输出不应含「生成完成」，实际 %d 处:\n%s", got, out)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gomooth/mooth/internal/anchor"
 	"github.com/gomooth/mooth/internal/importfmt"
 	"github.com/gomooth/mooth/internal/newmod"
 )
@@ -16,17 +17,18 @@ import (
 // NewWithHTTPStatus 首参即码——account vars.go 先例；非字面量（变量间接）不匹配）。
 var ecodeNewCodeRe = regexp.MustCompile(`(?:NewWithMessage|NewWithHTTPStatus)\(\s*(\d+)`)
 
-// ecodeNoteAnchor ecode.go 的 NOTE 锚（newmod ecode.go.tmpl 产物自带；
-// 新码插在锚之后——与模块内各注册函数 NOTE 锚同语义）。
+// ecodeNoteAnchor ecode.go 的 NOTE 锚（newmod ecode.go.tmpl 产物自带；模块业务
+// 错误码区的标记——缺失即视为文件结构不明，不自动追加）。
 const ecodeNoteAnchor = "// NOTE: 模块业务错误码"
 
 // appendDomainEcode gen-api ecode 联动之码侧：在模块
-// modules/<m>/internal/ecode/ecode.go 的 NOTE 锚后追加域 NotFound 码，
+// modules/<m>/internal/ecode/ecode.go 追加域 NotFound 码，
 // 返回该码号（langs 词条插入消费）。
 //
 // 码表与幂等扫描覆盖 internal/ecode/*.go 全目录（与 archtest 词条守护同口径
 // ——旁文件加码时码号分配同样看全）；追加只落主文件
-// ecode.go。
+// ecode.go，位置在最后一条字面量错误码声明之后（文件内码号自上而下按分配
+// 顺序递增），主文件没有字面量错误码时落 NOTE 锚块之后。
 //
 // 幂等：目录内任一文件的非注释行含 <title>NotFound 标识符即零改动——同行可提
 // 字面量码号则返回之（覆盖场景重跑安全）；非字面量形态（变量间接等）报错指路，
@@ -100,13 +102,17 @@ func appendDomainEcode(projectRoot, module, title string) (int, error) {
 	}
 	next := maxCode + 1
 
-	// 锚点插入：NOTE 锚后（insertAfterNoteBlock 复用，锚缺失报错指路）
-	block := fmt.Sprintf("\tvar %sNotFound = xcode.NewWithMessage(%d, %q)", title, next, "记录不存在")
-	mounted, ok := insertAfterNoteBlock(orig, block, ecodeNoteAnchor)
-	if !ok {
-		// 报错示例去掉块缩进（\t 是锚后插入的函数体级缩进先例，顶层声明本身无缩进）
+	// 插入位置：主文件最后一条字面量错误码声明之后——文件内码号自上而下按分配
+	// 顺序递增；主文件没有字面量错误码（码都在旁文件）时落 NOTE 锚块之后。
+	// NOTE 锚是模块业务错误码区的标记，缺失即报错指路（不猜文件结构）
+	block := fmt.Sprintf("var %sNotFound = xcode.NewWithMessage(%d, %q)", title, next, "记录不存在")
+	if anchor.LineIndex(strings.Split(orig, "\n"), ecodeNoteAnchor) < 0 {
 		return 0, fmt.Errorf("%s 缺少锚 %q，须手工加码（在锚注释后加 %s，并同步登记模块 langs/ 词条后再重跑）",
-			path, ecodeNoteAnchor, strings.TrimLeft(block, "\t"))
+			path, ecodeNoteAnchor, block)
+	}
+	mounted, ok := insertAfterLastCodeDecl(orig, block)
+	if !ok {
+		mounted, _ = insertAfterNoteBlock(orig, block, ecodeNoteAnchor)
 	}
 
 	// goimports 规范化：改写的可能是用户手改过的既有文件（mount.go 同款正则）
@@ -167,6 +173,42 @@ var %sNotFound = xcode.NewWithMessage(%d, "记录不存在")
 	}
 	fmt.Printf("ecode 骨架已连带创建 %s（%sNotFound %d，段 %dxxx）\n", relativePath(path), title, first, seg)
 	return first, nil
+}
+
+// insertAfterLastCodeDecl 在 src 最后一条字面量错误码声明之后插入 block（新码
+// 落在码表末尾，文件内码号自上而下按分配顺序递增）。声明跨多行时整条跨过：
+// var 块内的条目到收尾括号为止，顶层声明跨过换行续写的行。src 没有字面量
+// 错误码时返回 ok=false。
+func insertAfterLastCodeDecl(src, block string) (string, bool) {
+	lines := strings.Split(src, "\n")
+	last := -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "//") && ecodeNewCodeRe.MatchString(line) {
+			last = i
+		}
+	}
+	if last < 0 {
+		return "", false
+	}
+	at := last + 1
+	if isIndentedLine(lines[last]) {
+		for at < len(lines) && strings.TrimSpace(lines[at]) != ")" {
+			at++
+		}
+		if at < len(lines) {
+			at++
+		}
+	}
+	for at < len(lines) && isIndentedLine(lines[at]) {
+		at++
+	}
+	return strings.Join(insertBlockAt(lines, at, block), "\n"), true
+}
+
+// isIndentedLine 行首为空白（var 块内的条目、换行续写的行）。
+func isIndentedLine(line string) bool {
+	return strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t")
 }
 
 // splitCodeLines 按行拆分，剔除空行与注释行（码表与幂等扫描只认代码行）。

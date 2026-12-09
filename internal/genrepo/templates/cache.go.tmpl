@@ -2,16 +2,18 @@ package cache
 
 import (
 	"context"
+	"sync"
+	"time"
+
+	"github.com/eko/gocache/lib/v4/cache"
+	"github.com/gomooth/framework/dbcache"
+	"github.com/gomooth/framework/dbquery"
+	"github.com/gomooth/xerror"
+
 	"server-api/internal/global"
 	"server-api/modules/{{.Module}}/internal/dao"
 	"server-api/modules/{{.Module}}/internal/filter"
 	"server-api/modules/{{.Module}}/internal/model"
-	"time"
-
-	"github.com/gomooth/framework/dbcache"
-	"github.com/gomooth/framework/dbquery"
-
-	"github.com/gomooth/xerror"
 )
 
 type I{{.StructName}}Cache interface {
@@ -36,11 +38,35 @@ func (s *{{.LowerStructName}}Cache) getCacher() (dbcache.IDBCache[model.{{.Struc
 		return nil, err
 	}
 
-	return dbcache.New[model.{{.StructName}}, filter.{{.StructName}}](
-		s.name,
-		cacheManager,
-		dbcache.WithExpiration(time.Hour),
-	), nil
+	return s.cacherFor(cacheManager), nil
+}
+
+// 缓存实例单槽记忆：构造含反射与链路 tracer 分配，不在请求热路径重复；
+// 缓存管理器启动期装配后进程内恒定，以实例指针判别，命名空间或管理器
+// 变了才重建。同包每张表的缓存文件各有一槽，变量名带表的结构体名前缀。
+var (
+	{{.LowerStructName}}CacherMu      sync.Mutex
+	{{.LowerStructName}}CacherName    string
+	{{.LowerStructName}}CacherManager *cache.Cache[string]
+	{{.LowerStructName}}CacherInst    dbcache.IDBCache[model.{{.StructName}}, filter.{{.StructName}}]
+)
+
+// cacherFor 返回（命名空间，缓存管理器实例）对应的缓存实例：命中记忆则
+// 复用，未记忆或任一要素变化才重建并记忆。
+func (s *{{.LowerStructName}}Cache) cacherFor(manager *cache.Cache[string]) dbcache.IDBCache[model.{{.StructName}}, filter.{{.StructName}}] {
+	{{.LowerStructName}}CacherMu.Lock()
+	defer {{.LowerStructName}}CacherMu.Unlock()
+
+	if {{.LowerStructName}}CacherInst == nil || {{.LowerStructName}}CacherName != s.name || {{.LowerStructName}}CacherManager != manager {
+		{{.LowerStructName}}CacherInst = dbcache.New[model.{{.StructName}}, filter.{{.StructName}}](
+			s.name,
+			manager,
+			dbcache.WithExpiration(time.Hour),
+		)
+		{{.LowerStructName}}CacherName = s.name
+		{{.LowerStructName}}CacherManager = manager
+	}
+	return {{.LowerStructName}}CacherInst
 }
 
 func (s *{{.LowerStructName}}Cache) Paginate(ctx context.Context, opt dbquery.IQuery[filter.{{.StructName}}]) ([]*model.{{.StructName}}, uint, error) {

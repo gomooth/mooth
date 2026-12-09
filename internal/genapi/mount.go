@@ -257,8 +257,8 @@ func appendImportDecl(src, importPath string) string {
 	return strings.TrimRight(src, "\n") + "\n\n" + strings.TrimRight(decl, "\n") + "\n"
 }
 
-// insertAfterNoteBlock 在锚行之后的连续注释/空行块之后插入 block（块前留一空行、
-// 块后与既有代码间留一空行——gofmt 稳定）。锚缺失返回 ok=false。
+// insertAfterNoteBlock 在锚行之后的连续注释/空行块之后插入 block。锚缺失返回
+// ok=false。
 func insertAfterNoteBlock(src, block, anchorPrefix string) (string, bool) {
 	lines := strings.Split(src, "\n")
 	idx := anchor.LineIndex(lines, anchorPrefix)
@@ -274,18 +274,23 @@ func insertAfterNoteBlock(src, block, anchorPrefix string) (string, bool) {
 		}
 		break
 	}
+	return strings.Join(insertBlockAt(lines, i, block), "\n"), true
+}
+
+// insertBlockAt 在 lines[at] 之前插入 block（块前留一空行、块后与紧随的非空行间
+// 留一空行——gofmt 稳定），at 起的行原样后移。
+func insertBlockAt(lines []string, at int, block string) []string {
 	blockLines := strings.Split(strings.TrimRight(block, "\n"), "\n")
 	out := make([]string, 0, len(lines)+len(blockLines)+2)
-	out = append(out, lines[:i]...)
-	if i > 0 && strings.TrimSpace(lines[i-1]) != "" {
+	out = append(out, lines[:at]...)
+	if at > 0 && strings.TrimSpace(lines[at-1]) != "" {
 		out = append(out, "")
 	}
 	out = append(out, blockLines...)
-	if i < len(lines) && strings.TrimSpace(lines[i]) != "" {
+	if at < len(lines) && strings.TrimSpace(lines[at]) != "" {
 		out = append(out, "")
 	}
-	out = append(out, lines[i:]...)
-	return strings.Join(out, "\n"), true
+	return append(out, lines[at:]...)
 }
 
 // removeGroupPlaceholder 删除面壳模板自带的 `_ = <groupVar>` 占位行；两组

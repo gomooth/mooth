@@ -1,11 +1,31 @@
 package genapi
 
 import (
+	"flag"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+// updateGolden 为真时把生成结果写回快照文件（go test -args -update-golden），
+// 否则逐字节比对。
+var updateGolden = flag.Bool("update-golden", false, "把生成结果写回 testdata/golden 下的快照文件")
+
+// goldenDir 生成结果快照目录（绝对路径：用例会切换工作目录）。
+var goldenDir = func() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	return filepath.Join(dir, "testdata", "golden")
+}()
 
 // seedEcodeAndLangs 预建模块联动资产（new-module 产物形态）：internal/ecode/ecode.go
 // 与 langs/{zh-CN,en-US}.json（gen-api 联动的目标文件，GenerateAPI E2E 必备）。
@@ -366,5 +386,193 @@ func TestGenerateAPIRequiresModule(t *testing.T) {
 	err = GenerateAPI(info)
 	if err == nil || !strings.Contains(err.Error(), "ghost") {
 		t.Errorf("模块不存在应报错并点名，实际: %v", err)
+	}
+}
+
+// planController 渲染控制器，返回落盘内容（已格式化，不写盘）。
+func planController(t *testing.T, info APIInfo) string {
+	t.Helper()
+
+	info, err := prepareInfo(info)
+	if err != nil {
+		t.Fatalf("生成参数无效: %v", err)
+	}
+	root := t.TempDir()
+	writeFreshShell(t, root, info.Module, info.FaceDir)
+	t.Chdir(root)
+
+	plans, err := PlanFiles(info)
+	if err != nil {
+		t.Fatalf("PlanFiles 失败: %v", err)
+	}
+	suffix := filepath.Join(info.FaceDir, info.Domain, "controller.go")
+	for _, plan := range plans {
+		if strings.HasSuffix(plan.Path, suffix) {
+			return plan.Content
+		}
+	}
+	t.Fatalf("生成清单里没有控制器 %s: %v", suffix, pathsOf(plans))
+	return ""
+}
+
+// assertGolden 生成结果与快照逐字节一致；-update-golden 时改写快照。
+func assertGolden(t *testing.T, path, got string) {
+	t.Helper()
+
+	if *updateGolden {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("已更新快照 %s", path)
+		return
+	}
+
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读快照失败 %s: %v", path, err)
+	}
+	if string(want) != got {
+		t.Errorf("生成结果与快照不一致: %s\n--- 快照 ---\n%s\n--- 生成 ---\n%s", path, want, got)
+	}
+}
+
+// TestControllerPassesRequestContext 生成的控制器调用服务层时传请求自身的
+// 上下文：对 svc.Service 的每次调用，第一个实参都是 gin 上下文的
+// Request.Context()，没有把 *gin.Context 直接传给服务层的调用。
+func TestControllerPassesRequestContext(t *testing.T) {
+	info := genInfo()
+	src := planController(t, info)
+
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "controller.go", src, 0)
+	if err != nil {
+		t.Fatalf("生成的控制器不是合法的 Go 源码: %v\n%s", err, src)
+	}
+
+	var problems []string
+	calls := 0
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv == nil {
+			continue
+		}
+
+		ginParam := ""
+		for _, field := range fn.Type.Params.List {
+			if types.ExprString(field.Type) == "*gin.Context" {
+				ginParam = field.Names[0].Name
+			}
+		}
+		if ginParam == "" {
+			problems = append(problems, fmt.Sprintf("%s 的形参里没有 *gin.Context", fn.Name.Name))
+			continue
+		}
+
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || types.ExprString(sel.X) != "new(svc.Service)" {
+				return true
+			}
+			calls++
+			where := fset.Position(call.Pos())
+
+			for _, arg := range call.Args {
+				if types.ExprString(arg) == ginParam {
+					problems = append(problems, fmt.Sprintf("%s: 把 *gin.Context 直接传给了服务层: %s", where, types.ExprString(call)))
+				}
+			}
+			got := "（无实参）"
+			if len(call.Args) > 0 {
+				got = types.ExprString(call.Args[0])
+			}
+			if want := ginParam + ".Request.Context()"; got != want {
+				problems = append(problems, fmt.Sprintf("%s: 调用服务层的第一个实参应是 %s，实际是 %s", where, want, got))
+			}
+			return true
+		})
+	}
+	if calls != len(info.Endpoints) {
+		problems = append(problems, fmt.Sprintf("每个端点应各调用服务层一次，共 %d 处，实际 %d 处", len(info.Endpoints), calls))
+	}
+	if len(problems) > 0 {
+		t.Errorf("%s\n生成的控制器:\n%s", strings.Join(problems, "\n"), src)
+	}
+}
+
+// TestGenerateAPIControllerGolden 全端点控制器的生成结果与快照逐字节一致。
+func TestGenerateAPIControllerGolden(t *testing.T) {
+	assertGolden(t, filepath.Join(goldenDir, "controller.go"), planController(t, genInfo()))
+}
+
+// TestGenerateAPIPrintsEndpointsInDeclaredOrder 「支持的端点」的打印顺序是端点
+// 的声明顺序（paginate、create、detail、modify、delete——与模板声明顺序一致），
+// 不随 map 遍历顺序漂移。
+func TestGenerateAPIPrintsEndpointsInDeclaredOrder(t *testing.T) {
+	setupOverwriteProject(t)
+
+	out := captureGenStdout(t, func() {
+		if err := GenerateAPI(genInfo()); err != nil {
+			t.Errorf("GenerateAPI 失败: %v", err)
+		}
+	})
+	if want := "支持的端点: [paginate create detail modify delete]\n"; !strings.Contains(out, want) {
+		t.Errorf("输出应含 %q，实际:\n%s", want, out)
+	}
+
+	read := genInfo()
+	read.Domain = "tag"
+	read.Endpoints = map[string]bool{"paginate": true, "detail": true}
+	out = captureGenStdout(t, func() {
+		if err := GenerateAPI(read); err != nil {
+			t.Errorf("GenerateAPI 失败: %v", err)
+		}
+	})
+	if want := "支持的端点: [paginate detail]\n"; !strings.Contains(out, want) {
+		t.Errorf("输出应含 %q，实际:\n%s", want, out)
+	}
+}
+
+// TestGetEndpointNamesStable 端点名称列表每次生成都按声明顺序给出（map 遍历
+// 顺序每次不同，重复调用取遍历漂移）。
+func TestGetEndpointNamesStable(t *testing.T) {
+	all := map[string]bool{"paginate": true, "create": true, "detail": true, "modify": true, "delete": true}
+	want := []string{"paginate", "create", "detail", "modify", "delete"}
+	for i := 0; i < 50; i++ {
+		if got := getEndpointNames(all); !reflect.DeepEqual(got, want) {
+			t.Fatalf("第 %d 次端点顺序漂移: %v", i+1, got)
+		}
+	}
+	// 未启用的端点不列出
+	partial := map[string]bool{"delete": true, "paginate": true}
+	if got, want := getEndpointNames(partial), []string{"paginate", "delete"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("部分端点顺序 = %v，期望 %v", got, want)
+	}
+	// 声明顺序表之外的端点排在已知端点之后，按名称排序（输出不随 map 遍历漂移）
+	extra := map[string]bool{"zzz": true, "detail": true, "aaa": true}
+	if got, want := getEndpointNames(extra), []string{"detail", "aaa", "zzz"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("表外端点顺序 = %v，期望 %v", got, want)
+	}
+}
+
+// TestGenerateAPINoDoneBanner 生成器不打印「生成完成」：完成提示归命令层，在收尾
+// 自检通过之后打印一次（生成器与命令层各打印一次时，同一条命令的输出里会出现
+// 两遍）。
+func TestGenerateAPINoDoneBanner(t *testing.T) {
+	setupOverwriteProject(t)
+
+	out := captureGenStdout(t, func() {
+		if err := GenerateAPI(genInfo()); err != nil {
+			t.Errorf("GenerateAPI 失败: %v", err)
+		}
+	})
+	if got := strings.Count(out, "生成完成"); got != 0 {
+		t.Errorf("生成器输出不应含「生成完成」，实际 %d 处:\n%s", got, out)
 	}
 }

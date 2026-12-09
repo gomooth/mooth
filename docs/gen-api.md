@@ -140,8 +140,10 @@ bind 后即调 `in.Validate()`；`Validate()` 空实现 `return nil`（无字段
 域产物落盘后自动登记联动资产（产物即教程——用户看到的第一处业务代码
 就是「码 + 词条 + WithXCode」三件套的正确用法）：
 
-- `internal/ecode/ecode.go`：NOTE 锚后追加 `var <Title>NotFound =
-  xcode.NewWithMessage(<next>, "记录不存在")`，码号扫既有字面量码取 max+1
+- `internal/ecode/ecode.go`：追加 `var <Title>NotFound =
+  xcode.NewWithMessage(<next>, "记录不存在")`，码号扫既有字面量码取 max+1；
+  新码落在文件内最后一条错误码声明之后（主文件没有错误码时落 NOTE 锚后），
+  文件内的码号自上而下按分配顺序递增
 - `langs/*.json`：插词条 `<code>: "记录不存在"`（zh-*）/ `"record not found"`
   （其他语言），按键字典序写回、2 空格缩进——**glob 驱动，有几个语言文件写
   几个**（将来加 zh-HK 自动覆盖）

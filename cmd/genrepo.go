@@ -82,20 +82,26 @@ var genRepoCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		// 产物依赖闭环：decimal 列产物引用 shopspring/decimal
-		// 而 go.mod 未依赖时收尾编译必红——生成器只管 import 行，依赖补齐在此
-		if err := ensureProductImports(moduleName); err != nil {
+		if err := finishGenRepo(moduleName); err != nil {
 			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
 		}
-
-		// 收尾编译自检：产物保留不回滚，失败指路
-		if err := finishBuild(); err != nil {
-			fmt.Printf("❌ %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Println("✅ 数据库仓库代码生成完成！")
 	},
+}
+
+// finishGenRepo 生成成功后的收尾：补齐产物依赖（decimal 列产物引用
+// shopspring/decimal，go.mod 未依赖时收尾编译必红——生成器只管 import 行），
+// 跑收尾编译自检（产物保留不回滚），通过后打印一次「生成完成」——完成提示
+// 只在这里打印，生成器不打印。
+func finishGenRepo(module string) error {
+	if err := ensureProductImports(module); err != nil {
+		return err
+	}
+	if err := finishBuild(); err != nil {
+		return err
+	}
+	fmt.Println("✅ 数据库仓库代码生成完成！")
+	return nil
 }
 
 func init() {

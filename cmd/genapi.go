@@ -87,23 +87,31 @@ modules/<m>/internal/service/<face>/<domain>/，路由分组文件落面包。
 			os.Exit(1)
 		}
 
-		if genAPIDryRun {
-			fmt.Println("✅ 预演完成：未写入任何文件")
-			return
-		}
-		// 没有写入任何文件（内容全部相同）就没有可验证的对象，不跑收尾自检
-		if len(report.Written) == 0 {
-			fmt.Println("✅ 生成结果与现有文件一致，未改动任何文件")
-			return
-		}
-
-		// 收尾编译自检：产物保留不回滚，失败指路
-		if err := finishBuild(); err != nil {
+		if err := finishGenAPI(report, genAPIDryRun); err != nil {
 			fmt.Printf("❌ %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Println("✅ API代码生成完成！")
 	},
+}
+
+// finishGenAPI 生成成功后的收尾：预演与没有写入任何文件（内容全部相同）时
+// 没有可验证的对象，各自打印结果即结束；有文件写入时跑收尾编译自检（产物
+// 保留不回滚），通过后打印一次「生成完成」——完成提示只在这里打印，生成器
+// 不打印。
+func finishGenAPI(report genapi.RunReport, dryRun bool) error {
+	if dryRun {
+		fmt.Println("✅ 预演完成：未写入任何文件")
+		return nil
+	}
+	if len(report.Written) == 0 {
+		fmt.Println("✅ 生成结果与现有文件一致，未改动任何文件")
+		return nil
+	}
+	if err := finishBuild(); err != nil {
+		return err
+	}
+	fmt.Println("✅ API代码生成完成！")
+	return nil
 }
 
 func init() {

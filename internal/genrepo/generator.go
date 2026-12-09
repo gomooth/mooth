@@ -171,17 +171,17 @@ func GenerateRepository(config GeneratorConfig) error {
 		return fmt.Errorf("需要SQL内容来生成代码")
 	}
 
-	// 零产物显式报错：「完成」必须对应真完成了什么——无输入表时打印
-	// 完成返回 nil 属于假成功（零产物被包装成成功）
+	// 零产物显式报错：成功必须对应真完成了什么——无输入表时返回 nil
+	// 属于假成功（零产物被包装成成功）
 	if generated == 0 {
 		return fmt.Errorf("没有可生成的表：请用 -sql 或 -sql-content 提供建表语句（从数据库获取表结构功能待实现，暂不支持免 SQL 生成）；若已指定表名，请核对与建表语句中的表名一致")
 	}
 
-	fmt.Println("✅ 仓库代码生成完成！")
 	return nil
 }
 
-// GenerateRepositoryMultiDB 多数据库仓库代码生成
+// GenerateRepositoryMultiDB 多数据库仓库代码生成。生成器只报告过程，完成提示
+// 由调用方在依赖补齐与收尾自检通过后打印。
 func GenerateRepositoryMultiDB(config MultiDBGeneratorConfig) error {
 	// 解析SQL
 	var sqlContent string
@@ -308,7 +308,6 @@ func GenerateRepositoryMultiDB(config MultiDBGeneratorConfig) error {
 		return err
 	}
 
-	fmt.Println("✅ 仓库代码生成完成！")
 	return nil
 }
 

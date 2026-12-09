@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"text/template"
 	"time"
@@ -82,7 +83,8 @@ func GenerateAPI(info APIInfo) error {
 }
 
 // GenerateAPIWithReport GenerateAPI 的带落盘结果版本：调用方据 Written 是否为空
-// 决定收尾动作（没有写入任何文件时没有可验证的对象）。
+// 决定收尾动作（没有写入任何文件时没有可验证的对象），并在收尾自检通过后
+// 自行打印完成提示——生成器只报告过程，不打印完成。
 func GenerateAPIWithReport(info APIInfo) (RunReport, error) {
 	var report RunReport
 	plans, info, err := planFiles(info)
@@ -190,8 +192,6 @@ func GenerateAPIWithReport(info APIInfo) (RunReport, error) {
 	if len(declined) > 0 {
 		return report, unconfirmedFilesError(declined)
 	}
-
-	fmt.Println("✅ API代码生成完成！")
 
 	return report, nil
 }
@@ -557,15 +557,29 @@ func toTitleCase(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// getEndpointNames 获取端点名称列表
+// endpointOrder 端点的声明顺序（各模板按此序声明端点；端点清单的打印同序）。
+var endpointOrder = []string{"paginate", "create", "detail", "modify", "delete"}
+
+// getEndpointNames 已启用的端点名称，按端点声明顺序排列（map 遍历顺序每次
+// 不同，直接遍历会让同一命令的输出逐次漂移）。声明顺序表之外的端点排在最后，
+// 按名称排序。
 func getEndpointNames(endpoints map[string]bool) []string {
-	var names []string
-	for endpoint, enabled := range endpoints {
-		if enabled {
-			names = append(names, endpoint)
+	names := make([]string, 0, len(endpoints))
+	known := make(map[string]bool, len(endpointOrder))
+	for _, name := range endpointOrder {
+		known[name] = true
+		if endpoints[name] {
+			names = append(names, name)
 		}
 	}
-	return names
+	var extra []string
+	for name, enabled := range endpoints {
+		if enabled && !known[name] {
+			extra = append(extra, name)
+		}
+	}
+	sort.Strings(extra)
+	return append(names, extra...)
 }
 
 // relativePath 返回相对于当前工作目录的路径

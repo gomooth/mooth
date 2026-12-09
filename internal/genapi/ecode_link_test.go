@@ -3,6 +3,8 @@ package genapi
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -473,5 +475,138 @@ var DemoOther = xcode.NewWithMessage(13005, "旁文件码")
 	data, rerr := os.ReadFile(filepath.Join(ed, "ecode.go"))
 	if rerr == nil {
 		t.Fatalf("不应写出 ecode.go:\n%s", data)
+	}
+}
+
+// literalCodes 按文件行序提取字面量错误码（码表扫描同款正则）。
+func literalCodes(src string) []int {
+	var codes []int
+	for _, m := range ecodeNewCodeRe.FindAllStringSubmatch(src, -1) {
+		code, _ := strconv.Atoi(m[1]) // 正则已限定为数字，不会失败
+		codes = append(codes, code)
+	}
+	return codes
+}
+
+// readEcodeFile 读取 writeEcodeFile 预写位置的当前内容。
+func readEcodeFile(t *testing.T, dir string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "modules", "demo", "internal", "ecode", "ecode.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// TestEcodeCodesAppendInOrder 同一模块连续生成两个域：错误码文件内的码号自上而下
+// 按分配顺序递增——新码追加在最后一条既有码之后，序号大于所有旧码。
+func TestEcodeCodesAppendInOrder(t *testing.T) {
+	root := setupOverwriteProject(t)
+
+	second := genInfo()
+	second.Domain = "coupon"
+	for _, info := range []APIInfo{genInfo(), second} {
+		if err := GenerateAPI(info); err != nil {
+			t.Fatalf("生成域 %s 失败: %v", info.Domain, err)
+		}
+	}
+
+	src := readProjectFile(t, root, filepath.Join("modules", "order", "internal", "ecode", "ecode.go"))
+	if got, want := literalCodes(src), []int{700001, 700002, 700003}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("错误码应按分配顺序自上而下递增 %v，实际 %v:\n%s", want, got, src)
+	}
+	if i, j := strings.Index(src, "var ProductNotFound"), strings.Index(src, "var CouponNotFound"); i < 0 || j < 0 || i > j {
+		t.Fatalf("先生成的域在前、后生成的域在后:\n%s", src)
+	}
+}
+
+// TestAppendDomainEcodeAfterLastCode 新码的插入位置是主文件最后一条字面量错误码
+// 声明之后，而不是固定在 NOTE 锚块之后：其后另有非错误码声明时仍落在码表内；
+// 多行写法的声明与 var 块整条跨过；NOTE 锚在登记区尾部的手写文件落锚上方。
+func TestAppendDomainEcodeAfterLastCode(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		// positions 按出现先后排列的文本锚，全部命中且依次靠后即通过
+		positions []string
+	}{
+		{
+			name: "其后另有非错误码声明",
+			src: `// Package ecode demo 模块私有错误码。
+package ecode
+
+import "github.com/gomooth/xerror/xcode"
+
+// NOTE: 模块业务错误码
+var DemoInternalError = xcode.NewWithMessage(700001, "demo 模块内部错误")
+
+func help() {}
+`,
+			positions: []string{"var DemoInternalError", "var DemoNotFound = xcode.NewWithMessage(700002", "func help()"},
+		},
+		{
+			name: "多行写法的最后一条声明",
+			src: `// Package ecode demo 模块私有错误码。
+package ecode
+
+import "github.com/gomooth/xerror/xcode"
+
+// NOTE: 模块业务错误码
+var DemoInternalError = xcode.NewWithMessage(700001,
+	"demo 模块内部错误")
+`,
+			positions: []string{`"demo 模块内部错误")`, "var DemoNotFound = xcode.NewWithMessage(700002"},
+		},
+		{
+			name: "var 块内的条目",
+			src: `// Package ecode demo 模块私有错误码。
+package ecode
+
+import "github.com/gomooth/xerror/xcode"
+
+// NOTE: 模块业务错误码
+var (
+	DemoInternalError = xcode.NewWithMessage(700001, "demo 模块内部错误")
+
+	// NOTE: 登记区尾注
+)
+`,
+			positions: []string{"DemoInternalError = xcode.NewWithMessage(700001", "// NOTE: 登记区尾注", ")\n\nvar DemoNotFound = xcode.NewWithMessage(700002"},
+		},
+		{
+			name: "NOTE 锚在登记区尾部",
+			src: `// Package ecode demo 模块私有错误码。
+package ecode
+
+import "github.com/gomooth/xerror/xcode"
+
+var DemoInternalError = xcode.NewWithMessage(700001, "demo 模块内部错误")
+
+// NOTE: 模块业务错误码
+`,
+			positions: []string{"var DemoInternalError", "var DemoNotFound = xcode.NewWithMessage(700002", "// NOTE: 模块业务错误码"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeEcodeFile(t, dir, tc.src)
+
+			if _, err := appendDomainEcode(dir, "demo", "Demo"); err != nil {
+				t.Fatalf("追加失败: %v", err)
+			}
+			got := readEcodeFile(t, dir)
+			prev := ""
+			for _, anchor := range tc.positions {
+				i := strings.Index(got, anchor)
+				if i < 0 {
+					t.Fatalf("产物应含 %q:\n%s", anchor, got)
+				}
+				if prev != "" && i < strings.Index(got, prev) {
+					t.Fatalf("%q 应排在 %q 之后:\n%s", anchor, prev, got)
+				}
+				prev = anchor
+			}
+		})
 	}
 }
