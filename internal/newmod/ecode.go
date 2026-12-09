@@ -20,6 +20,13 @@ var ecodeLineRe = regexp.MustCompile(`(?m)^\s*ecode:\s*((1[1-9]|[2-9][0-9]))xxx\
 // 正则未命中时区分「无声明」与「声明越域」。
 var ecodeLooseLineRe = regexp.MustCompile(`(?m)^\s*ecode:\s*(\d+)xxx\s*$`)
 
+// isMarketSegment 判断宽松回查到的声明段号是否为市场模块号段：三位段号且首位
+// 为 1（声明形如 `ecode: 101xxx`，码 100000-199999）。市场模块经 add-module
+// 装入、号段由市场分配，不占自建号段（11-99）。
+func isMarketSegment(prefix string) bool {
+	return len(prefix) == 3 && prefix[0] == '1'
+}
+
 // minSegment / maxSegment 可分配模块序号范围（模块码 = 序号×1000+序号位，
 // 五位 11001-99999；10 段 10000-10999 为族平台码（shared 语义码与框架
 // 域码）、6 位为市场模块码保留，不参与模块分配）。
@@ -29,9 +36,10 @@ const (
 )
 
 // ScanEcodeRange 扫描 modulesDir 下各模块 README 的 ecode 号段声明，返回下一空段。
-// 不猜：存在无声明（缺 README 或 README 无 11-99 段声明）的模块目录、同段重复声明、
-// 或 11-99 段全部占用时返回 error（提示补 README 或用 --ecode-start 显式指定）。
-// modules 目录不存在视为无声明（与显式段检查语义一致，I2）。
+// 不猜：存在无声明（缺 README，或 README 既无 11-99 段声明、也无市场模块的六位
+// 号段声明）的模块目录、同段重复声明、或 11-99 段全部占用时返回 error（提示补
+// README 或用 --ecode-start 显式指定）。
+// modules 目录不存在视为无声明（与显式段检查语义一致）。
 func ScanEcodeRange(modulesDir string) (int, error) {
 	if _, err := os.Stat(modulesDir); err != nil {
 		return minSegment, nil
@@ -56,6 +64,7 @@ func ScanEcodeRange(modulesDir string) (int, error) {
 // CheckEcodeSegment 校验显式指定的号段未被任何模块声明占用。
 // modules 目录不存在（如渲染全新项目）视为无声明，检查通过。
 // 段域校验先于占用检查——显式入口与自动扫描同一号段纪律。
+// 市场模块的六位号段声明不占自建号段，不影响本检查。
 func CheckEcodeSegment(modulesDir string, seg int) error {
 	if seg < minSegment || seg > maxSegment {
 		return fmt.Errorf("ecode 号段 %dxxx 越可分配区间（11-99；10 段属族平台码）", seg)
@@ -101,7 +110,8 @@ func DeclaredSegmentOwner(modulesDir string, seg int) (string, error) {
 }
 
 // declaredSegments 收集各模块声明的号段：返回占用表、占用者表与缺少声明的
-// 模块名列表。声明重复（同段两模块）视为硬错误（Review Focus #2 号段冲突）。
+// 模块名列表。声明重复（同段两模块）视为硬错误（号段冲突）。市场模块的六位
+// 号段声明不占自建号段，不进占用表与占用者表。
 func declaredSegments(modulesDir string) (map[int]bool, map[int]string, []string, error) {
 	entries, err := os.ReadDir(modulesDir)
 	if err != nil {
@@ -123,10 +133,14 @@ func declaredSegments(modulesDir string) (map[int]bool, map[int]string, []string
 		}
 		m := ecodeLineRe.FindStringSubmatch(string(readme))
 		if m == nil {
-			// 宽松回查：存在 ecode 声明行但段不在可分配区间（如 10xxx
-			// 族平台段、旧一位段）——报「段越域」而非「缺少声明」，
-			// 避免误导用户去补一条本就存在的声明。
+			// 宽松回查：存在 ecode 声明行但不是自建段——市场模块号段合法
+			// 且不占自建段，跳过；其余（如 10xxx 族平台段、旧一位段、
+			// 市场段之外的六位）报「段越域」而非「缺少声明」，避免误导
+			// 用户去补一条本就存在的声明。
 			if loose := ecodeLooseLineRe.FindStringSubmatch(string(readme)); loose != nil {
+				if isMarketSegment(loose[1]) {
+					continue
+				}
 				return nil, nil, nil, fmt.Errorf("模块 %s 声明段 %sxxx 越可分配区间（11-99；10 段属族平台码），请迁移该模块号段或用 --ecode-start 显式指定", name, loose[1])
 			}
 			missing = append(missing, name)

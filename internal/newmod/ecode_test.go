@@ -102,6 +102,78 @@ func TestScanEcodeRangeOutdatedSegment(t *testing.T) {
 	}
 }
 
+// TestScanEcodeRangeIgnoresMarketSegment add-module 装入的市场模块在 README 声明
+// 六位市场号段（如 101xxx）：不占自建号段，扫描照常返回下一空段且不报错。
+// README 与市场模块同形（标题在前、声明在后）。
+func TestScanEcodeRangeIgnoresMarketSegment(t *testing.T) {
+	dir := t.TempDir()
+	writeModule(t, dir, "rbac", "# rbac 模块\n\necode: 101xxx\n\n说明文字。")
+
+	seg, err := ScanEcodeRange(dir)
+	if err != nil {
+		t.Fatalf("市场模块的六位号段声明不应致扫描失败: %v", err)
+	}
+	if seg != 11 {
+		t.Errorf("市场号段不占自建段，下一空段应 11，实际 %d", seg)
+	}
+}
+
+// TestCheckEcodeSegmentWithMarketModule 显式指定号段时，目录下的市场模块声明
+// 同样不构成占用、不致检查失败（显式入口与自动扫描同一号段纪律）。
+func TestCheckEcodeSegmentWithMarketModule(t *testing.T) {
+	dir := t.TempDir()
+	writeModule(t, dir, "rbac", "# rbac 模块\n\necode: 101xxx\n\n说明文字。")
+
+	if err := CheckEcodeSegment(dir, 16); err != nil {
+		t.Errorf("存在市场模块声明时显式指定空段 16 不应报错: %v", err)
+	}
+}
+
+// TestScanEcodeRangeRejectsForeignSixDigit 市场段之外的六位声明（如 999xxx，
+// 首位不是 1）仍按「段越域」报错——放行市场号段不等于放行所有六位声明。
+func TestScanEcodeRangeRejectsForeignSixDigit(t *testing.T) {
+	dir := t.TempDir()
+	writeModule(t, dir, "rbac", "ecode: 999xxx")
+
+	_, err := ScanEcodeRange(dir)
+	if err == nil {
+		t.Fatal("市场段之外的六位声明应报错")
+	}
+	if !strings.Contains(err.Error(), "越可分配区间") {
+		t.Errorf("错误应说明声明越可分配区间，实际: %v", err)
+	}
+}
+
+// TestScanEcodeRangeMarketBounds 市场号段的识别边界：三位段号且首位为 1
+// （码 100000-199999）放行；首位不是 1 的六位、以 1 开头的七位码仍报
+// 「越可分配区间」。
+func TestScanEcodeRangeMarketBounds(t *testing.T) {
+	cases := []struct {
+		decl   string
+		market bool
+	}{
+		{"100xxx", true},   // 市场段下界
+		{"199xxx", true},   // 市场段上界
+		{"200xxx", false},  // 首位不是 1 的六位
+		{"1000xxx", false}, // 以 1 开头的七位码
+	}
+	for _, c := range cases {
+		dir := t.TempDir()
+		writeModule(t, dir, "rbac", "ecode: "+c.decl)
+
+		_, err := ScanEcodeRange(dir)
+		if !c.market {
+			if err == nil || !strings.Contains(err.Error(), "越可分配区间") {
+				t.Errorf("声明 %s 应报越可分配区间，实际: %v", c.decl, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("市场号段声明 %s 不应报错: %v", c.decl, err)
+		}
+	}
+}
+
 // TestScanEcodeRangeMissingREADME 存在无 README 声明的模块目录时必须报错（不猜）：
 // 漏掉它会把已占用段分配给新模块造成号段冲突，所以列出缺失模块名并提示显式
 // --ecode-start 或补 README。
