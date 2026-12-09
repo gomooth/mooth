@@ -1,6 +1,10 @@
 package attr
+{{- if .Enums}}
 
-{{- range .Enums}}
+// 枚举的 IsValid 判断取值是否为已定义的常量。请求体等外部输入里的枚举字段，
+// 请在使用方的 Validate 方法里调用它校验，取值不在常量之内即为非法。
+{{end -}}
+{{range .Enums}}
 // {{.Name}} {{.Comment}}
 type {{.Name}} {{.BaseType}}
 
@@ -31,6 +35,16 @@ func (t {{.Name}}) String() string {
 	{{- end}}
 	default:
 		return "未知"
+	}
+}
+
+// IsValid 判断取值是否为已定义的枚举值
+func (t {{.Name}}) IsValid() bool {
+	switch t {
+	case{{range $index, $value := .Values}}{{if $index}},{{end}} {{$value.Name}}{{end}}:
+		return true
+	default:
+		return false
 	}
 }
 {{- end}}

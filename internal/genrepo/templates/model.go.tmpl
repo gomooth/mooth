@@ -6,13 +6,20 @@ import (
 {{range .ThirdImports}}	"{{.}}"
 {{end}}
 )
+{{- if .TodoNotes}}
+
+// 以下信息未写入模型标签，请逐条确认（处理完后删除对应的行）:
+{{- range .TodoNotes}}
+// {{.}}
+{{- end}}
+{{- end}}
 
 // {{.StructName}} {{.TableComment}}
 type {{.StructName}} struct {
 	ID uint `gorm:"primaryKey"`
 
 	{{range .Fields}}
-	{{.FieldName}} {{.GoType}} `gorm:"column:{{.ColumnName}}"`
+	{{.FieldName}} {{.GoType}} {{.TagLiteral}}{{if .HasDefaultValue}} // 默认值: {{.DefaultValue}}{{end}}
 	{{- end}}
 
 	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`

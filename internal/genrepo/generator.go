@@ -71,6 +71,7 @@ type TemplateData struct {
 	StdImports      []string // std 组（模板两组渲染，A1 分组口径；Imports 保留供 dao/cache 旧模板）
 	ThirdImports    []string // 第三方组
 	Enums           []EnumData
+	TodoNotes       []string // 文件头提示：gorm 标签表达不了或需要使用者决定的事项，每项一行
 }
 
 // FieldData 字段数据
@@ -81,10 +82,18 @@ type FieldData struct {
 	IsPrimaryKey  bool
 	AutoIncrement bool
 	NotNull       bool
-	Default       string
+	DefaultValue  string // 建表语句里的默认值原文（不写入 gorm 标签）
 	Comment       string
 	IsEnum        bool
 	FilterCond    string // filter 零值判断条件（指针 nil / 字符串 len / 数值 0）
+
+	Tag        string // gorm 标签内容（gormTag 生成，不含外层的 gorm:"…"）
+	TagLiteral string // 写进源码的结构体标签字面量（tagLiteral 生成）
+
+	HasDefaultValue bool   // 有需要提示的默认值（显式的 DEFAULT NULL 等于没有默认值）
+	OnUpdate        string // ON UPDATE 子句的取值原文，没有则为空
+	Charset         string // 列级字符集，没有则为空
+	Collation       string // 列级排序规则，没有则为空
 }
 
 // EnumData 枚举数据
@@ -385,6 +394,8 @@ func (g *Generator) prepareTemplateData(table schema.Table) TemplateData {
 		}
 
 		fieldData := g.prepareFieldData(field)
+		fieldData.Tag = gormTag(field, table, modelHasSoftDelete)
+		fieldData.TagLiteral = tagLiteral(fieldData.Tag)
 		data.Fields = append(data.Fields, fieldData)
 
 		// 检查是否应该包含在过滤器中
@@ -416,6 +427,9 @@ func (g *Generator) prepareTemplateData(table schema.Table) TemplateData {
 	enums := g.detectEnums(table)
 
 	data.Enums = enums
+
+	// 文件头提示：表达不了的约束、降级的唯一索引、默认值清单等
+	data.TodoNotes = todoNotes(table, data.Fields)
 
 	// std/第三方两组（A1：model/filter 模板分组渲染，goimports 口径）
 	data.StdImports, data.ThirdImports = splitImports(data.Imports)
@@ -500,10 +514,15 @@ func (g *Generator) prepareFieldData(field schema.Field) FieldData {
 		IsPrimaryKey:  field.IsPrimaryKey,
 		AutoIncrement: field.AutoIncrement,
 		NotNull:       field.NotNull,
-		Default:       field.Default,
+		DefaultValue:  field.Default,
 		Comment:       field.Comment,
 		IsEnum:        isEnum,
 		FilterCond:    filterCond(goType),
+
+		HasDefaultValue: hasDefaultValue(field.Default),
+		OnUpdate:        field.OnUpdate,
+		Charset:         field.Charset,
+		Collation:       field.Collation,
 	}
 }
 
@@ -563,10 +582,15 @@ func (g *Generator) prepareFilterFieldData(field schema.Field) FieldData {
 		IsPrimaryKey:  field.IsPrimaryKey,
 		AutoIncrement: field.AutoIncrement,
 		NotNull:       field.NotNull,
-		Default:       field.Default,
+		DefaultValue:  field.Default,
 		Comment:       field.Comment,
 		IsEnum:        isEnum,
 		FilterCond:    filterCond(goType),
+
+		HasDefaultValue: hasDefaultValue(field.Default),
+		OnUpdate:        field.OnUpdate,
+		Charset:         field.Charset,
+		Collation:       field.Collation,
 	}
 }
 
@@ -1041,13 +1065,16 @@ func (g *Generator) formatGoFile(path string) error {
 
 // isGormStandardField 检查是否为GORM标准字段
 func (g *Generator) isGormStandardField(fieldName string) bool {
-	standardFields := map[string]bool{
-		"id":         true,
-		"created_at": true,
-		"updated_at": true,
-		"deleted_at": true,
+	return isFixedModelColumn(fieldName)
+}
+
+// isFixedModelColumn 判断是否为模型固定输出的列（不来自建表语句的列定义）
+func isFixedModelColumn(columnName string) bool {
+	switch strings.ToLower(columnName) {
+	case "id", "created_at", "updated_at", "deleted_at":
+		return true
 	}
-	return standardFields[strings.ToLower(fieldName)]
+	return false
 }
 
 // shouldIncludeInFilter 判断字段是否应该包含在过滤器中

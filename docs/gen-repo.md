@@ -19,7 +19,7 @@ modules/<m>/internal/
 ├── model/<table>.go     # 实体（显式 ID/CreatedAt/UpdatedAt/DeletedAt，语义 gorm tag）
 ├── dao/<table>.go       # DAO（dbrepo 标准模式，DBName() 连接解析，db 不可用时 panic-fast）
 ├── filter/<table>.go    # 列表过滤器（零值不筛选）
-├── attr/<table>.go      # 枚举类型（tinyint(2) + 注释枚举时生成）
+├── attr/<table>.go      # 枚举类型（ENUM 列，或 tinyint(2) + 注释枚举时生成）
 └── cache/<table>.go     # 缓存（--cache 且表含过滤字段时生成；StringCacheManager）
 ```
 
@@ -59,11 +59,24 @@ mooth gen-repo -m order -d platform -s ./schema.sql -t products --cache
 
 - 显式 `ID/CreatedAt/UpdatedAt/DeletedAt` 四字段（不嵌 `gorm.Model`）
 - 语义化 gorm tag（`not null;default:current_timestamp` 等），驱动可移植
-- `DECIMAL` 列 → `decimal.Decimal`（import `shopspring/decimal`）；`JSON` 列 → `datatypes.JSON`——模板仓已声明这两个依赖；若 go.mod 尚未依赖（如裁剪后），gen-repo 收尾自动 `go get` + `go mod tidy` 补齐（幂等，已含零动作）
+- 建表语句里的列约束写进字段标签：
+  - `NOT NULL` → `not null`（可空列不写）
+  - 字符与二进制类型（`CHAR`/`VARCHAR`/`BINARY`/`VARBINARY`）的长度 → `size:N`；`INT(11)`、`TINYINT(2)` 的括号是显示宽度，不写
+  - `DECIMAL(p,s)` / `NUMERIC(p,s)` → `type:decimal(p,s)` / `type:numeric(p,s)`（p、s 取建表语句原文；两者在 MySQL 里是同一种类型）；其它类型不写 `type`
+  - 列注释 → `comment:<注释>`
+  - 单列索引 → `index`（不写名字）
+  - 组合索引 → 各列写同名的分组标签 `index:idx_<表名>_<列名拼接>`；列顺序与字段声明顺序不同时带 `priority`，以保持建表语句里的列顺序
+  - 列带长度前缀的索引（如 `content(64)`）→ `index:idx_<表名>_<列名>,length:64`，组合索引的 `length` 只写在带前缀的列上。MySQL 按前缀建索引；SQLite 与 PostgreSQL 不支持索引长度前缀，驱动按整列建索引
+- 索引名一律由 gorm 自动命名，不沿用建表语句里的索引名
+- 建表语句里的默认值不写入字段标签：写在字段的行尾注释里（`// 默认值: 0`），并在文件头列出清单（显式的 `DEFAULT NULL` 视为没有默认值）。带上 `default` 标签后，gorm 创建记录时会略过取零值的字段、改由数据库填默认值，业务显式写入的零值会被替换；是否添加 `default` 标签由使用者按字段决定
+- 唯一索引生成为普通索引，文件头注明原因：生成的模型一律带软删字段，软删的行仍留在表里占用唯一键。唯一性由使用者在应用层或迁移里自行保证
+- 外键、CHECK 等标签表达不了的约束，在生成文件的头部列出定义原文
+- gorm 标签没有对应写法的列属性同样列在文件头：列级 `CHARACTER SET` / `COLLATE`、`ON UPDATE …`、`AUTO_INCREMENT`（模型的主键固定为 `id`）
+- `DECIMAL` / `NUMERIC` 列 → `decimal.Decimal`（import `shopspring/decimal`）；`JSON` 列 → `datatypes.JSON`（import `gorm.io/datatypes`）。产物引用 `shopspring/decimal` 而 `go.mod` 尚未依赖时，gen-repo 收尾自动 `go get` + `go mod tidy` 补齐（幂等，已含零动作）；`gorm.io/datatypes` 不会自动补齐，缺这个依赖时收尾编译会失败，按提示手工 `go get gorm.io/datatypes`
 
 ### 过滤字段判定
 
-仅 **`xx_id` 结尾字段与有索引的字段** 进入 filter（零值不筛选）。无任何过滤字段的表（如纯 varchar 配置表）不生成 filter/attr，DAO 也不会引入无用 import——产物保持可编译。
+仅 **`xx_id` 结尾字段与有索引的字段** 进入 filter（零值不筛选）。无任何过滤字段的表（如纯 varchar 配置表）不生成 filter，DAO 也不会引入用不到的 filter 与 dbquery import——产物保持可编译。attr 文件是否生成与过滤字段无关，取决于表里有没有枚举列（见「枚举」）。
 
 ### DAO 构造
 
@@ -72,7 +85,7 @@ mooth gen-repo -m order -d platform -s ./schema.sql -t products --cache
 
 ### 枚举
 
-`tinyint(2)` 字段 + 注释按 `状态: 0-正常, 1-禁用` 格式声明枚举时，自动生成 `attr/<table>.go`（自定义类型 + iota 常量 + `String()`）。
+`ENUM` 列（如 `enum('app','h5')`），或 `tinyint(2)` 字段 + 注释按 `状态: 0-正常, 1-禁用` 格式声明枚举时，自动生成 `attr/<table>.go`（自定义类型 + 常量 + `String()` + `IsValid()`）。常量值取建表语句里的原文。`IsValid()` 判断取值是否为已定义的常量，请求体等外部输入里的枚举字段请在自己的 `Validate()` 里调用它校验。
 
 ## SQL 格式支持
 
@@ -84,7 +97,7 @@ mooth gen-repo -m order -d platform -s ./schema.sql -t products --cache
 
 ### 支持的数据类型
 
-`INT/BIGINT/TINYINT/SMALLINT/MEDIUMINT`、`VARCHAR/CHAR/TEXT`、`DATETIME/TIMESTAMP/DATE/TIME`、`DECIMAL/FLOAT/DOUBLE`、`JSON/ENUM/BOOLEAN`。
+`INT/BIGINT/TINYINT/SMALLINT/MEDIUMINT`、`VARCHAR/CHAR/TEXT`、`DATETIME/TIMESTAMP/DATE/TIME`、`DECIMAL/NUMERIC/FLOAT/DOUBLE`、`JSON/ENUM/BOOLEAN`。
 
 ### 字段名格式
 
