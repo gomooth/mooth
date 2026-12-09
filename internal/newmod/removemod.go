@@ -1,13 +1,17 @@
 package newmod
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/engineenable"
 )
 
 // StripModuleConfigSection 清理配置文件的 [modules.<name>] 段（段边界
@@ -54,13 +58,28 @@ type RemoveOptions struct {
 }
 
 // RemoveModule 模块退役编排：名字校验（validateName 防路径穿越）→ 存在性
-// （ReadDir 精确目录名匹配，防大小写不敏感 FS 上 os.Stat 误判）→ AST 依赖
-// 扫描 → 删除树 → 重生成清单。
+// （ReadDir 精确目录名匹配，防大小写不敏感 FS 上 os.Stat 误判）→ 引擎接线
+// 归属读取 → AST 依赖扫描 → 删除树 → 重生成清单 → 引擎接线处置。
 // 依赖非零：真实执行报错列调用方（先解除引用再退役）；DryRun 只注明
 // 「实际执行将拒绝删除」（预演的职责是展示，不是拦截）。
 // rm 成功而清单重生成失败时如实报半途态并指路 mooth regen-manifest
 // （两命令互为救生索）。
+//
+// 引擎接线处置：该模块登记过使用方的引擎逐个释放归属，归属清空（没有别的
+// 模块在用）的引擎拆除接线（engineenable.Disable）；已接线但没有归属记录的
+// 引擎（手工接线或旧版 mooth 留下）不拆，报告列出与手工步骤。归属只认仓根
+// 的归属文件，不从配置或代码推断。归属文件读不懂，或待拆引擎的接线在
+// engines.go 里定位不到注册块（文件语法非法、标记注释的位置不对）时，在删除
+// 任何东西之前报错——不留「模块已删、接线拆不了」的半成品。拆除到一半失败
+// 的引擎不回滚：报告写出原因与手工步骤，其余引擎照常处理，最后汇总报错。
+// DryRun 只列处置清单。
 func RemoveModule(opts RemoveOptions) error {
+	return removeModule(opts, engineenable.DisableTo)
+}
+
+// removeModule RemoveModule 的实现；disable 是拆除引擎接线的函数，RemoveModule
+// 固定传 engineenable.DisableTo，用例借这个参数注入拆除失败。
+func removeModule(opts RemoveOptions, disable func(out io.Writer, repoRoot, engine string) error) error {
 	if err := validateName(opts.Name); err != nil {
 		return err
 	}
@@ -101,9 +120,23 @@ func RemoveModule(opts RemoveOptions) error {
 		out = os.Stdout
 	}
 
-	// 依赖扫描：rootDir = 模块目录父目录（模板仓根）；modulesDir 显式传 absModules
-	//（支持 ModulesDir 覆盖语义，基名非 modules 亦正确）。
+	// rootDir = 模块目录父目录（模板仓根）
 	rootDir := filepath.Dir(absModules)
+
+	// 引擎接线归属先于一切改动读取：归属文件损坏时报错退出，模块树、清单与
+	// 接线都不动。
+	owners, err := engineenable.LoadOwners(rootDir)
+	if err != nil {
+		return fmt.Errorf("%w（未做任何改动）", err)
+	}
+	owned := owners.EnginesOf(opts.Name)
+	unowned, err := unownedWiredEngines(rootDir, owners)
+	if err != nil {
+		return fmt.Errorf("%w（未做任何改动）", err)
+	}
+
+	// 依赖扫描：modulesDir 显式传 absModules（支持 ModulesDir 覆盖语义，基名非
+	// modules 亦正确）。
 	refs, err := ScanModuleRefs(rootDir, absModules, opts.Name)
 	if err != nil {
 		return fmt.Errorf("依赖扫描失败: %w", err)
@@ -122,6 +155,7 @@ func RemoveModule(opts RemoveOptions) error {
 		} else {
 			fmt.Fprintln(out, "✅ 依赖扫描: 无外围引用, 删除后项目编译不受影响")
 		}
+		describeEnginePlan(out, rootDir, opts.Name, owned, owners, unowned)
 		return nil
 	}
 
@@ -130,13 +164,20 @@ func RemoveModule(opts RemoveOptions) error {
 			opts.Name, len(refs), strings.Join(refs, "\n  "))
 	}
 
+	// 待拆接线的引擎先过拆除前校验：拆除定位不到注册块时报错且不改文件，而它
+	// 排在删除之后——不先校验，报错时模块树已删、归属已释放，接线却原地留下。
+	if err := checkEngineTeardown(rootDir, opts.Name, owned, owners); err != nil {
+		return fmt.Errorf("%w（未做任何改动）", err)
+	}
+
 	if err := os.RemoveAll(moduleDir); err != nil {
 		return fmt.Errorf("删除模块树 %s 失败: %w", moduleDir, err)
 	}
 	fmt.Fprintf(out, "✅ 模块树已删除: %s\n", filepath.ToSlash(moduleDir))
 
 	if err := RegenManifest(modulesDir); err != nil {
-		return fmt.Errorf("模块 %s 树已删除, 但清单重生成失败: %w; 执行 mooth regen-manifest 修复清单", opts.Name, err)
+		return fmt.Errorf("模块 %s 树已删除, 但清单重生成失败: %w; 执行 mooth regen-manifest 修复清单（引擎接线未处理，归属登记 %s 仍含该模块）",
+			opts.Name, err, engineenable.OwnersFile)
 	}
 
 	// 配置段清理（[modules.<name>]——装时追加段的对称退役；幂等；
@@ -145,8 +186,165 @@ func RemoveModule(opts RemoveOptions) error {
 		fmt.Fprintf(out, "⚠️  配置段清理失败: %v\n", err)
 	}
 	fmt.Fprintf(out, "✅ 模块清单已重生成: %s\n", filepath.Join(modulesDir, ManifestFile))
+
+	// 引擎接线处置在删树与清单重生成之后：拆除接线要跑 go mod tidy，清单须已
+	// 不再引用被删的模块。
+	if err := retireEngines(out, rootDir, opts.Name, owned, owners, unowned, disable); err != nil {
+		return err
+	}
 	fmt.Fprintf(out, "🎉 模块 %s 退役完成（ecode 号段随删除自动释放）\n", opts.Name)
 	return nil
+}
+
+// unownedWiredEngines 已接线却没有归属记录的引擎（字母序）：手工接线或旧版
+// mooth 留下的接线。mooth 无从知道还有没有模块在用，模块退役时不自动拆。
+func unownedWiredEngines(rootDir string, owners engineenable.Owners) ([]string, error) {
+	wired, err := engineenable.WiredEngines(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(wired, func(engine string) bool { return len(owners[engine]) > 0 }), nil
+}
+
+// otherOwners 引擎的使用方里除去 module 之外的模块（「仍被谁使用」的说明用）。
+func otherOwners(modules []string, module string) []string {
+	return slices.DeleteFunc(slices.Clone(modules), func(m string) bool { return m == module })
+}
+
+// describeEnginePlan 预演的引擎接线清单：模块登记过的引擎逐个写明退役后的
+// 处置（按 engines.go 的现状：带标记的注册块拆得掉，不带标记的拆不掉，定位
+// 不到注册块的接线异常），另列已接线但没有归属记录、不会自动拆除的引擎。
+func describeEnginePlan(out io.Writer, rootDir, module string, owned []string, owners engineenable.Owners, unowned []string) {
+	if len(owned) == 0 && len(unowned) == 0 {
+		fmt.Fprintf(out, "🔗 引擎接线: 模块 %s 未登记引擎归属，接线不受影响\n", module)
+		return
+	}
+	fmt.Fprintln(out, "🔗 引擎接线:")
+	for _, engine := range owned {
+		if others := otherOwners(owners[engine], module); len(others) > 0 {
+			fmt.Fprintf(out, "  - %s: 仍被模块 %s 使用，接线保留\n", engine, strings.Join(others, "、"))
+			continue
+		}
+		fmt.Fprintf(out, "  - %s: %s\n", engine, describeTeardown(rootDir, engine))
+	}
+	for _, engine := range unowned {
+		fmt.Fprintf(out, "  - %s: 已接线但没有归属记录（手工接线或旧版 mooth 留下），不会自动拆除\n", engine)
+	}
+}
+
+// describeTeardown 退役模块是引擎最后一个使用方时，接线实际会怎么处置
+// （预演清单的一行）。拆除前校验通不过的引擎如实写成接线异常——实际执行
+// 会在删除模块之前报错，不会走到拆除。
+func describeTeardown(rootDir, engine string) string {
+	marked, unmarked, err := engineTeardownState(rootDir, engine)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("接线异常，实际执行会在删除前报错（%v）", err)
+	case marked > 0:
+		return fmt.Sprintf("模块退役后没有模块使用它，将拆除接线（%s 的注册块与 import 行、两份配置文件的引擎段、go mod tidy）",
+			engineenable.EnginesRelPath)
+	case unmarked > 0:
+		return "注册块不带 mooth 标记（手工接线或旧版 mooth 留下），不会自动拆除"
+	default:
+		return "接线已不在（engines.go 没有它的注册块），只清理遗留的配置段与驱动依赖"
+	}
+}
+
+// checkEngineTeardown 拆除引擎接线之前的定位校验，在删除模块之前执行：退役后
+// 无人使用的引擎，拆除时要能在 engines.go 里定位到它的注册块（文件读得到、
+// 语法合法、标记注释下方是该引擎的注册块）。这些情形下拆除报错且不改任何
+// 文件，而拆除排在删除模块树之后——校验前移，不留「模块已删、接线拆不了」
+// 的半成品。
+func checkEngineTeardown(rootDir, module string, owned []string, owners engineenable.Owners) error {
+	for _, engine := range owned {
+		if len(otherOwners(owners[engine], module)) > 0 {
+			continue // 仍有模块使用，接线保留，不拆
+		}
+		if _, _, err := engineTeardownState(rootDir, engine); err != nil {
+			return fmt.Errorf("引擎 %s 的接线异常，未删除模块 %s: %w；修正后重新执行", engine, module, err)
+		}
+	}
+	return nil
+}
+
+// engineTeardownState 引擎接线拆除前的状态：注册块带标记、不带标记各几处
+// （预演清单与删除前校验共用，两处看到的是同一份 engines.go）。engines.go
+// 读不到、语法非法、标记注释的位置不对时报错——这些情形下拆除报错且不改
+// 任何文件。
+func engineTeardownState(rootDir, engine string) (marked, unmarked int, err error) {
+	src, err := readEngines(rootDir)
+	if err != nil {
+		return 0, 0, err
+	}
+	return engineenable.MarkedBlocks(src, engine)
+}
+
+// readEngines 读仓根 engines.go 的源文本；文件不存在按非模板仓根报错，与拆除
+// 接线时的报错口径一致。
+func readEngines(rootDir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(rootDir, engineenable.EnginesRelPath))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("找不到 %s（非模板仓根）", engineenable.EnginesRelPath)
+		}
+		return "", fmt.Errorf("读 %s 失败: %w", engineenable.EnginesRelPath, err)
+	}
+	return string(data), nil
+}
+
+// retireEngines 模块删除后的引擎接线处置（清单见 RemoveModule 注释）：
+// 释放归属，归属清空的引擎拆除接线（disable）并把拆除报告写进 out；没有归属
+// 记录的已接线引擎只报告。归属释放失败不影响模块退役的结果（接线未动，报告
+// 指路手工处理）。接线拆除失败的引擎同样已经释放归属——归属文件里不留已
+// 删除模块的登记——报告写出原因与手工步骤后继续处理其余引擎，最后汇总报错：
+// 此时 engines.go、配置段或依赖可能已被改动，必须让调用方看到。
+func retireEngines(out io.Writer, rootDir, module string, owned []string, owners engineenable.Owners, unowned []string, disable func(io.Writer, string, string) error) error {
+	var (
+		failed []string // 拆除未完成的引擎（处理顺序）
+		causes []error  // 与 failed 一一对应的失败原因
+	)
+	for _, engine := range owned {
+		remaining, err := engineenable.ReleaseOwner(rootDir, engine, module)
+		if err != nil {
+			fmt.Fprintf(out, "⚠️  引擎 %s 的归属释放失败，接线未改动: %v\n", engine, err)
+			printManualTeardown(out, engine, "如已无人使用请手工拆除")
+			continue
+		}
+		if remaining > 0 {
+			fmt.Fprintf(out, "🔗 引擎 %s 接线保留（仍被模块 %s 使用）\n", engine, strings.Join(otherOwners(owners[engine], module), "、"))
+			continue
+		}
+		if err := disable(out, rootDir, engine); err != nil {
+			fmt.Fprintf(out, "⚠️  引擎 %s 的接线拆除未完成: %v\n", engine, err)
+			printManualTeardown(out, engine, "接线可能只拆了一部分，请按下列步骤核对并手工处理")
+			failed = append(failed, engine)
+			causes = append(causes, err)
+		}
+	}
+	for _, engine := range unowned {
+		fmt.Fprintf(out, "⚠️  引擎 %s 已接线但没有归属记录（手工接线或旧版 mooth 留下），未拆除\n", engine)
+		printManualTeardown(out, engine, "如已无人使用请手工拆除")
+	}
+	switch len(failed) {
+	case 0:
+		return nil
+	case 1:
+		return fmt.Errorf("模块 %s 已删除，但引擎 %s 的接线拆除未完成: %w", module, failed[0], causes[0])
+	}
+	// 多个引擎失败时原因逐个带上引擎名，各占一行
+	named := make([]error, len(failed))
+	for i, engine := range failed {
+		named[i] = fmt.Errorf("%s: %w", engine, causes[i])
+	}
+	return fmt.Errorf("模块 %s 已删除，但引擎 %s 的接线拆除未完成:\n%w", module, strings.Join(failed, "、"), errors.Join(named...))
+}
+
+// printManualTeardown 报告里的手工拆除步骤：引导语一行，步骤逐条缩进列出。
+func printManualTeardown(out io.Writer, engine, lead string) {
+	fmt.Fprintf(out, "   %s:\n", lead)
+	for i, step := range engineenable.ManualTeardownSteps(engine) {
+		fmt.Fprintf(out, "   %d. %s\n", i+1, step)
+	}
 }
 
 // treeStats 统计目录树内文件数与总字节数（预演展示用）。

@@ -26,8 +26,9 @@ var addProducerCmd = &cobra.Command{
   mooth add-producer order --topic order.created --engine kafka
 
 引擎合法值: redis(缺省), kafka, httpsqs, rabbitmq（非 redis 引擎自动连带启用模板仓
-接线：go get + engines.go 注册块 + go mod tidy + 配置段）；生产端无 Register 登记
-——引擎选择归 [producer] 配置。
+接线：go get + engines.go 注册块 + go mod tidy + 配置段，并在仓根 .mooth-engines.toml
+登记归属——使用它的模块全部退役后，remove-module 自动拆除接线）；生产端无 Register
+登记——引擎选择归 [producer] 配置。
 topic 只能含小写字母数字与 . _ -（如 demo.events）。
 
 如果没有提供参数，将进入交互式模式询问参数。`,
@@ -59,17 +60,17 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 			}
 		}
 
-		// 廉价校验前移：引擎连带启用会改写模板仓四处，全部参数先经
-		// 校验（生产端无 --kafka-group，传空）——非法引擎名/topic 字符集/模块
+		// 廉价校验前移：引擎连带启用会改写模板仓，全部参数先经校验（生产端无
+		// --kafka-group，传空）——非法引擎名/topic 字符集/模块
 		// 不存在在任何接线写入之前被拒
 		if err := prevalidateAdd(module, addProducerTopic, addProducerEngine, ""); err != nil {
 			fmt.Printf("❌ 参数校验失败: %v\n", err)
 			os.Exit(1)
 		}
 
-		// 引擎连带启用（B7）：引擎先行、模块文件后写——非 redis 引擎先接线模板仓，
-		// 失败即中止（模块侧未动）
-		if err := ensureEngineEnabled(addProducerEngine); err != nil {
+		// 引擎连带启用：引擎先行、模块文件后写——非 redis 引擎先接线模板仓并登记
+		// 本模块的归属，失败即中止（模块侧未动）
+		if err := ensureEngineEnabled(addProducerEngine, module); err != nil {
 			fmt.Printf("❌ 引擎连带启用失败: %v\n", err)
 			os.Exit(1)
 		}

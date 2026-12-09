@@ -29,7 +29,8 @@ var addConsumerCmd = &cobra.Command{
   mooth add-consumer order --topic order.created --engine kafka --kafka-group order-recorder
 
 引擎合法值: redis(缺省), kafka, httpsqs, rabbitmq（非 redis 引擎自动连带启用模板仓
-接线：go get + engines.go 注册块 + go mod tidy + 配置段）；--kafka-group 需
+接线：go get + engines.go 注册块 + go mod tidy + 配置段，并在仓根 .mooth-engines.toml
+登记归属——使用它的模块全部退役后，remove-module 自动拆除接线）；--kafka-group 需
 --engine kafka（名即规则：该参数仅 kafka 有效）。
 topic 只能含小写字母数字与 . _ -（如 demo.events）。
 
@@ -62,8 +63,8 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 			}
 		}
 
-		// 廉价校验前移：引擎连带启用会改写模板仓四处（go get +
-		// engines.go 插块 + tidy + config 追加），全部参数先经校验——非法引擎名/
+		// 廉价校验前移：引擎连带启用会改写模板仓（go get + engines.go 插块 +
+		// tidy + config 追加 + 仓根归属文件），全部参数先经校验——非法引擎名/
 		// topic 字符集/--kafka-group 配非 kafka 引擎/模块不存在在任何接线写入
 		// 之前被拒（含非 qst 根目录时非法引擎名不再误导报「非模板仓根」）
 		if err := prevalidateAdd(module, addConsumerTopic, addConsumerEngine, addConsumerKafkaGroup); err != nil {
@@ -71,9 +72,9 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 			os.Exit(1)
 		}
 
-		// 引擎连带启用（B7）：引擎先行、模块文件后写——非 redis 引擎先接线模板仓，
-		// 失败即中止（模块侧未动）
-		if err := ensureEngineEnabled(addConsumerEngine); err != nil {
+		// 引擎连带启用：引擎先行、模块文件后写——非 redis 引擎先接线模板仓并登记
+		// 本模块的归属，失败即中止（模块侧未动）
+		if err := ensureEngineEnabled(addConsumerEngine, module); err != nil {
 			fmt.Printf("❌ 引擎连带启用失败: %v\n", err)
 			os.Exit(1)
 		}
@@ -203,8 +204,8 @@ func engineSummary(engine string) string {
 }
 
 // prevalidateAdd 廉价参数校验前移（add-consumer/add-producer 共用）：
-// 引擎连带启用（ensureEngineEnabled）会改写模板仓四处（go get + engines.go 插块 +
-// go mod tidy + 两 config 追加），校验必须先行——非法引擎名/topic 字符集/
+// 引擎连带启用（ensureEngineEnabled）会改写模板仓（go get + engines.go 插块 +
+// go mod tidy + 两 config 追加 + 仓根归属文件），校验必须先行——非法引擎名/topic 字符集/
 // --kafka-group 配非 kafka 引擎/模块不存在在任何接线写入之前被拒。校验逻辑
 // 复用而非复制：引擎与 topic 复用 newmod 导出的 ResolveEngine/ValidateTopic
 // （与模块侧生成 AddConsumer/AddProducer 同源同错误口径）；--kafka-group 规则
@@ -230,12 +231,15 @@ func prevalidateAdd(module, topic, engine, kafkaGroup string) error {
 	return nil
 }
 
-// ensureEngineEnabled 引擎连带启用门（B7，add-consumer/add-producer 共用）：引擎
+// ensureEngineEnabled 引擎连带启用门（add-consumer/add-producer 共用）：引擎
 // 非 redis（含交互式补齐值）时先读 cwd 下 engines.go 判断接线态（IsEnabled），
 // 未接线则 Enable(".") 连带启用（go get + engines.go 注册块 + go mod tidy + 配置段）。
+// 两种情况都把模块 module 登记为该引擎接线的使用方（仓根归属文件）：模块退役时
+// 据此拆除无人使用的接线。已接线（别的模块连带启用过，或手工接线）只补登记，
+// 不重复接线。
 // engines.go 读不到（非模板仓根）时 redis 照常放行（前置短路）、非 redis 报错引导
 // 回 qst 仓根执行。引擎先行、模块文件后写：此处失败即中止，模块侧未动。
-func ensureEngineEnabled(engine string) error {
+func ensureEngineEnabled(engine, module string) error {
 	if engine == "" || engine == "redis" {
 		return nil // redis 为缺省引擎，模板已接线
 	}
@@ -245,8 +249,16 @@ func ensureEngineEnabled(engine string) error {
 			engineenable.EnginesRelPath, err)
 	}
 	if engineenable.IsEnabled(string(src), engine) {
-		return nil
+		if err := engineenable.AddOwner(".", engine, module); err != nil {
+			return err
+		}
+	} else {
+		fmt.Printf("🔗 引擎 %s 未接线，连带启用模板仓（go get + engines.go 注册块 + go mod tidy + 配置段）...\n", engine)
+		if err := engineenable.Enable(".", engine, module); err != nil {
+			return err
+		}
 	}
-	fmt.Printf("🔗 引擎 %s 未接线，连带启用模板仓（go get + engines.go 注册块 + go mod tidy + 配置段）...\n", engine)
-	return engineenable.Enable(".", engine)
+	fmt.Printf("📝 引擎 %s 的接线归属已登记到 %s（模块 %s；使用它的模块全部退役后，接线随之拆除）\n",
+		engine, engineenable.OwnersFile, module)
+	return nil
 }

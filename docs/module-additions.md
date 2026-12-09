@@ -43,6 +43,14 @@ topic 常量（已存在复用）、模块根 `Register()` 的 `RegisterConsumer
 需自行修改。参数校验（引擎名 / topic 字符集 / kafka-group 规则 / 模块存在）先于
 接线执行——非法参数不会改写模板仓。
 
+**归属登记**：连带启用与「引擎已接线、只是新模块也要用」两种情况，都会把当前
+模块登记为该引擎接线的使用方——仓根 `.mooth-engines.toml` 记下
+`[<引擎>]` 表下的 `modules = ["<模块>", …]`（已登记不重复），`engines.go` 里写入的
+每个注册块上方带一行 `// mooth:engine <引擎>` 注释。使用某引擎的模块全部退役后，
+[remove-module](./new-module.md#引擎接线) 自动拆除该引擎的接线；仍有模块在用则
+接线保留。手工接线、或旧版 mooth 启用的接线没有归属记录，remove-module 不会
+自动拆，只在报告里列出与手工步骤。
+
 **钉版策略**：上面的「固定版本」取自 mooth 内置的引擎钉版表（kafka、httpsqs、
 rabbitmq 各一个版本），同一版本的 mooth 写入 `go.mod` 的驱动版本恒定。mooth
 发版前把钉版表对齐到各引擎的最新 tag；引擎在两次 mooth 发版之间又发了新版时，

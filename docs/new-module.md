@@ -128,7 +128,7 @@ mooth add-face approval --face admin
 
 ```bash
 mooth remove-module order              # 预演后直接删（推荐先看预演）
-mooth remove-module order --dry-run    # 只打印将执行的删除，零写入
+mooth remove-module order --dry-run    # 只打印将执行的删除与引擎接线的处置，零写入
 ```
 
 退役编排（每步失败即报错退出，绝不静默）：
@@ -136,12 +136,42 @@ mooth remove-module order --dry-run    # 只打印将执行的删除，零写入
 1. **名字校验**：小写字母数字、字母开头（复用 new-module 规则，防路径穿越）
 2. **存在性**：`modules/<name>` 不存在时报错列出现有模块；目录名精确匹配
    （大小写不一致即报不存在——macOS 大小写不敏感 FS 上 `os.Stat` 会误判的场景已防）
-3. **外围依赖扫描**：AST 级解析全仓 .go 文件的 import（字符串/注释不误报；
+3. **引擎接线归属读取**：读仓根 `.mooth-engines.toml`（见下文「引擎接线」）。
+   文件读不懂（不是合法 TOML、含未知键）时报错退出，此时尚未删除任何东西
+4. **外围依赖扫描**：AST 级解析全仓 .go 文件的 import（字符串/注释不误报；
    `modules/modules.go` 清单 import 全部模块是预期状态，不算依赖）。非零则
    **拒绝删除**并列出调用方文件——先解除引用再退役。`--dry-run` 只注明
    「实际执行将拒绝删除」并列依赖，不报错
-4. **删除与重生成**：删 `modules/<name>/` 整树 → 重生成清单。rm 成功而清单
+5. **删除与重生成**：删 `modules/<name>/` 整树 → 重生成清单。rm 成功而清单
    重生成失败时如实报半途态（模块树已删除），修复入口即 `mooth regen-manifest`
+6. **引擎接线处置**：见下文「引擎接线」
+
+### 引擎接线
+
+经 `add-consumer` / `add-producer --engine <引擎>` 连带启用的引擎接线，启用时会在仓根
+`.mooth-engines.toml` 登记「引擎 → 引入它的模块」。模块退役时据此处置：
+
+- 退役模块是某引擎登记的**最后一个**使用方：拆除该引擎的接线，报告逐项写明拆了
+  什么——`internal/server/queuer/engines.go` 里带 `// mooth:engine <引擎>` 标记的
+  消费、生产两个注册块与 import 行、`storage/config/config.example.toml` 与
+  `storage/config/config.toml` 的 `[consumer.<引擎>]`、`[producer.<引擎>]` 段，然后
+  执行 `go mod tidy`（驱动依赖随之移除）
+- 还有别的模块登记使用该引擎：接线保留，报告写明仍被哪些模块使用
+- **待拆除的引擎定位不到注册块时不删模块**：`engines.go` 语法非法，或标记注释的
+  下方不是该引擎的注册块（文件被手改）时，在删除模块之前报错退出，模块树、清单、
+  归属与接线都不动；修正 `engines.go` 后重新执行。拆除进行到一半失败（写文件、
+  `go mod tidy` 失败）时其余引擎照常处理，报告写出失败的引擎与手工步骤，命令以
+  报错结束
+- **没有归属记录的接线不拆**：手工接的、或旧版 mooth 启用的接线不在
+  `.mooth-engines.toml` 里，mooth 无从知道还有没有模块在用，只在报告里列出这些
+  引擎与手工拆除步骤。如需改为自动拆除，把使用它的模块手工登记进
+  `.mooth-engines.toml`（`[<引擎>]` 表下的 `modules` 列表），并给 `engines.go` 里
+  对应的注册块补上一行 `// mooth:engine <引擎>` 注释（紧贴注册块的上一行、独占
+  一行）
+
+`--dry-run` 把上述处置列为清单（将拆除的引擎、保留的引擎、不会自动拆除的接线、
+定位不到注册块的引擎），不改任何文件。归属只认 `.mooth-engines.toml`，不从配置取值或模块代码推断；该文件由
+mooth 独占维护，需随项目入库——归属记录丢失后，对应的接线不会再被自动拆除。
 
 边界语义：
 

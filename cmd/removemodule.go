@@ -15,9 +15,15 @@ var removeModuleCmd = &cobra.Command{
 	Short: "退役领域模块（删树 + 重生成清单）",
 	Long: `删除 modules/<name> 整棵模块子树并重生成装配清单。
 
-编排：名字校验 → 存在性 → 外围依赖扫描（AST 级 import）→ 删除 → 清单重生成。
-依赖非零将拒绝删除并列出调用方（先解除引用再退役）。
+编排：名字校验 → 存在性 → 外围依赖扫描（AST 级 import）→ 删除 → 清单重生成 →
+引擎接线处置。依赖非零将拒绝删除并列出调用方（先解除引用再退役）。
 数据面不碰库：已建表残留，自行 drop；ecode 号段随删除自动释放。
+
+引擎接线处置：经 add-consumer / add-producer --engine 连带启用的引擎接线，启用时
+在仓根 .mooth-engines.toml 登记了使用它的模块。退役模块是某引擎最后一个使用方时，
+拆除该引擎的接线（engines.go 注册块与 import 行、两份配置文件的引擎段、go mod tidy），
+报告写明拆除了什么；仍有模块在用则接线保留。没有归属记录的接线（手工接线或旧版
+mooth 留下）不自动拆，报告列出这些引擎与手工拆除步骤。
 
 示例:
   mooth remove-module order
@@ -68,5 +74,5 @@ func validateRemoveArgs(name string) error {
 
 func init() {
 	removeModuleCmd.Flags().BoolVar(&removeModuleDryRun, "dry-run", false,
-		"预演：只打印将执行的删除，不写入")
+		"预演：只打印将执行的删除与引擎接线的处置清单，不写入")
 }

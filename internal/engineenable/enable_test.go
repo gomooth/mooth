@@ -319,7 +319,7 @@ func TestEnableWritesPinnedVersion(t *testing.T) {
 	dir := writeEnableFixture(t)
 	drv := Drivers["kafka"]
 	var err error
-	captureStdout(t, func() { err = Enable(dir, "kafka") })
+	captureStdout(t, func() { err = Enable(dir, "kafka", "demo") })
 	if err != nil {
 		if networkFailure(err) {
 			t.Skipf("模块代理不可达，跳过: %v", err)
@@ -422,7 +422,8 @@ import (
 
 func failedHandler(ctx context.Context, msg mq.Message, err error) {}
 `
-	enableFixtureConfigToml = "[consumer]\nengine = \"redis\"\n\n[producer]\nengine = \"redis\"\n"
+	// 配置文件夹具与模板一致，以空行结尾（启用再拆除后应回到这一形态）
+	enableFixtureConfigToml = "[consumer]\nengine = \"redis\"\n\n[producer]\nengine = \"redis\"\n\n"
 )
 
 // writeEnableFixture 在临时目录落最小模板仓夹具，返回仓根。
@@ -641,6 +642,12 @@ func TestInsertEngineBlocks(t *testing.T) {
 		}
 		if got := strings.Count(out, "\""+Drivers[engine].Pkg+"\""); got != 1 {
 			t.Errorf("引擎 import 应恰 1 处，实际 %d 处", got)
+		}
+		// 两个注册块各自紧贴标记注释（标记在上、注册块在下）
+		for _, block := range []string{consumeBlocks[engine], produceBlocks[engine]} {
+			if !strings.Contains(out, "// "+engineMarker(engine)+"\n"+block) {
+				t.Errorf("%s 注册块的上一行应是标记注释:\n%s", engine, out)
+			}
 		}
 		// 锚各恰 1 处（块前插入不复制锚）
 		for _, anchor := range []string{anchorConsume, anchorProduce} {
