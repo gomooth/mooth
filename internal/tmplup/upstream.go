@@ -22,7 +22,9 @@ func ResolveUpstream(source, ref string) (dir string, cleanup func(), err error)
 	return cloneToTemp(source, ref)
 }
 
-// checkoutToTemp 从本地仓克隆后检出指定 ref（不动源仓 HEAD）。
+// checkoutToTemp 整仓克隆上游后检出指定 ref（不动源仓 HEAD）。本地路径与
+// 远端 URL 同一形态，克隆带完整历史——按 tag 的浅克隆没有历史，比较提交
+// 先后时用不了。
 func checkoutToTemp(source, ref string) (string, func(), error) {
 	dir, err := os.MkdirTemp("", "mooth-upstream-*")
 	if err != nil {
@@ -30,11 +32,11 @@ func checkoutToTemp(source, ref string) (string, func(), error) {
 	}
 	if out, err := runGitNoC("clone", "-q", source, dir); err != nil {
 		os.RemoveAll(dir)
-		return "", nil, fmt.Errorf("克隆本地源失败: %w\n%s", err, out)
+		return "", nil, fmt.Errorf("克隆上游失败: %w\n%s", err, out)
 	}
 	if out, err := runGit(dir, "checkout", "-q", ref); err != nil {
 		os.RemoveAll(dir)
-		return "", nil, fmt.Errorf("检出 %s 失败（本地源不含该提交）: %w\n%s", ref, err, out)
+		return "", nil, fmt.Errorf("检出 %s 失败（上游不含该提交）: %w\n%s", ref, err, out)
 	}
 	return dir, func() { os.RemoveAll(dir) }, nil
 }
@@ -90,31 +92,62 @@ func isTagRef(ref string) bool {
 	return true
 }
 
-// LatestTag 上游最新 tag（语义版本序取最大，非字典序——v0.10.0 > v0.9.0）
-// 及其 commit sha。零 tag 报错并指路（模板 tag 纪律是升级通道的地基）。
-func LatestTag(source string) (tag, sha string, err error) {
+// remoteTag ls-remote --tags 里一个 tag 的行。
+type remoteTag struct {
+	sha    string // refs/tags/<tag> 行：轻量 tag 即提交 sha，注释 tag 是 tag 对象自身的 sha
+	peeled string // refs/tags/<tag>^{} 行：注释 tag 指向的提交 sha（轻量 tag 没有这一行）
+}
+
+// commit tag 指向的提交 sha。
+func (t remoteTag) commit() string {
+	if t.peeled != "" {
+		return t.peeled
+	}
+	return t.sha
+}
+
+// remoteTags 上游全部 tag（ls-remote --tags）。注释 tag 占两行：tag 对象自身
+// 的 sha 与解引用后的提交 sha（带 ^{} 后缀）；轻量 tag 只有提交 sha 一行。
+func remoteTags(source string) (map[string]remoteTag, error) {
 	out, err := runGitNoC("ls-remote", "--tags", source)
 	if err != nil {
-		return "", "", fmt.Errorf("查上游 tag 失败: %w\n%s（可用 --source 指定本地路径离线升级）", err, out)
+		return nil, fmt.Errorf("查上游 tag 失败: %w\n%s（可用 --source 指定本地路径离线升级）", err, out)
+	}
+	tags := map[string]remoteTag{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 2 || !strings.HasPrefix(fields[1], "refs/tags/") {
+			continue
+		}
+		ref := strings.TrimPrefix(fields[1], "refs/tags/")
+		if name, ok := strings.CutSuffix(ref, "^{}"); ok {
+			t := tags[name]
+			t.peeled = fields[0]
+			tags[name] = t
+			continue
+		}
+		t := tags[ref]
+		t.sha = fields[0]
+		tags[ref] = t
+	}
+	return tags, nil
+}
+
+// LatestTag 上游最新 tag（语义版本序取最大，非字典序——v0.10.0 > v0.9.0）
+// 及其 commit sha（注释 tag 取它指向的提交，不取 tag 对象）。零 tag 报错并
+// 指路（模板 tag 纪律是升级通道的地基）。
+func LatestTag(source string) (tag, sha string, err error) {
+	tags, err := remoteTags(source)
+	if err != nil {
+		return "", "", err
 	}
 	best, bestSha := "", ""
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		if line == "" {
+	for name, t := range tags {
+		if !isTagRef(name) {
 			continue
 		}
-		fields := strings.Split(line, "\t")
-		if len(fields) != 2 {
-			continue
-		}
-		remoteSha, ref := fields[0], strings.TrimPrefix(fields[1], "refs/tags/")
-		if strings.HasSuffix(ref, "^{}") {
-			continue // 解引用行跳过（tag 对象 sha 非提交 sha）
-		}
-		if !isTagRef(ref) {
-			continue
-		}
-		if best == "" || semverGreater(ref, best) {
-			best, bestSha = ref, remoteSha
+		if best == "" || semverGreater(name, best) {
+			best, bestSha = name, t.commit()
 		}
 	}
 	if best == "" {

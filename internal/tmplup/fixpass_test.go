@@ -1,6 +1,7 @@
 package tmplup
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,37 +9,48 @@ import (
 	"testing"
 )
 
-// Fix#1 TestUpgradeMergePreservesUserLines --merge 非冲突三方合并：用户行
-// 与上游行并存（不是 force 式整体覆盖）。
-func TestUpgradeMergePreservesUserLines(t *testing.T) {
-	up := buildUpstream(t, 1)
-	head1 := gitHeadOf(t, up)
-	// 上游改 line3
-	mkTree(t, up, map[string]string{"internal/a.go": "line1\nline2\ntarget3\n"})
+// buildUpstreamFiveLine 上游：在 v0.1.0 之上出一版 v0.1.1（internal/a.go
+// 是五行文档 l1..l5），v0.2.0 把第 4 行改成 upstream。
+func buildUpstreamFiveLine(t *testing.T) (up, head1 string) {
+	t.Helper()
+	up = buildUpstream(t, 1)
+	mkTree(t, up, map[string]string{"internal/a.go": fiveLineDoc("l4")})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "base")
+	git(t, up, "tag", "v0.1.1")
+	head1 = gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{"internal/a.go": fiveLineDoc("upstream")})
 	git(t, up, "add", "-A")
 	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
 	git(t, up, "tag", "v0.2.0")
+	return up, head1
+}
 
+// userFiveLine 使用者版 internal/a.go：只改第 2 行（与上游改的第 4 行隔着
+// 未改的行，三方合并无冲突）。
+const userFiveLine = "l1\nuser\nl3\nl4\nl5\n"
+
+// TestUpgradeMergePreservesUserLines --merge 非冲突三方合并：用户行
+// 与上游行并存（不是 force 式整体覆盖），文件里没有冲突标记。
+func TestUpgradeMergePreservesUserLines(t *testing.T) {
+	up, head1 := buildUpstreamFiveLine(t)
 	repo := buildUser(t, map[string]string{
 		".mooth-layout": "TEMPLATE_LAYOUT_V6",
-		// 用户改 line1（与上游改的 line3 不同行 → 无冲突）
-		"internal/a.go": "user1\nline2\nline3\n",
+		"internal/a.go": userFiveLine,
 	})
-	WriteOrigin(repo, Origin{SHA: head1, Ref: "v0.1.0"})
+	WriteOrigin(repo, Origin{SHA: head1, Ref: "v0.1.1"})
 
 	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Merge: true}); err != nil {
 		t.Fatal(err)
 	}
 	got := readTree(t, repo)["internal/a.go"]
-	if !strings.Contains(got, "user1") {
-		t.Fatalf("--merge 应保留用户行, 实得:\n%s", got)
-	}
-	if !strings.Contains(got, "target3") {
-		t.Fatalf("--merge 应并入上游行, 实得:\n%s", got)
+	if got != "l1\nuser\nl3\nupstream\nl5\n" {
+		t.Fatalf("--merge 应同时保留用户行与上游行、不留冲突标记, 实得:\n%s", got)
 	}
 }
 
-// Fix#1 TestUpgradeMergeConflictLeavesMarkers --merge 冲突：标记留在文件里。
+// TestUpgradeMergeConflictLeavesMarkers --merge 冲突：标记留在文件里，
+// 且以 ErrMergeConflicts 结束（不再是静默的「完成」）。
 func TestUpgradeMergeConflictLeavesMarkers(t *testing.T) {
 	up := buildUpstream(t, 1)
 	head1 := gitHeadOf(t, up)
@@ -53,8 +65,8 @@ func TestUpgradeMergeConflictLeavesMarkers(t *testing.T) {
 	})
 	WriteOrigin(repo, Origin{SHA: head1, Ref: "v0.1.0"})
 
-	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Merge: true}); err != nil {
-		t.Fatal(err)
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Merge: true}); !errors.Is(err, ErrMergeConflicts) {
+		t.Fatalf("--merge 有冲突应返回 ErrMergeConflicts, 实得 %v", err)
 	}
 	got := readTree(t, repo)["internal/a.go"]
 	if !strings.Contains(got, "<<<<<<<") {
@@ -116,21 +128,16 @@ func TestUpgradeStdReceiveModule(t *testing.T) {
 	}
 }
 
-// Fix#4 TestUpgradeMergeVerifyFailRestore --merge+编译自检失败：判脏文件
-// 恢复为用户版本（不消失）。
+// TestUpgradeMergeVerifyFailRestore --merge 干净合并 + 编译自检失败：
+// 判脏文件恢复为用户版本（不消失）。合并结果带冲突时不做编译自检，见
+// TestUpgradeMergeReportsConflicts。
 func TestUpgradeMergeVerifyFailRestore(t *testing.T) {
-	up := buildUpstream(t, 1)
-	head1 := gitHeadOf(t, up)
-	mkTree(t, up, map[string]string{"internal/a.go": "target-only\n"})
-	git(t, up, "add", "-A")
-	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
-	git(t, up, "tag", "v0.2.0")
-
+	up, head1 := buildUpstreamFiveLine(t)
 	repo := buildUser(t, map[string]string{
 		".mooth-layout": "TEMPLATE_LAYOUT_V6",
-		"internal/a.go": "user-version\n",
+		"internal/a.go": userFiveLine,
 	})
-	WriteOrigin(repo, Origin{SHA: head1, Ref: "v0.1.0"})
+	WriteOrigin(repo, Origin{SHA: head1, Ref: "v0.1.1"})
 
 	err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Merge: true, Verify: func() error {
 		return fmt.Errorf("编译失败（模拟）")
@@ -139,7 +146,7 @@ func TestUpgradeMergeVerifyFailRestore(t *testing.T) {
 		t.Fatal("Verify 失败应报错")
 	}
 	got := readTree(t, repo)["internal/a.go"]
-	if got != "user-version\n" {
+	if got != userFiveLine {
 		t.Fatalf("恢复应回到用户版本, 实得 %q", got)
 	}
 }

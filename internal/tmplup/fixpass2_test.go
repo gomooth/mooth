@@ -53,7 +53,7 @@ func TestReportCounts(t *testing.T) {
 	}
 	res := ApplyResult{RegenModules: []string{"keep"}}
 	var sb strings.Builder
-	writeReport(&sb, cls, res, false, false, []string{"q2.go"})
+	writeReport(&sb, cls, res, reportContext{dirty: []string{"q2.go"}})
 	out := sb.String()
 	if !strings.Contains(out, "判脏 1") {
 		t.Fatalf("判脏计数应按翻转清单:\n%s", out)
@@ -63,25 +63,6 @@ func TestReportCounts(t *testing.T) {
 	}
 	if !strings.Contains(out, "跳过") || !strings.Contains(out, "retiredmod") {
 		t.Fatalf("Q4 模块应标注跳过不复活:\n%s", out)
-	}
-}
-
-// Fix#11 TestDryRunReportOnDisk 预演报告也落盘（留痕纪律）。
-func TestDryRunReportOnDisk(t *testing.T) {
-	up := buildUpstream(t, 1)
-	repo := buildUser(t, map[string]string{
-		".mooth-layout": "TEMPLATE_LAYOUT_V6",
-	})
-	if err := Upgrade(repo, Options{Source: up, DryRun: true, Yes: true}); err != nil {
-		t.Fatal(err)
-	}
-	logs, err := os.ReadDir(filepath.Join(repo, "storage", "logs"))
-	if err != nil || len(logs) == 0 {
-		t.Fatalf("预演报告应落盘: %v %v", logs, err)
-	}
-	data, _ := os.ReadFile(filepath.Join(repo, "storage", "logs", logs[0].Name()))
-	if !strings.Contains(string(data), "预演") {
-		t.Fatalf("落盘内容应为预演报告:\n%s", string(data))
 	}
 }
 

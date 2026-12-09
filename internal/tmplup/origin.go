@@ -18,7 +18,8 @@ import (
 const OriginFile = ".mooth-origin"
 
 // Origin 装自版本：SHA 权威（tag 可重打、branch 指针漂移），Ref 为可读
-// 标注（tag 名或 branch=<名> 形态）。
+// 标注（tag 名或 branch=<名> 形态）。SHA 记提交——注释 tag 取它指向的提交，
+// 不取 tag 对象（tag 对象随 tag 重建而变，提交不变）。
 type Origin struct {
 	SHA string
 	Ref string

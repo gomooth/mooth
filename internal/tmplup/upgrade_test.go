@@ -2,6 +2,7 @@ package tmplup
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,15 +58,15 @@ func buildUser(t *testing.T, files map[string]string) string {
 }
 
 // TestUpgradeOriginUnreachableDiagnostics origin 不可达诊断：装时基线
-// sha 在上游已不存在（历史被改写形态），错误文案须带「上游历史被改写」
-// 判定与 --source 本地逃生门修复指引。
+// sha 在上游已不存在（历史被改写形态——旧 tag 也跟着没了），错误文案须带
+// 「上游历史被改写」判定与 --source 本地逃生门修复指引。
 func TestUpgradeOriginUnreachableDiagnostics(t *testing.T) {
 	up := buildUpstream(t, 1)
 	repo := buildUser(t, map[string]string{
 		".mooth-layout": "TEMPLATE_LAYOUT_V6",
 		"internal/a.go": "package internal\n",
 	})
-	if err := WriteOrigin(repo, Origin{SHA: strings.Repeat("0", 40), Ref: "v0.1.0"}); err != nil {
+	if err := WriteOrigin(repo, Origin{SHA: strings.Repeat("0", 40), Ref: "v0.9.9"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -133,6 +134,127 @@ func TestUpgradeDirtyWorktree(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "提交") {
 		t.Fatalf("错误应指引先提交: %v", err)
+	}
+}
+
+// TestUpgradeDirtyWorktreeHintByFlow 工作树闸的出路按流程给：标准流程下
+// 未提交的多是上次升级的变更；首跑自举还没有「上次升级」，未提交的只能
+// 是使用者自己的在途改动。
+func TestUpgradeDirtyWorktreeHintByFlow(t *testing.T) {
+	up := buildUpstream(t, 2)
+	head := gitHeadOf(t, up)
+	files := map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"internal/a.go": "package internal\n",
+	}
+
+	// 标准流程：出路是提交，或放弃上次升级
+	repo := buildUserWithOrigin(t, head, files)
+	os.WriteFile(filepath.Join(repo, "internal/a.go"), []byte("dirty"), 0o644)
+	err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: io.Discard})
+	if err == nil {
+		t.Fatal("脏树应拒绝")
+	}
+	hint := err.Error()
+	if !strings.Contains(hint, "上次升级的变更尚未提交") || !strings.Contains(hint, "git reset --hard HEAD") {
+		t.Fatalf("标准流程的出路应指向提交或放弃上次升级:\n%s", hint)
+	}
+	if strings.Contains(hint, "不要这次升级就恢复到升级前") {
+		t.Fatalf("「不要这次升级就恢复到升级前」读起来像反话:\n%s", hint)
+	}
+	if strings.Contains(hint, "首跑") {
+		t.Fatalf("标准流程的提示不应提首跑:\n%s", hint)
+	}
+
+	// 首跑自举（只报告的形态被同一闸拦下）：出路是提交或暂存自己的改动
+	repo = buildUser(t, files)
+	os.WriteFile(filepath.Join(repo, "internal/a.go"), []byte("dirty"), 0o644)
+	err = Upgrade(repo, Options{Source: up, Out: io.Discard})
+	if err == nil {
+		t.Fatal("脏树应拒绝")
+	}
+	hint = err.Error()
+	if strings.Contains(hint, "上次升级") {
+		t.Fatalf("首跑自举没有「上次升级」，出路不应指向它:\n%s", hint)
+	}
+	if !strings.Contains(hint, "首跑") || !strings.Contains(hint, "git stash -u") {
+		t.Fatalf("首跑自举的出路应是提交或暂存自己的改动（含未跟踪文件）:\n%s", hint)
+	}
+
+	// 这道闸把未跟踪文件也算作脏：不带 -u 的 git stash 暂存不了它们，按提示
+	// 做完工作树还是脏的——出路必须带 -u。
+	repo = buildUser(t, files)
+	mkTree(t, repo, map[string]string{"internal/wip.go": "package internal\n"})
+	err = Upgrade(repo, Options{Source: up, Out: io.Discard})
+	if err == nil {
+		t.Fatal("有未跟踪文件时工作树闸应拦下")
+	}
+	if !strings.Contains(err.Error(), "git stash -u") {
+		t.Fatalf("未跟踪文件也算脏，暂存的出路应带 -u:\n%s", err.Error())
+	}
+}
+
+// TestUpgradeApplyFailRestoreBlockedReportsBackupDir 应用阶段失败且恢复
+// 受阻（同一个文件既写不进、也拷不回）：报出的错误带着备份目录的位置。
+func TestUpgradeApplyFailRestoreBlockedReportsBackupDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 不受文件权限约束，构造不出写失败")
+	}
+	up := buildUpstream(t, 1)
+	head1 := gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{"internal/a.go": "package internal // v2\n"})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
+	git(t, up, "tag", "v0.2.0")
+
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"internal/a.go": "package internal\n",
+	})
+	// 待接收的文件只读：接收写不进去，恢复时备份也拷不回来
+	if err := os.Chmod(filepath.Join(repo, "internal/a.go"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(repo, "internal/a.go"), 0o644) })
+
+	err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: io.Discard})
+	if err == nil {
+		t.Fatal("接收写不进去应报错")
+	}
+	if !strings.Contains(err.Error(), "恢复") {
+		t.Fatalf("恢复受阻应在错误里说明: %v", err)
+	}
+	if !strings.Contains(err.Error(), filepath.Join(repo, backupDirName)) {
+		t.Fatalf("恢复受阻时应报出备份目录的位置: %v", err)
+	}
+}
+
+// TestUpgradeReplayFailRestoresTree 配置回放失败：升级已写入的平台文件
+// 恢复为升级前形态，错误注明已恢复。
+func TestUpgradeReplayFailRestoresTree(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 不受文件权限约束，构造不出写失败")
+	}
+	up, head1 := buildUpstreamWithConfig(t)
+	repo := buildUserWithConfig(t, head1)
+	if err := os.Chmod(filepath.Join(repo, "storage", "config", "config.toml"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(repo, "storage", "config", "config.toml"), 0o644) })
+
+	var report strings.Builder
+	err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: &report})
+	if err == nil {
+		t.Fatal("配置文件写不进去应报错")
+	}
+	if !strings.Contains(err.Error(), "已恢复升级前状态") {
+		t.Fatalf("恢复成功后错误应注明已恢复: %v", err)
+	}
+	if got := readTree(t, repo)["internal/a.go"]; got != "package internal\n" {
+		t.Fatalf("回放失败后已接收的文件应恢复, 实得 %q", got)
+	}
+	if !strings.Contains(report.String(), filepath.Join(repo, backupDirName)) {
+		t.Fatalf("备份目录保留下来时报告应提示它的位置:\n%s", report.String())
 	}
 }
 
@@ -217,6 +339,18 @@ func TestUpgradeStdDirtyDefault(t *testing.T) {
 	}
 	if got := readTree(t, repo)["internal/a.go"]; got != "package internal // user\n" {
 		t.Fatalf("判脏默认跳过，使用者改动保留: %q", got)
+	}
+	// 落盘报告与终端报告的判脏数一致
+	logs, _ := filepath.Glob(filepath.Join(repo, "storage", "logs", "upgrade-template-*.log"))
+	if len(logs) != 1 {
+		t.Fatalf("应恰有一份落盘报告: %v", logs)
+	}
+	data, _ := os.ReadFile(logs[0])
+	if !strings.Contains(report.String(), "/ 判脏 1 /") || !strings.Contains(string(data), "/ 判脏 1 /") {
+		t.Fatalf("终端与落盘报告的判脏数应一致:\n终端:\n%s落盘:\n%s", report.String(), data)
+	}
+	if strings.Contains(string(data), "/ 保留 1") {
+		t.Fatalf("判脏文件不应在落盘报告里被计入保留:\n%s", data)
 	}
 }
 
@@ -372,4 +506,517 @@ func (m *module) Release(ctx context.Context) error { return nil }
 
 var Module fwmod.IModule = &module{}
 `
+}
+
+// worktreeFiles 工作树文件清单（路径 → 内容），不含 .git/ 内部文件——git 自身
+// 可能顺手刷新索引，不属于升级写盘。
+func worktreeFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if rel == ".git" {
+			return filepath.SkipDir
+		}
+		if info.IsDir() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		out[filepath.ToSlash(rel)] = string(data)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestMergeFileReturnsConflictCount 三方都改且行重叠：返回的冲突数大于 0，
+// 冲突标记写进本地文件；改在不同行时冲突数为 0。
+func TestMergeFileReturnsConflictCount(t *testing.T) {
+	base := "intro\nbase\nusage\n"
+	repo := buildUser(t, map[string]string{
+		"docs/guide.md": "intro\nlocal\nusage\n",
+	})
+	baseDir, targetDir := t.TempDir(), t.TempDir()
+	mkTree(t, baseDir, map[string]string{"docs/guide.md": base})
+
+	// 行重叠（中间没有共同的行隔开）→ 冲突
+	mkTree(t, targetDir, map[string]string{"docs/guide.md": "intro\nupstream\nusage\n"})
+	conflicts, err := mergeFile(repo, baseDir, targetDir, "docs/guide.md")
+	if err != nil {
+		t.Fatalf("冲突不是失败: %v", err)
+	}
+	if conflicts <= 0 {
+		t.Fatalf("行重叠应返回大于 0 的冲突数, 实得 %d", conflicts)
+	}
+	if got := readTree(t, repo)["docs/guide.md"]; !strings.Contains(got, "<<<<<<<") {
+		t.Fatalf("冲突标记应留在本地文件, 实得:\n%s", got)
+	}
+
+	// 改在不同行 → 干净合并，冲突数 0
+	mkTree(t, repo, map[string]string{"docs/guide.md": "local\nbase\nusage\n"})
+	mkTree(t, targetDir, map[string]string{"docs/guide.md": "intro\nbase\nupstream\n"})
+	conflicts, err = mergeFile(repo, baseDir, targetDir, "docs/guide.md")
+	if err != nil {
+		t.Fatalf("干净合并不应报错: %v", err)
+	}
+	if conflicts != 0 {
+		t.Fatalf("干净合并的冲突数应为 0, 实得 %d", conflicts)
+	}
+	if got := readTree(t, repo)["docs/guide.md"]; got != "local\nbase\nupstream\n" {
+		t.Fatalf("干净合并应两边都保留, 实得 %q", got)
+	}
+}
+
+// TestUpgradeDryRunWritesNoFile 预演零写盘：仓内（不含 .git 内部文件）没有
+// 任何新增或改动的文件，报告文件也不落盘。
+func TestUpgradeDryRunWritesNoFile(t *testing.T) {
+	up := buildUpstream(t, 1)
+	head1 := gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{"internal/a.go": "package internal // v2\n"})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
+	git(t, up, "tag", "v0.2.0")
+
+	repo := buildUser(t, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"internal/a.go": "package internal // user\n",
+	})
+	WriteOrigin(repo, Origin{SHA: head1, Ref: "v0.1.0"})
+	before := worktreeFiles(t, repo)
+
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", DryRun: true, Out: &report}); err != nil {
+		t.Fatal(err)
+	}
+	after := worktreeFiles(t, repo)
+	for p, c := range after {
+		if old, ok := before[p]; !ok {
+			t.Fatalf("预演不应新增文件, 多出 %s（内容 %q）", p, c)
+		} else if old != c {
+			t.Fatalf("预演不应改动文件, %s 被改写", p)
+		}
+	}
+	for p := range before {
+		if _, ok := after[p]; !ok {
+			t.Fatalf("预演不应删除文件, 少了 %s", p)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(repo, "storage", "logs")); !os.IsNotExist(err) {
+		t.Fatalf("预演不应写报告文件: %v", err)
+	}
+	if !strings.Contains(report.String(), "（预演完成，未写盘）") {
+		t.Fatalf("预演应给出完成提示:\n%s", report.String())
+	}
+}
+
+// TestUpgradeDryRunOnDirtyTreeGivesHint 工作树有未提交改动（此处是未提交的
+// 删除——升级做了删除传播之后未提交就重跑的形态）时预演：给出与执行形态
+// 相同的提示，不透出读跟踪文件的原始错误。
+func TestUpgradeDryRunOnDirtyTreeGivesHint(t *testing.T) {
+	up := buildUpstream(t, 2)
+	repo := buildUser(t, map[string]string{
+		".mooth-layout":   "TEMPLATE_LAYOUT_V6",
+		"internal/a.go":   "package internal\n",
+		"internal/old.go": "package internal\n",
+	})
+	WriteOrigin(repo, Origin{SHA: gitHeadOf(t, up), Ref: "v0.1.0"})
+	// 未提交的删除：文件已不在磁盘上，仍在 git 索引里
+	os.Remove(filepath.Join(repo, "internal/old.go"))
+
+	var report strings.Builder
+	err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", DryRun: true, Out: &report})
+	if err == nil {
+		t.Fatalf("工作树有未提交改动时预演不应继续:\n%s", report.String())
+	}
+	out := report.String() + err.Error()
+	if !strings.Contains(out, "未提交改动") {
+		t.Fatalf("应提示工作树有未提交改动:\n%s", out)
+	}
+	if strings.Contains(out, "读跟踪文件") {
+		t.Fatalf("不应透出读跟踪文件的原始错误:\n%s", out)
+	}
+}
+
+// buildUpstreamTwoGen 单仓两代的上游：v0.1.0 之上再出一版 v0.2.0。返回仓
+// 路径与 v0.2.0 的提交 sha。
+func buildUpstreamTwoGen(t *testing.T) (up, head2 string) {
+	t.Helper()
+	up = buildUpstream(t, 1)
+	mkTree(t, up, map[string]string{"internal/a.go": "package internal // v2\n"})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
+	git(t, up, "tag", "v0.2.0")
+	return up, gitHeadOf(t, up)
+}
+
+// buildUserAtV2 使用者仓：装自 v0.2.0，平台文件是 v0.2.0 的形态。
+func buildUserAtV2(t *testing.T, head2 string) string {
+	t.Helper()
+	repo := buildUser(t, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"internal/a.go": "package internal // v2\n",
+	})
+	if err := WriteOrigin(repo, Origin{SHA: head2, Ref: "v0.2.0"}); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+// assertTreeUnchanged 仓内文件（不含 .git 内部文件）与升级前逐个相同：没有
+// 新增、改动或删除。
+func assertTreeUnchanged(t *testing.T, before, after map[string]string) {
+	t.Helper()
+	for p, content := range after {
+		old, ok := before[p]
+		if !ok {
+			t.Fatalf("不应新增文件, 多出 %s（内容 %q）", p, content)
+		}
+		if old != content {
+			t.Fatalf("不应改动文件, %s 被改写", p)
+		}
+	}
+	for p := range before {
+		if _, ok := after[p]; !ok {
+			t.Fatalf("不应删除文件, 少了 %s", p)
+		}
+	}
+}
+
+// TestUpgradeRefusesDowngrade 降级防护：已装基线是较高的 tag，上游删掉了
+// 它、只剩较低的 tag。缺省（取最新 tag）、显式 --tag 指向旧版本、预演三种
+// 形态都被拒绝，错误指明目标低于已装基线并给出 --allow-downgrade 出路；
+// 被拒绝时仓内没有任何改动（备份与报告都没有落下）。加上该旗标后降级
+// 照常完成，基线随之回退到较低的 tag。
+func TestUpgradeRefusesDowngrade(t *testing.T) {
+	up, head2 := buildUpstreamTwoGen(t)
+	git(t, up, "tag", "-d", "v0.2.0") // 上游删掉了较高的 tag，只剩 v0.1.0
+
+	cases := []struct {
+		name string
+		opts Options
+	}{
+		{"缺省取最新 tag", Options{}},
+		{"显式指定较低 tag", Options{Tag: "v0.1.0"}},
+		{"预演", Options{DryRun: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := buildUserAtV2(t, head2)
+			before := worktreeFiles(t, repo)
+			tc.opts.Source = up
+			tc.opts.Out = io.Discard
+			err := Upgrade(repo, tc.opts)
+			if err == nil {
+				t.Fatal("目标低于已装基线应拒绝升级")
+			}
+			for _, want := range []string{"低于已装基线", "v0.1.0", "v0.2.0", "--allow-downgrade"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("错误应含 %q（目标与已装基线的标注、出路旗标）: %v", want, err)
+				}
+			}
+			assertTreeUnchanged(t, before, worktreeFiles(t, repo))
+		})
+	}
+
+	repo := buildUserAtV2(t, head2)
+	if err := Upgrade(repo, Options{Source: up, AllowDowngrade: true, Out: io.Discard}); err != nil {
+		t.Fatalf("显式允许降级时升级应完成: %v", err)
+	}
+	if got := readTree(t, repo)["internal/a.go"]; got != "package internal\n" {
+		t.Fatalf("降级后平台文件应回到较低版本, 实得 %q", got)
+	}
+	o, found, err := ReadOrigin(repo)
+	if err != nil || !found {
+		t.Fatalf("降级后基线记录应可读: found=%v err=%v", found, err)
+	}
+	if o.SHA != gitRevParse(t, up, "v0.1.0^{commit}") || o.Ref != "v0.1.0" {
+		t.Fatalf("降级后基线应回退到 v0.1.0, 实得 %+v", o)
+	}
+}
+
+// TestUpgradeSameCommitNotDowngrade 目标与已装基线是同一个提交不算降级
+// （重复升级到同一版本保持现状）：同一 tag 重跑、上游给同一提交另打了 tag、
+// 装时记录的是附注 tag 对象而目标按提交解析，三种形态都照常完成。
+func TestUpgradeSameCommitNotDowngrade(t *testing.T) {
+	up := buildUpstream(t, 1)
+	git(t, up, "tag", "-d", "v0.1.0")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "tag", "-a", "-m", "release", "v0.1.0")
+	git(t, up, "tag", "v0.1.1") // 同一提交的另一个 tag
+	annotated := gitRevParse(t, up, "refs/tags/v0.1.0")
+	commit := gitRevParse(t, up, "HEAD")
+
+	cases := []struct {
+		name   string
+		origin Origin
+		tag    string // 空=缺省取最新 tag（v0.1.1）
+	}{
+		{"同一 tag 重跑", Origin{SHA: annotated, Ref: "v0.1.0"}, "v0.1.0"},
+		{"同一提交的另一个 tag", Origin{SHA: annotated, Ref: "v0.1.0"}, ""},
+		{"装时记录提交、目标是附注 tag", Origin{SHA: commit, Ref: "v0.1.0"}, "v0.1.0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := buildUser(t, map[string]string{
+				".mooth-layout": "TEMPLATE_LAYOUT_V6",
+				"internal/a.go": "package internal\n",
+			})
+			if err := WriteOrigin(repo, tc.origin); err != nil {
+				t.Fatal(err)
+			}
+			if err := Upgrade(repo, Options{Source: up, Tag: tc.tag, Out: io.Discard}); err != nil {
+				t.Fatalf("目标与基线是同一个提交不应被拒绝: %v", err)
+			}
+		})
+	}
+}
+
+// TestUpgradeDivergentTargetNotDowngrade 目标与已装基线互不为对方的祖先
+// （上游历史分叉）不是降级：不拦，照常升级。
+func TestUpgradeDivergentTargetNotDowngrade(t *testing.T) {
+	up, head2 := buildUpstreamTwoGen(t)
+	git(t, up, "checkout", "-q", "-b", "legacy", "v0.1.0")
+	mkTree(t, up, map[string]string{"internal/legacy.go": "package internal // legacy\n"})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "legacy")
+	git(t, up, "tag", "v0.1.5")
+
+	repo := buildUserAtV2(t, head2)
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.1.5", Out: io.Discard}); err != nil {
+		t.Fatalf("分叉的目标不是降级, 不应被拒绝: %v", err)
+	}
+	if got := readTree(t, repo)["internal/legacy.go"]; got != "package internal // legacy\n" {
+		t.Fatalf("分叉目标的新增文件应照常接收, 实得 %q", got)
+	}
+}
+
+// TestUpgradeBootstrapWithoutDowngradeCheck 自举流程（仓内还没有基线记录）
+// 没有可比的基线，不做降级检查：仓内文件比上游新也照常对拍并立基线。
+func TestUpgradeBootstrapWithoutDowngradeCheck(t *testing.T) {
+	up := buildUpstream(t, 1)
+	repo := buildUser(t, map[string]string{
+		".mooth-layout":   "TEMPLATE_LAYOUT_V6",
+		"internal/a.go":   "package internal // newer than upstream\n",
+		"internal/own.go": "package internal // user own\n",
+	})
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Yes: true, Out: &report}); err != nil {
+		t.Fatalf("自举没有基线可比, 不应按降级拒绝: %v\n%s", err, report.String())
+	}
+	if strings.Contains(report.String(), "低于已装基线") {
+		t.Fatalf("自举报告不应出现降级字样:\n%s", report.String())
+	}
+	o, found, err := ReadOrigin(repo)
+	if err != nil || !found {
+		t.Fatalf("自举后应立基线: found=%v err=%v", found, err)
+	}
+	if o.SHA != gitHeadOf(t, up) {
+		t.Fatalf("基线应立于上游 HEAD: %+v", o)
+	}
+}
+
+// buildAnnotatedUpstream 三代上游，tag 全是注释 tag：v0.1.0、v0.2.0、v0.3.0
+// 依次改写 internal/a.go。
+func buildAnnotatedUpstream(t *testing.T) string {
+	t.Helper()
+	up := t.TempDir()
+	git(t, up, "init", "-q", "-b", "main")
+	mkTree(t, up, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"go.mod":        "module server-api\n\ngo 1.27\n",
+		"internal/a.go": "package internal\n",
+	})
+	for n := 1; n <= 3; n++ {
+		if n > 1 {
+			mkTree(t, up, map[string]string{"internal/a.go": fmt.Sprintf("package internal // v%d\n", n)})
+		}
+		git(t, up, "add", "-A")
+		git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", fmt.Sprintf("v%d", n))
+		git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "tag", "-a", "-m", "release", fmt.Sprintf("v0.%d.0", n))
+	}
+	return up
+}
+
+// commitOfTag tag 指向的提交。
+func commitOfTag(t *testing.T, dir, tag string) string {
+	t.Helper()
+	return gitRevParse(t, dir, tag+"^{commit}")
+}
+
+// tagObjectOf 注释 tag 对象自身的 sha（与它指向的提交不同）。
+func tagObjectOf(t *testing.T, dir, tag string) string {
+	t.Helper()
+	return gitRevParse(t, dir, "refs/tags/"+tag)
+}
+
+// commitAll 提交仓内全部改动（升级之后工作树必须干净才能再升级）。
+func commitAll(t *testing.T, dir string) {
+	t.Helper()
+	git(t, dir, "add", "-A")
+	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "upgrade")
+}
+
+// TestUpgradeRecordsCommitShaForAnnotatedTag 上游的 tag 是注释 tag（tag 对象
+// 的 sha 不等于它指向的提交）：升级把基线记到 tag 指向的提交上。上游把装过
+// 的 tag 删掉重建（提交不变，tag 对象换了一个）之后再升级，照常完成，不报
+// 「上游历史被改写」。源用 file:// 形态——走传输协议，上游已不可达的对象
+// 不会像本地路径克隆那样被连带拷过来。
+func TestUpgradeRecordsCommitShaForAnnotatedTag(t *testing.T) {
+	up := buildAnnotatedUpstream(t)
+	source := "file://" + up
+	repo := buildUser(t, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"internal/a.go": "package internal\n",
+	})
+	if err := WriteOrigin(repo, Origin{SHA: commitOfTag(t, up, "v0.1.0"), Ref: "v0.1.0"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 第一次升级：显式 --tag
+	if err := Upgrade(repo, Options{Source: source, Tag: "v0.2.0", Out: io.Discard}); err != nil {
+		t.Fatalf("注释 tag 的上游升级应完成: %v", err)
+	}
+	o, _, _ := ReadOrigin(repo)
+	commit2, tagObj2 := commitOfTag(t, up, "v0.2.0"), tagObjectOf(t, up, "v0.2.0")
+	if o.SHA != commit2 || o.SHA == tagObj2 {
+		t.Fatalf("基线应记 tag 指向的提交 %s，不记 tag 对象 %s，实得 %s", commit2, tagObj2, o.SHA)
+	}
+	commitAll(t, repo)
+
+	// 上游把装过的 tag 删掉重建：提交不变，tag 对象换了一个
+	git(t, up, "tag", "-d", "v0.2.0")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "tag", "-a", "-m", "re-release", "v0.2.0", commit2)
+	if got := tagObjectOf(t, up, "v0.2.0"); got == tagObj2 {
+		t.Fatalf("夹具：重建后的 tag 对象应是另一个 sha, 实得 %s", got)
+	}
+
+	// 第二次升级：缺省取最新 tag
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: source, Out: &report}); err != nil {
+		t.Fatalf("装过的提交仍在上游历史里，tag 重建后的第二次升级不应失败: %v", err)
+	}
+	out := report.String()
+	if strings.Contains(out, "上游历史被改写") || strings.Contains(out, "改按 tag") {
+		t.Fatalf("基线按记录的提交直接取到，不应报历史改写、也不该走按 tag 取基线:\n%s", out)
+	}
+	if got := readTree(t, repo)["internal/a.go"]; got != "package internal // v3\n" {
+		t.Fatalf("第二次升级应把上游变更送达, 实得 %q", got)
+	}
+	o, _, _ = ReadOrigin(repo)
+	if o.SHA != commitOfTag(t, up, "v0.3.0") || o.Ref != "v0.3.0" {
+		t.Fatalf("基线应推进到 v0.3.0 指向的提交, 实得 %+v", o)
+	}
+}
+
+// TestCloneTargetShaFromCheckedOutTree 按 tag 取目标：目标的 sha 取自检出树
+// 的 HEAD（tag 指向的提交），本地路径与远端两种源一致。
+func TestCloneTargetShaFromCheckedOutTree(t *testing.T) {
+	bare := buildBareUpstreamWithTagKinds(t)
+	for name, source := range map[string]string{"本地路径": bare, "URL": "file://" + bare} {
+		t.Run(name, func(t *testing.T) {
+			tgt, err := cloneTarget(source, "v0.3.0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tgt.cleanup()
+			if commit := commitOfTag(t, bare, "v0.3.0"); tgt.sha != commit || tgt.sha != gitHeadOf(t, tgt.dir) {
+				t.Fatalf("目标的 sha 应取自检出树（%s）, 实得 %s", commit, tgt.sha)
+			}
+		})
+	}
+}
+
+// TestUpgradeTagObjectOrigin 基线记录里是注释 tag 对象的 sha（旧版本 mooth
+// 留下的记录）：tag 还在时，基线树与降级判定都落在它指向的提交上；tag 被
+// 删掉重建后旧 tag 对象在上游不可达，改按记录的 tag 取回装时的树；tag 也被
+// 删掉时无从解析，报基线不可达。
+func TestUpgradeTagObjectOrigin(t *testing.T) {
+	buildRepoAtV2 := func(t *testing.T, origin Origin) string {
+		t.Helper()
+		repo := buildUser(t, map[string]string{
+			".mooth-layout": "TEMPLATE_LAYOUT_V6",
+			"internal/a.go": "package internal // v2\n",
+		})
+		if err := WriteOrigin(repo, origin); err != nil {
+			t.Fatal(err)
+		}
+		return repo
+	}
+
+	t.Run("tag 还在", func(t *testing.T) {
+		up := buildAnnotatedUpstream(t)
+		source := "file://" + up
+		origin := Origin{SHA: tagObjectOf(t, up, "v0.2.0"), Ref: "v0.2.0"}
+
+		// 基线树取自 tag 指向的提交：本地没改过的文件照常接收上游变更
+		repo := buildRepoAtV2(t, origin)
+		var report strings.Builder
+		if err := Upgrade(repo, Options{Source: source, Tag: "v0.3.0", Out: &report}); err != nil {
+			t.Fatalf("tag 对象的 sha 可达时升级应完成: %v", err)
+		}
+		if got := readTree(t, repo)["internal/a.go"]; got != "package internal // v3\n" {
+			t.Fatalf("基线树应取自 v0.2.0 的提交, 实得 internal/a.go = %q", got)
+		}
+		if strings.Contains(report.String(), "改按 tag") {
+			t.Fatalf("记录的 sha 可达时不应走按 tag 取基线:\n%s", report.String())
+		}
+
+		// 降级判定拿它指向的提交与目标比：目标 v0.1.0 更早，拒绝
+		repo = buildRepoAtV2(t, origin)
+		err := Upgrade(repo, Options{Source: source, Tag: "v0.1.0", Out: io.Discard})
+		if err == nil || !strings.Contains(err.Error(), "低于已装基线") {
+			t.Fatalf("目标早于基线指向的提交应拒绝, 实得 %v", err)
+		}
+	})
+
+	t.Run("tag 被重建", func(t *testing.T) {
+		up := buildAnnotatedUpstream(t)
+		oldTagObj, commit2 := tagObjectOf(t, up, "v0.2.0"), commitOfTag(t, up, "v0.2.0")
+		git(t, up, "tag", "-d", "v0.2.0")
+		git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "tag", "-a", "-m", "re-release", "v0.2.0", commit2)
+
+		repo := buildRepoAtV2(t, Origin{SHA: oldTagObj, Ref: "v0.2.0"})
+		var report strings.Builder
+		if err := Upgrade(repo, Options{Source: "file://" + up, Tag: "v0.3.0", Out: &report}); err != nil {
+			t.Fatalf("装时的提交仍在上游，不应报基线不可达: %v", err)
+		}
+		if got := readTree(t, repo)["internal/a.go"]; got != "package internal // v3\n" {
+			t.Fatalf("按 tag 取回的基线树应是装时的提交, 实得 internal/a.go = %q", got)
+		}
+		if out := report.String(); !strings.Contains(out, "改按 tag v0.2.0") {
+			t.Fatalf("报告应说明基线改按 tag 取:\n%s", out)
+		}
+	})
+
+	t.Run("tag 也被删掉", func(t *testing.T) {
+		up := buildAnnotatedUpstream(t)
+		oldTagObj := tagObjectOf(t, up, "v0.2.0")
+		git(t, up, "tag", "-d", "v0.2.0") // 提交仍在 main 上，记录的 tag 对象已不可达
+
+		repo := buildRepoAtV2(t, Origin{SHA: oldTagObj, Ref: "v0.2.0"})
+		err := Upgrade(repo, Options{Source: "file://" + up, Tag: "v0.3.0", Out: io.Discard})
+		if err == nil || !strings.Contains(err.Error(), "上游历史被改写") || !strings.Contains(err.Error(), "--source") {
+			t.Fatalf("记录的 sha 与 tag 都解析不到时应报基线不可达并给 --source 指路, 实得 %v", err)
+		}
+	})
+}
+
+// gitRevParse 在 dir 解析 rev（rev-parse --verify）。
+func gitRevParse(t *testing.T, dir, rev string) string {
+	t.Helper()
+	out, err := runGit(dir, "rev-parse", "--verify", rev)
+	if err != nil {
+		t.Fatalf("rev-parse %s: %v\n%s", rev, err, out)
+	}
+	return strings.TrimSpace(out)
 }

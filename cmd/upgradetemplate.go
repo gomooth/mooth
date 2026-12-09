@@ -1,22 +1,25 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/gomooth/mooth/internal/tmplup"
 	"github.com/spf13/cobra"
 )
 
 var (
-	upgradeTemplateSource        string
-	upgradeTemplateTag           string
-	upgradeTemplateBranch        string
-	upgradeTemplateReceiveModule []string
-	upgradeTemplateDryRun        bool
-	upgradeTemplateForce         bool
-	upgradeTemplateMerge         bool
-	upgradeTemplateYes           bool
+	upgradeTemplateSource         string
+	upgradeTemplateTag            string
+	upgradeTemplateBranch         string
+	upgradeTemplateReceiveModule  []string
+	upgradeTemplateDryRun         bool
+	upgradeTemplateForce          bool
+	upgradeTemplateMerge          bool
+	upgradeTemplateYes            bool
+	upgradeTemplateAllowDowngrade bool
 )
 
 // upgradeTemplateCmd 模板使用者升级通道：把模板演化送达本仓（受守护——
@@ -30,23 +33,40 @@ var upgradeTemplateCmd = &cobra.Command{
   go.mod 依赖并集 → 清单重生成 → 配置段值回放 → 编译自检；任一步
   失败自动恢复升级前状态。
 
+判脏只看本地与上游都改过的文件。本地改过而上游未改的文件（例如自己接的
+引擎接线）原样保留，不判脏，--merge 与 --force 都不触碰，报告单列
+「本地改动保留」。接收数只统计上游真实变更的文件，备份也只含会被改写的
+文件。
+
 首跑（无 .mooth-origin 基线记录）：全量对拍上游 HEAD 并列出接收清单，
 加 --yes 确认后执行（共有差异全量对齐——含你提交过的本地修改，确认前
 零写盘）；新模板模块默认跳过（--receive-module <名> 显式接收，
 后续升级同样可用该旗标接收）。
 
-本地修改的出路（工具永不静默动你的修改）：
-  --merge           判脏文件走 git 三方合并（冲突标记留工作区，
-                    用你自己的 git 解决）
-  --force           显式放弃本地修改（已提交形态可事后 cherry-pick 捞回）
-  默认              跳过判脏文件并在报告中列明
+判脏文件（本地与上游都改过）的出路（工具永不静默动你的修改）：
+  --merge           走 git 三方合并：报告写出「合并 N，其中冲突 M」与冲突
+                    文件清单。有冲突时冲突标记留在文件里（非文本文件不
+                    合并、保留本地版）、基线照常推进、命令以非零退出码
+                    结束——解决冲突后提交即可，下次升级不会再提示这些文件
+  --force           改用上游版，放弃这些文件的本地修改（已提交形态可事后
+                    cherry-pick 捞回）
+  默认              跳过并在报告中列明
+
+目标版本低于已装基线（.mooth-origin 记录的版本）时拒绝升级——上游删掉了
+较高的 tag，或 --tag 指向了旧版本；升级不做降级，确认要回到旧版本才加
+--allow-downgrade（--dry-run 同样受这项检查）。
+
+预演（--dry-run）只输出变更报告，不写任何文件（报告也不落盘）；与实际
+升级一样要求工作树没有未提交改动——上次升级后还没提交时，先提交或用 git
+恢复再运行。
 
 示例:
   mooth upgrade-template
   mooth upgrade-template --tag v0.2.0
   mooth upgrade-template --dry-run
   mooth upgrade-template --source /path/to/quick-server-template
-  mooth upgrade-template --receive-module notify`,
+  mooth upgrade-template --receive-module notify
+  mooth upgrade-template --tag v0.2.0 --allow-downgrade`,
 	Args: cobra.NoArgs, // 破坏性命令族：参数显式，不进交互模式
 	Run: func(cmd *cobra.Command, args []string) {
 		// 前置对拍：先于一切校验与写盘——版本不匹配时模板仓零改动
@@ -63,21 +83,47 @@ var upgradeTemplateCmd = &cobra.Command{
 			os.Exit(1)
 		}
 		if err := tmplup.Upgrade(cwd, tmplup.Options{
-			Source:        upgradeTemplateSource,
-			Tag:           upgradeTemplateTag,
-			Branch:        upgradeTemplateBranch,
-			ReceiveModule: upgradeTemplateReceiveModule,
-			DryRun:        upgradeTemplateDryRun,
-			Force:         upgradeTemplateForce,
-			Merge:         upgradeTemplateMerge,
-			Yes:           upgradeTemplateYes,
-			Out:           os.Stdout,
-			Verify:        finishBuild,
+			Source:         upgradeTemplateSource,
+			Tag:            upgradeTemplateTag,
+			Branch:         upgradeTemplateBranch,
+			ReceiveModule:  upgradeTemplateReceiveModule,
+			DryRun:         upgradeTemplateDryRun,
+			Force:          upgradeTemplateForce,
+			Merge:          upgradeTemplateMerge,
+			Yes:            upgradeTemplateYes,
+			AllowDowngrade: upgradeTemplateAllowDowngrade,
+			Out:            os.Stdout,
+			Verify:         verifyAfterUpgrade,
 		}); err != nil {
-			fmt.Printf("❌ 模板升级失败: %v\n", err)
+			// 合并冲突不是「升级失败」：合并结果已落盘、基线已推进。错误里
+			// 带着冲突文件清单，原样打印；照样以非零退出码结束，提醒先解决
+			if errors.Is(err, tmplup.ErrMergeConflicts) {
+				fmt.Printf("❌ %v\n", err)
+			} else {
+				fmt.Printf("❌ 模板升级失败: %v\n", err)
+			}
 			os.Exit(1)
 		}
 	},
+}
+
+// retainedNote 收尾自检报错的通用结尾：生成命令失败后产物保留不回滚。
+// 模板升级相反——编译自检失败会撤回升级写入的变更，这句不能原样透出。
+const retainedNote = "产物已保留未回滚"
+
+// verifyAfterUpgrade 模板升级的编译自检。失败时报错里那句通用结尾换成升级
+// 的说法：变更撤回到什么程度，由升级随后的消息交代（已恢复升级前状态，
+// 或恢复失败与备份位置）。
+func verifyAfterUpgrade() error {
+	err := finishBuild()
+	if err == nil {
+		return nil
+	}
+	head, _, found := strings.Cut(err.Error(), retainedNote)
+	if !found {
+		return err
+	}
+	return errors.New(head + "这是模板升级的编译自检，升级写入的变更是否已撤回以本条消息开头的说明为准")
 }
 
 func init() {
@@ -85,9 +131,10 @@ func init() {
 	upgradeTemplateCmd.Flags().StringVar(&upgradeTemplateTag, "tag", "", "目标 tag（缺省=最新 tag；首跑缺省=上游 HEAD）")
 	upgradeTemplateCmd.Flags().StringVar(&upgradeTemplateBranch, "branch", "", "目标分支（首跑基线标注，缺省 main）")
 	upgradeTemplateCmd.Flags().StringSliceVar(&upgradeTemplateReceiveModule, "receive-module", nil, "首跑跳过的新模板模块显式接收（可多次）")
-	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateDryRun, "dry-run", false, "预演：只输出变更报告，不写入")
-	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateForce, "force", false, "显式放弃本地修改（破坏性——已提交形态可 cherry-pick 捞回）")
-	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateMerge, "merge", false, "判脏文件走 git 三方合并（冲突标记留工作区自行解决）")
+	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateDryRun, "dry-run", false, "预演：只输出变更报告，不写任何文件（报告也不落盘；同样要求工作树无未提交改动）")
+	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateForce, "force", false, "判脏文件（本地与上游都改过）改用上游版、放弃其本地修改（破坏性——已提交形态可 cherry-pick 捞回；仅本地改过的文件不受影响）")
+	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateMerge, "merge", false, "判脏文件（本地与上游都改过）走 git 三方合并（有冲突时标记留在文件里、基线照常推进、退出码非零；非文本文件不合并）")
 	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateYes, "yes", false, "首跑对拍的显式确认（无此旗标首跑仅报告不写盘）")
+	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateAllowDowngrade, "allow-downgrade", false, "允许降级：目标版本低于已装基线（.mooth-origin 记录的版本）时仍然升级，把模板平台退回到旧版本（缺省拒绝；上游删掉较高的 tag 后升级会落到较低的 tag，同样适用）")
 	rootCmd.AddCommand(upgradeTemplateCmd)
 }

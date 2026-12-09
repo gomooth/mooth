@@ -2,6 +2,7 @@ package tmplup
 
 import (
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/gomooth/mooth/internal/addmod"
@@ -22,8 +23,9 @@ func decisionOf(t *testing.T, cls Classification, path string) FileDecision {
 // TestClassifyQuadrants 八象限逐象限动作断言（字节级三方判等）。
 func TestClassifyQuadrants(t *testing.T) {
 	base := map[string]string{
-		"q1.go":  "b", // Q1 三方全有 ours==base → 接收
-		"q2.go":  "b", // Q2 三方全有 ours≠base → 判脏
+		"q1.go":  "b", // Q1 三方全有 ours==base、target≠base → 接收
+		"q2.go":  "b", // Q2 三方全有 ours≠base、target≠base（双边改）→ 判脏
+		"q2b.go": "b", // Q2 ours≠base、target==base（仅本地改）→ 保留本地
 		"q3a.go": "b", // Q3 base+ours(==base) target 无 → 同步删除
 		"q3b.go": "b", // Q3 base+ours(≠base) target 无 → 报告保留
 		"q4.go":  "b", // Q4 base+target 有 ours 无 → 跳过不复活
@@ -32,17 +34,19 @@ func TestClassifyQuadrants(t *testing.T) {
 	ours := map[string]string{
 		"q1.go":  "b",
 		"q2.go":  "ours",
+		"q2b.go": "ours",
 		"q3a.go": "b",
 		"q3b.go": "ours",
 		"q6.go":  "ours", // Q6 撞名（base 无 ours+target 有）→ 判脏人工
 		"q7.go":  "ours", // Q7 使用者自有新文件 → 保留报告
 	}
 	target := map[string]string{
-		"q1.go": "t",
-		"q2.go": "t",
-		"q4.go": "t",
-		"q6.go": "t",
-		"q8.go": "t", // Q8 上游新增 → 接收
+		"q1.go":  "t",
+		"q2.go":  "t",
+		"q2b.go": "b",
+		"q4.go":  "t",
+		"q6.go":  "t",
+		"q8.go":  "t", // Q8 上游新增 → 接收
 	}
 	cls := Classify(base, ours, target, ClassifyOptions{})
 	cases := []struct {
@@ -51,6 +55,7 @@ func TestClassifyQuadrants(t *testing.T) {
 	}{
 		{"q1.go", ActReceive},
 		{"q2.go", ActDirty},
+		{"q2b.go", ActKeep},
 		{"q3a.go", ActDelete},
 		{"q3b.go", ActKeep},
 		{"q4.go", ActSkip},
@@ -68,6 +73,84 @@ func TestClassifyQuadrants(t *testing.T) {
 		if d.Path == "q5.go" {
 			t.Fatalf("Q5 不应入决策集: %+v", d)
 		}
+	}
+	// 「本地改动保留」只收上游未改的 Q2 文件：Q3（上游已删、本地改过）与
+	// Q7（使用者自有文件）同为保留，但不进这个清单
+	if len(cls.KeptLocal) != 1 || cls.KeptLocal[0] != "q2b.go" {
+		t.Fatalf("KeptLocal 应只含仅本地改过的 Q2 文件, 实得 %v", cls.KeptLocal)
+	}
+}
+
+// TestDecideSameChangeBothSidesIsNone 本地与上游改成了相同内容（ours ==
+// target，且都不等于 base）：无操作——没有可接收的差异，也没有需要取舍
+// 的本地改动，不判脏、不进决策集。
+func TestDecideSameChangeBothSidesIsNone(t *testing.T) {
+	base := map[string]string{"same-change.go": "base"}
+	sides := map[string]string{"same-change.go": "changed"}
+	if d := decide(base, sides, sides, "same-change.go", ClassifyOptions{}); d.Action != ActNone || d.Q != Q2 {
+		t.Fatalf("双边改成相同内容应无操作, 实得 %+v", d)
+	}
+	cls := Classify(base, sides, sides, ClassifyOptions{})
+	if len(cls.Decisions) != 0 {
+		t.Fatalf("双边改成相同内容不应进决策集: %v", cls.Decisions)
+	}
+	// 对照：双边改成不同内容仍判脏
+	if d := decide(base, map[string]string{"same-change.go": "ours"}, map[string]string{"same-change.go": "theirs"}, "same-change.go", ClassifyOptions{}); d.Action != ActDirty {
+		t.Fatalf("双边改成不同内容应判脏, 实得 %+v", d)
+	}
+}
+
+// TestDecideUnchangedBothSidesIsNone 本地未改、上游也未改（base、ours、
+// target 三者内容相同）：无操作——不接收、不计数、不进决策集。
+func TestDecideUnchangedBothSidesIsNone(t *testing.T) {
+	tree := map[string]string{"same.go": "b"}
+	if d := decide(tree, tree, tree, "same.go", ClassifyOptions{}); d.Action != ActNone || d.Q != Q1 {
+		t.Fatalf("双边未改应无操作, 实得 %+v", d)
+	}
+	cls := Classify(tree, tree, tree, ClassifyOptions{})
+	if len(cls.Decisions) != 0 {
+		t.Fatalf("双边未改不应进决策集: %v", cls.Decisions)
+	}
+}
+
+// TestDecideLocalOnlyChangeIsKept 只有本地改过（上游与基线内容相同）：
+// 保留本地版本、不判脏；Classification.KeptLocal 列出这些文件（排序）。
+func TestDecideLocalOnlyChangeIsKept(t *testing.T) {
+	base := map[string]string{
+		"internal/z/engines.go": "base",
+		"internal/a/engines.go": "base",
+		"internal/a.go":         "base",
+		"internal/both.go":      "base",
+	}
+	ours := map[string]string{
+		"internal/z/engines.go": "local wiring",
+		"internal/a/engines.go": "local wiring",
+		"internal/a.go":         "base",
+		"internal/both.go":      "local",
+	}
+	target := map[string]string{
+		"internal/z/engines.go": "base",
+		"internal/a/engines.go": "base",
+		"internal/a.go":         "upstream",
+		"internal/both.go":      "upstream",
+	}
+	if d := decide(base, ours, target, "internal/z/engines.go", ClassifyOptions{}); d.Action != ActKeep || d.Q != Q2 {
+		t.Fatalf("仅本地改过应保留本地, 实得 %+v", d)
+	}
+	cls := Classify(base, ours, target, ClassifyOptions{})
+	if got := decisionOf(t, cls, "internal/z/engines.go"); got.Action != ActKeep {
+		t.Fatalf("仅本地改过应保留本地, 实得 %v", got.Action)
+	}
+	want := []string{"internal/a/engines.go", "internal/z/engines.go"}
+	if strings.Join(cls.KeptLocal, ",") != strings.Join(want, ",") {
+		t.Fatalf("KeptLocal = %v, want %v", cls.KeptLocal, want)
+	}
+	// 对照：本地未改上游改过 → 接收；双边都改 → 仍判脏
+	if got := decisionOf(t, cls, "internal/a.go"); got.Action != ActReceive {
+		t.Fatalf("上游改过应接收, 实得 %v", got.Action)
+	}
+	if got := decisionOf(t, cls, "internal/both.go"); got.Action != ActDirty {
+		t.Fatalf("双边都改应判脏, 实得 %v", got.Action)
 	}
 }
 

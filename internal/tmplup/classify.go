@@ -13,13 +13,13 @@ import (
 type Action int
 
 const (
-	ActReceive Action = iota + 1 // 机械替换为 target（Q1/Q8）
-	ActDirty                     // 使用者改过 → 判脏闸（Q2/Q6）
+	ActReceive Action = iota + 1 // 机械替换为 target（Q1 上游改过 / Q8）
+	ActDirty                     // 本地与上游都改过 → 判脏闸（Q2 / Q6）
 	ActDelete                    // 上游删除且未改动 → 同步删除（Q3-ours==base）
-	ActKeep                      // 保留 ours 并报告（Q3-≠base / Q7）
+	ActKeep                      // 保留 ours 并报告（Q2 仅本地改 / Q3-≠base / Q7）
 	ActSkip                      // 跳过并报告（Q4 不复活 / 自举新模块）
 	ActMerged                    // 三方合并已写盘（内容=合并结果，Apply 不再覆盖）
-	ActNone                      // 无操作（Q5）
+	ActNone                      // 无操作（Q5 / Q1 双边未改）
 )
 
 func (a Action) String() string {
@@ -71,12 +71,13 @@ type ClassifyOptions struct {
 	Bootstrap bool
 }
 
-// Classification 三方分类结果：文件决策 + 模块归属三集。
+// Classification 三方分类结果：文件决策 + 模块归属三集 + 本地改动保留清单。
 type Classification struct {
 	Decisions          []FileDecision
 	OverlayModules     []string // 永不触碰（市场标记优先 / 使用者自建）
 	TemplateModules    []string // 模板模块（base ∪ target 同名并集）
 	NewTemplateModules []string // target 有 ours 无的模板模块（报告突出/自举跳过）
+	KeptLocal          []string // 本地改过而上游未改的文件（保留本地版，不判脏）
 }
 
 // structuralPaths 结构化特例：不走字节级八象限（专用合并或重生成）。
@@ -86,7 +87,11 @@ var structuralPaths = map[string]bool{
 	"modules/modules.go": true, // 走 regen（双写消解）
 }
 
-// Classify 三方字节级分类。模块归属两级判据（先级高者胜）：
+// Classify 三方字节级分类。文件级只对上游改过的文件动作：本地未改则
+// 接收、本地改过则判脏；上游未改的文件不接收也不判脏（本地未改无操作、
+// 本地改过保留）。以上只对 base、ours、target 三方都在的文件成立；
+// 有一方缺失的文件（上游已删、使用者已删、上游新增、没有基线）各走
+// 各的分支，见 decide。模块归属两级判据（先级高者胜）：
 //  1. 市场标记优先——modules/<name>/ 下有装时基线或市场声明标记 → 整树
 //     overlay 永不触碰（上游同名模板模块也不动，--force 亦不越过）；
 //  2. base ∪ target 同名 = 模板模块（上游退役模块不被误判为自建，删除
@@ -170,6 +175,12 @@ func Classify(base, ours, target map[string]string, opts ClassifyOptions) Classi
 	sort.Slice(cls.Decisions, func(i, j int) bool {
 		return cls.Decisions[i].Path < cls.Decisions[j].Path
 	})
+	// 本地改动保留清单取自已排序的决策集（仅本地改过的 Q2 文件）
+	for _, d := range cls.Decisions {
+		if d.Action == ActKeep && d.Q == Q2 {
+			cls.KeptLocal = append(cls.KeptLocal, d.Path)
+		}
+	}
 	return cls
 }
 
@@ -180,8 +191,18 @@ func decide(base, ours, target map[string]string, p string, opts ClassifyOptions
 	t, inTarget := target[p]
 	switch {
 	case inBase && inOurs && inTarget:
-		if o == b {
+		// 判脏看双边：上游未改（target==base）就没有可接收或可合并的内容——
+		// 本地也没改则无操作，本地改过则原样保留、不进判脏闸。
+		switch {
+		case o == b && t == b:
+			return FileDecision{p, ActNone, Q1}
+		case o == b:
 			return FileDecision{p, ActReceive, Q1}
+		case t == b:
+			return FileDecision{p, ActKeep, Q2}
+		case o == t:
+			// 双边改成了相同内容：没有可接收的差异，也没有要取舍的本地改动
+			return FileDecision{p, ActNone, Q2}
 		}
 		return FileDecision{p, ActDirty, Q2}
 	case inBase && inOurs && !inTarget:

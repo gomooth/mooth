@@ -1,8 +1,12 @@
 package tmplup
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -81,8 +85,14 @@ func TestE2EUpgradeFullChain(t *testing.T) {
 	mineBefore := readTree(t, repo)["modules/mine/module.go"]
 
 	// --force：判脏全覆盖 + 市场标记模块仍然不碰（不变量优先于 force）
-	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Force: true}); err != nil {
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Force: true, Out: &report}); err != nil {
 		t.Fatal(err)
+	}
+	// 接收数即真实变更数：上游改过的 internal/a.go（--force 覆盖）与上游
+	// 新增的 internal/new.go、notify 模块各计 1；上游未改的文件不占接收数
+	if out := report.String(); !strings.Contains(out, "接收 3 / 删除 1 / 判脏 1 / 跳过 0 / 保留 0") {
+		t.Fatalf("报告计数应按真实变更数:\n%s", out)
 	}
 	tree := readTree(t, repo)
 	// 平台壳散文件接收
@@ -151,6 +161,180 @@ func clsOf(t *testing.T, manifest string) []string {
 	return names
 }
 
+// enginesGo 平台壳的引擎接线文件（使用者常在这里追加自己的接线）。
+func enginesGo() string {
+	return "package queuer\n\nvar engines = []string{\"redis\"}\n"
+}
+
+// buildUpstreamWithEngines 两代上游（v0.1.1 → v0.2.0）：两代之间只有
+// internal/a.go 与 README.md 变化，引擎接线文件与其余文件内容不变。
+func buildUpstreamWithEngines(t *testing.T) (up, baseHead string) {
+	t.Helper()
+	up = buildUpstream(t, 1)
+	mkTree(t, up, map[string]string{
+		"internal/server/queuer/engines.go": enginesGo(),
+		"README.md":                         fiveLineDoc("l4"),
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "engines")
+	git(t, up, "tag", "v0.1.1")
+	baseHead = gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{
+		"internal/a.go": "package internal // v2\n",
+		"README.md":     fiveLineDoc("upstream"), // 上游改第 4 行
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "next")
+	git(t, up, "tag", "v0.2.0")
+	return up, baseHead
+}
+
+// localWiring 使用者自己接的引擎接线（本地版引擎接线文件的内容）。
+const localWiring = "// 本地接线：kafka\n"
+
+// localREADME 使用者版 README.md：改了第 2 行（上游改的是第 4 行，隔着
+// 未改的行——本地与上游都改过，合并时无冲突）。
+const localREADME = "l1\nlocal\nl3\nl4\nl5\n"
+
+// buildUserWithLocalWiring 使用者仓：装自 v0.1.1，改了两处——引擎接线文件
+// （上游两代都没动它，只有本地改过）与 README.md（上游也改了）；其余文件
+// 与基线相同。
+func buildUserWithLocalWiring(t *testing.T, baseHead string) string {
+	t.Helper()
+	repo := buildUser(t, map[string]string{
+		".mooth-layout":                     "TEMPLATE_LAYOUT_V6",
+		"internal/a.go":                     "package internal\n",
+		"internal/old.go":                   "package internal\n",
+		"internal/server/queuer/engines.go": enginesGo() + localWiring,
+		"README.md":                         localREADME,
+		"modules/account/module.go":         moduleGo("account"),
+		"modules/example/module.go":         moduleGo("example"),
+		"modules/modules.go":                "package modules\n",
+	})
+	if err := WriteOrigin(repo, Origin{SHA: baseHead, Ref: "v0.1.1"}); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+// TestE2EUpgradeLocalOnlyChangeNotDirty 只有本地改过的文件（上游未动）不判脏：
+// 默认、--force、--merge、--dry-run 四种模式下它的内容都不变，报告单列
+// 「本地改动保留」；判脏清单里只有双边都改过的 README.md，--force 与
+// --merge 只动它；上游真实变更照常接收，接收数即真实变更数。
+func TestE2EUpgradeLocalOnlyChangeNotDirty(t *testing.T) {
+	up, baseHead := buildUpstreamWithEngines(t)
+	wired := enginesGo() + localWiring
+	upstreamREADME := fiveLineDoc("upstream")
+	mergedREADME := "l1\nlocal\nl3\nupstream\nl5\n"
+
+	cases := []struct {
+		name string
+		opts Options
+		// README.md（双边都改过）在本模式下的结局
+		wantREADME string
+		// 计数行：接收数即真实变更数；判脏 1 即 README.md；本地改动保留单列，
+		// 同一个文件不计入「保留」
+		wantCount string
+	}{
+		// 默认跳过，README.md 保持本地版
+		{"默认", Options{}, localREADME, "接收 1 / 删除 0 / 判脏 1 / 跳过 0 / 保留 0"},
+		// --force 覆盖为上游版，判脏文件改计入接收
+		{"force", Options{Force: true}, upstreamREADME, "接收 2 / 删除 0 / 判脏 1 / 跳过 0 / 保留 0"},
+		// --merge 两边都保留；合并落盘的文件不计入接收
+		{"merge", Options{Merge: true}, mergedREADME, "接收 1 / 删除 0 / 判脏 1 / 跳过 0 / 保留 0"},
+		// 预演不写盘，README.md 保持本地版
+		{"dry-run", Options{DryRun: true}, localREADME, "接收 1 / 删除 0 / 判脏 1 / 跳过 0 / 保留 0"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo := buildUserWithLocalWiring(t, baseHead)
+			c.opts.Source, c.opts.Tag = up, "v0.2.0"
+			var report strings.Builder
+			c.opts.Out = &report
+			if err := Upgrade(repo, c.opts); err != nil {
+				t.Fatal(err)
+			}
+			out := report.String()
+			tree := readTree(t, repo)
+			if got := tree["internal/server/queuer/engines.go"]; got != wired {
+				t.Fatalf("只有本地改过的文件不应被改动:\n%s", got)
+			}
+			if got := tree["README.md"]; got != c.wantREADME {
+				t.Fatalf("双边都改过的文件在本模式下的结局不符, 实得 %q", got)
+			}
+			// 判脏清单只有 README.md（判脏 1 即它）：引擎接线文件不在其中
+			if !strings.Contains(out, "⚠️ 判脏 1 文件") || !strings.Contains(out, "\n  README.md\n") {
+				t.Fatalf("判脏清单应恰为双边都改过的 README.md:\n%s", out)
+			}
+			if !strings.Contains(out, "本地改动保留 1（相对上次升级的基线，") || !strings.Contains(out, "internal/server/queuer/engines.go") {
+				t.Fatalf("报告应单列本地改动保留及其文件:\n%s", out)
+			}
+			if !strings.Contains(out, c.wantCount) {
+				t.Fatalf("计数行应为 %s:\n%s", c.wantCount, out)
+			}
+			// 落盘的报告同样列明（预演之外都留痕）
+			if !c.opts.DryRun {
+				logs, _ := filepath.Glob(filepath.Join(repo, "storage", "logs", "upgrade-template-*.log"))
+				if len(logs) != 1 {
+					t.Fatalf("应恰有一份落盘报告: %v", logs)
+				}
+				data, _ := os.ReadFile(logs[0])
+				if !strings.Contains(string(data), "本地改动保留 1") {
+					t.Fatalf("落盘报告应单列本地改动保留:\n%s", data)
+				}
+			}
+			// 上游真实变更照常接收（预演不写盘）
+			wantA := "package internal // v2\n"
+			if c.opts.DryRun {
+				wantA = "package internal\n"
+			}
+			if got := tree["internal/a.go"]; got != wantA {
+				t.Fatalf("上游改过的文件应接收, 实得 %q", got)
+			}
+		})
+	}
+}
+
+// TestE2EUpgradeBackupOnlyRealChanges 备份只含真实变更：编译自检失败后保留
+// 的备份目录里没有上游未改的文件；恢复后平台文件回到升级前形态。
+func TestE2EUpgradeBackupOnlyRealChanges(t *testing.T) {
+	up, baseHead := buildUpstreamWithEngines(t)
+	repo := buildUserWithLocalWiring(t, baseHead)
+	before := readTree(t, repo)
+
+	err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Verify: func() error {
+		return fmt.Errorf("编译失败（模拟）")
+	}})
+	if err == nil {
+		t.Fatal("编译自检失败应报错")
+	}
+	backup := readTree(t, filepath.Join(repo, backupDirName))
+	// 备份目录里只有：自己的 .gitignore、上游改过的 internal/a.go，以及
+	// go.mod 与清单这两个每次升级都会被改写的结构化文件
+	if got := pathsOf(backup); got != ".gitignore, "+backupTreeDir+"/go.mod, "+backupTreeDir+"/internal/a.go, "+backupTreeDir+"/modules/modules.go" {
+		t.Fatalf("备份应只含会被改写的文件, 实得: %s", got)
+	}
+	after := readTree(t, repo)
+	for k, v := range before {
+		if strings.HasPrefix(k, ".git/") {
+			continue
+		}
+		if after[k] != v {
+			t.Fatalf("恢复后 %s 应回到原样: %q vs %q", k, after[k], v)
+		}
+	}
+}
+
+// pathsOf 树的路径排序清单（断言失败信息用）。
+func pathsOf(tree map[string]string) string {
+	paths := make([]string, 0, len(tree))
+	for p := range tree {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	return strings.Join(paths, ", ")
+}
+
 // TestE2EUpgradeReportOnDisk 报告落盘留痕（storage/logs/ 下有实物）。
 func TestE2EUpgradeReportOnDisk(t *testing.T) {
 	up := buildUpstreamWithMarket(t, 1)
@@ -168,5 +352,300 @@ func TestE2EUpgradeReportOnDisk(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(repo, "storage", "logs", logs[0].Name()))
 	if !strings.Contains(string(data), "模板升级报告") {
 		t.Fatalf("落盘内容应是升级报告:\n%s", string(data))
+	}
+}
+
+// buildUpstreamWithGuide 两代上游：v0.1.0 有五行文档 docs/guide.md 与含 NUL
+// 字节的 assets/logo.bin；v0.2.0 把文档第 4 行改成 upstream，并给二进制
+// 文件改版。
+func buildUpstreamWithGuide(t *testing.T) (up, head1 string) {
+	t.Helper()
+	up = t.TempDir()
+	git(t, up, "init", "-q", "-b", "main")
+	mkTree(t, up, map[string]string{
+		".mooth-layout":   "TEMPLATE_LAYOUT_V6",
+		"go.mod":          "module server-api\n\ngo 1.27\n",
+		"docs/guide.md":   fiveLineDoc("l4"),
+		"assets/logo.bin": "PNG\x00base\n",
+		"internal/a.go":   "package internal\n",
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen1")
+	git(t, up, "tag", "v0.1.0")
+	head1 = gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{
+		"docs/guide.md":   fiveLineDoc("upstream"),
+		"assets/logo.bin": "PNG\x00upstream\n",
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
+	git(t, up, "tag", "v0.2.0")
+	return up, head1
+}
+
+// fiveLineDoc 五行文档，第 4 行取 line4。
+func fiveLineDoc(line4 string) string {
+	return "l1\nl2\nl3\n" + line4 + "\nl5\n"
+}
+
+// buildUserWithOrigin 使用者仓（装自 head1，装自记录随首提入库——与 init 的
+// 形态一致）。
+func buildUserWithOrigin(t *testing.T, head1 string, files map[string]string) string {
+	t.Helper()
+	repo := buildUser(t, files)
+	if err := WriteOrigin(repo, Origin{SHA: head1, Ref: "v0.1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", "-A")
+	git(t, repo, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "origin")
+	return repo
+}
+
+// TestUpgradeMergeReportsConflicts --merge 有冲突：报告写出合并数、冲突数与
+// 冲突文件，Upgrade 返回 ErrMergeConflicts，文件里留冲突标记，基线照常
+// 推进；未提交就重跑给出提示；解决并提交后，下次升级该文件按本地改动
+// 保留、不再判脏。
+func TestUpgradeMergeReportsConflicts(t *testing.T) {
+	up, head1 := buildUpstreamWithGuide(t)
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"docs/guide.md": fiveLineDoc("local"), // 与上游改在同一行
+		"internal/a.go": "package internal\n",
+	})
+	head2 := gitHeadOf(t, up)
+
+	// 带冲突标记的树编译必败，而自检失败会回滚整个升级——有冲突时不做自检
+	verifyCalled := false
+	verify := func() error {
+		verifyCalled = true
+		return nil
+	}
+	var report strings.Builder
+	err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Merge: true, Out: &report, Verify: verify})
+	if !errors.Is(err, ErrMergeConflicts) {
+		t.Fatalf("有冲突应返回 ErrMergeConflicts, 实得 %v", err)
+	}
+	out := report.String()
+	if !strings.Contains(out, "合并 1，其中冲突 1") {
+		t.Fatalf("报告应写出合并数与冲突数:\n%s", out)
+	}
+	// 冲突清单按整行对拍（带情形后缀）：只查文件名的话，前面「判脏 N 文件」
+	// 的清单就能让断言成立
+	const guideConflict = "  docs/guide.md（冲突标记已留在文件里，解决后再提交）"
+	if !strings.Contains(out, "\n"+guideConflict+"\n") {
+		t.Fatalf("报告的冲突清单应列出该文件及其情形:\n%s", out)
+	}
+	if !strings.Contains(err.Error(), "\n"+guideConflict) {
+		t.Fatalf("错误应带着冲突文件清单（命令层据此打印）: %v", err)
+	}
+	if got := readTree(t, repo)["docs/guide.md"]; !strings.Contains(got, "<<<<<<<") {
+		t.Fatalf("冲突标记应留在文件里, 实得:\n%s", got)
+	}
+	if verifyCalled {
+		t.Fatal("有冲突时不应做编译自检")
+	}
+	// 基线照常推进
+	o, found, _ := ReadOrigin(repo)
+	if !found || o.SHA != head2 || o.Ref != "v0.2.0" {
+		t.Fatalf("有冲突时基线也应推进, 实得 %+v", o)
+	}
+	// 落盘的报告同样写出冲突
+	logs, _ := filepath.Glob(filepath.Join(repo, "storage", "logs", "upgrade-template-*.log"))
+	if len(logs) != 1 {
+		t.Fatalf("应恰有一份落盘报告: %v", logs)
+	}
+	data, _ := os.ReadFile(logs[0])
+	if !strings.Contains(string(data), "合并 1，其中冲突 1") || !strings.Contains(string(data), "\n"+guideConflict+"\n") {
+		t.Fatalf("落盘报告应与终端一致写出冲突:\n%s", data)
+	}
+
+	// 未提交就重跑：明确提示，不透出读跟踪文件的原始错误
+	err = Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: &report})
+	if err == nil || !strings.Contains(err.Error(), "未提交改动") || strings.Contains(err.Error(), "读跟踪文件") {
+		t.Fatalf("未提交就重跑应提示先提交或恢复, 实得 %v", err)
+	}
+
+	// 解决冲突并提交；上游再出一版（没有再动这个文件）
+	mkTree(t, repo, map[string]string{"docs/guide.md": fiveLineDoc("resolved")})
+	git(t, repo, "add", "-A")
+	git(t, repo, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "resolve")
+	mkTree(t, up, map[string]string{"internal/a.go": "package internal // v3\n"})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen3")
+	git(t, up, "tag", "v0.3.0")
+
+	report.Reset()
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.3.0", Out: &report, Merge: true}); err != nil {
+		t.Fatalf("解决冲突后的下次升级不应再报冲突: %v", err)
+	}
+	out = report.String()
+	if !strings.Contains(out, "判脏 0") || strings.Contains(out, "冲突") {
+		t.Fatalf("解决后的文件下次升级不应再判脏或报冲突:\n%s", out)
+	}
+	if !strings.Contains(out, "本地改动保留 1") || !strings.Contains(out, "docs/guide.md") {
+		t.Fatalf("解决后的文件下次升级应按本地改动保留:\n%s", out)
+	}
+}
+
+// TestUpgradeMergeSkipsBinary 判脏文件是非文本（含 NUL 字节）：不合并，
+// 本地文件逐字节原样，计入冲突清单并计入冲突数；同一批里的文本文件照常
+// 合并。
+func TestUpgradeMergeSkipsBinary(t *testing.T) {
+	up, head1 := buildUpstreamWithGuide(t)
+	localLogo := "PNG\x00local\n"
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout":   "TEMPLATE_LAYOUT_V6",
+		"docs/guide.md":   "l1-local\nl2\nl3\nl4\nl5\n", // 与上游改不在同一行
+		"assets/logo.bin": localLogo,
+	})
+
+	// 没有文件留冲突标记，树可以编译——编译自检照常执行
+	verifyCalled := false
+	verify := func() error {
+		verifyCalled = true
+		return nil
+	}
+	var report strings.Builder
+	err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Merge: true, Out: &report, Verify: verify})
+	if !errors.Is(err, ErrMergeConflicts) {
+		t.Fatalf("非文本文件应计入冲突、以非零结果结束, 实得 %v", err)
+	}
+	if !verifyCalled {
+		t.Fatal("没有冲突标记时编译自检应照常执行")
+	}
+	tree := readTree(t, repo)
+	if tree["assets/logo.bin"] != localLogo {
+		t.Fatalf("非文本文件不应被合并或改写, 实得 %q", tree["assets/logo.bin"])
+	}
+	if tree["docs/guide.md"] != "l1-local\nl2\nl3\nupstream\nl5\n" {
+		t.Fatalf("文本文件应照常合并, 实得 %q", tree["docs/guide.md"])
+	}
+	out := report.String()
+	if !strings.Contains(out, "合并 2，其中冲突 1") {
+		t.Fatalf("报告应写出合并数与冲突数（非文本文件计入冲突）:\n%s", out)
+	}
+	// 整行对拍（带情形后缀）：文件名同时出现在前面的判脏清单里
+	if !strings.Contains(out, "\n  assets/logo.bin（非文本文件，未合并，本地版保留）\n") {
+		t.Fatalf("冲突清单应列出非文本文件及其情形:\n%s", out)
+	}
+}
+
+// placeholderConfig 使用者的配置文件内容（占位值，不是真实口令）。
+const placeholderConfig = "[app]\nname = \"mine\"\n\n[data]\npassword = \"placeholder\"\n"
+
+// storageGitignore 模板仓 storage/.gitignore 的内容：storage 下默认全部
+// 忽略，只放行配置示例与 CI 配置——使用者自己的 config.toml 不入 git。
+const storageGitignore = "*\n!.gitignore\n!config\n!config/*.example.*\n!config/config.ci.toml\n"
+
+// exampleConfig 上游的配置示例；newSectionValue 非空时带 [newsection] 段。
+func exampleConfig(newSectionValue string) string {
+	example := "[app]\nname = \"demo\"\n"
+	if newSectionValue != "" {
+		example += "\n[newsection]\nkey = \"" + newSectionValue + "\"\n"
+	}
+	return example
+}
+
+// buildUpstreamWithConfig 两代上游：v0.1.0 的配置示例只有 [app] 段；
+// v0.2.0 的示例新增 [newsection] 段，internal/a.go 改版。
+func buildUpstreamWithConfig(t *testing.T) (up, head1 string) {
+	t.Helper()
+	up = t.TempDir()
+	git(t, up, "init", "-q", "-b", "main")
+	mkTree(t, up, map[string]string{
+		".mooth-layout":                      "TEMPLATE_LAYOUT_V6",
+		"go.mod":                             "module server-api\n\ngo 1.27\n",
+		"internal/a.go":                      "package internal\n",
+		"storage/.gitignore":                 storageGitignore,
+		"storage/config/config.example.toml": exampleConfig(""),
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen1")
+	git(t, up, "tag", "v0.1.0")
+	head1 = gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{
+		"internal/a.go":                      "package internal // v2\n",
+		"storage/config/config.example.toml": exampleConfig("v"),
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
+	git(t, up, "tag", "v0.2.0")
+	return up, head1
+}
+
+// buildUserWithConfig 使用者仓：装自 head1；本地配置文件 config.toml 不入
+// git（与 init 出生的形态一致），里面是占位值。
+func buildUserWithConfig(t *testing.T, head1 string) string {
+	t.Helper()
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout":                      "TEMPLATE_LAYOUT_V6",
+		"internal/a.go":                      "package internal\n",
+		"storage/.gitignore":                 storageGitignore,
+		"storage/config/config.example.toml": exampleConfig(""),
+	})
+	mkTree(t, repo, map[string]string{"storage/config/config.toml": placeholderConfig})
+	return repo
+}
+
+// TestE2EUpgradeRestoresAppendedConfig 配置回放与恢复走完整升级链：上游
+// 配置示例新增了段——升级把它追加到使用者 config.toml 的末尾，原有内容
+// 不变；升级失败时配置文件截回原长度、与升级前逐字节相同，同批被改写的
+// 平台文件（含配置示例）也恢复。备份目录里没有配置文件的副本，带内容为
+// * 的 .gitignore；备份目录保留下来时报告提示它的位置。
+func TestE2EUpgradeRestoresAppendedConfig(t *testing.T) {
+	up, head1 := buildUpstreamWithConfig(t)
+
+	// 成功：新配置段追加在末尾，备份目录清理
+	repo := buildUserWithConfig(t, head1)
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	tree := readTree(t, repo)
+	if cfg := tree["storage/config/config.toml"]; !strings.HasPrefix(cfg, placeholderConfig) || !strings.Contains(cfg, "[newsection]") {
+		t.Fatalf("新配置段应追加在末尾、原有内容不变, 实得:\n%s", cfg)
+	}
+	if got := tree["storage/config/config.example.toml"]; got != exampleConfig("v") {
+		t.Fatalf("配置示例应接收上游新版, 实得 %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(repo, backupDirName)); !os.IsNotExist(err) {
+		t.Fatalf("成功后备份目录应清理: %v", err)
+	}
+
+	// 失败：配置文件截回，同批改写的文件恢复，备份目录保留并提示位置
+	repo = buildUserWithConfig(t, head1)
+	var report strings.Builder
+	err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: &report, Verify: func() error {
+		return fmt.Errorf("编译失败（模拟）")
+	}})
+	if err == nil {
+		t.Fatal("编译自检失败应报错")
+	}
+	after := readTree(t, repo)
+	if got := after["storage/config/config.toml"]; got != placeholderConfig {
+		t.Fatalf("恢复应把配置文件截回追加前, 实得 %q", got)
+	}
+	for p, want := range map[string]string{
+		"internal/a.go":                      "package internal\n",
+		"storage/config/config.example.toml": exampleConfig(""),
+	} {
+		if got := after[p]; got != want {
+			t.Fatalf("恢复后 %s 应回到升级前, 实得 %q", p, got)
+		}
+	}
+	if !strings.Contains(report.String(), filepath.Join(repo, backupDirName)) {
+		t.Fatalf("备份目录保留下来时报告应提示它的位置:\n%s", report.String())
+	}
+	backup := readTree(t, filepath.Join(repo, backupDirName))
+	if backup[".gitignore"] != "*" {
+		t.Fatalf("备份目录应带内容为 * 的 .gitignore, 实得 %q（备份清单 %s）", backup[".gitignore"], pathsOf(backup))
+	}
+	// 配置示例是平台文件，照常备份；使用者的 config.toml 没有副本
+	if got := backup[backupTreeDir+"/storage/config/config.example.toml"]; got != exampleConfig("") {
+		t.Fatalf("配置示例的升级前内容应在备份里, 实得 %q（备份清单 %s）", got, pathsOf(backup))
+	}
+	for p, content := range backup {
+		if strings.Contains(content, "password") {
+			t.Fatalf("备份目录里不该有配置文件的副本: %s", p)
+		}
 	}
 }
