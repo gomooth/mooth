@@ -128,6 +128,54 @@ func TestScanModuleRefsIgnoresManifest(t *testing.T) {
 	}
 }
 
+// TestScanModuleRefsSkipsDotDirs 点开头的目录不参与扫描（与 go 工具对 ./...
+// 的约定一致）：gen-api 覆盖前的备份目录 .mooth-gen-backup 在项目根下镜像了
+// 模块的相对路径, 其中的引用不是编译依赖；点开头目录里的坏文件也不该让
+// 扫描报错。普通目录里的引用照常被扫到。
+func TestScanModuleRefsSkipsDotDirs(t *testing.T) {
+	root := t.TempDir()
+	writeGoFile(t, filepath.Join(root, "modules", "example", "module.go"), v4StubSrc("example"))
+	// 备份目录里的 controller.go 原件（镜像 modules/<m>/... 相对路径）
+	writeGoFile(t, filepath.Join(root, ".mooth-gen-backup", "20261209-160008", "modules", "example",
+		"userapi", "product", "controller.go"),
+		impSrc("product", "server-api/modules/example/internal/service/user/product"))
+	writeGoFile(t, filepath.Join(root, ".scratch", "ref.go"), impSrc("scratch", "server-api/modules/example"))
+	writeGoFile(t, filepath.Join(root, "cmd", "main.go"), impSrc("main", "server-api/modules/example"))
+
+	t.Run("点开头目录里的引用不计入", func(t *testing.T) {
+		got, err := scanRefs(t, root, "example")
+		if err != nil {
+			t.Fatalf("ScanModuleRefs 报错: %v", err)
+		}
+		if want := []string{"cmd/main.go"}; !slices.Equal(got, want) {
+			t.Fatalf("点开头目录里的引用不得计入, 普通目录里的引用照常命中, got %v, want %v", got, want)
+		}
+	})
+
+	t.Run("点开头目录里的坏文件不报错", func(t *testing.T) {
+		writeGoFile(t, filepath.Join(root, ".cache", "bad.go"), "not go code\n")
+		if _, err := scanRefs(t, root, "example"); err != nil {
+			t.Fatalf("点开头目录里的坏文件不得让扫描报错, 实际: %v", err)
+		}
+	})
+}
+
+// TestScanModuleRefsRootDotDirStillScanned 跳过规则只作用于项目根之下的目录：
+// 项目根自身以点开头时（如 ~/.project）整棵树照常扫描, 不得连根跳过。
+func TestScanModuleRefsRootDotDirStillScanned(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".project")
+	writeGoFile(t, filepath.Join(root, "modules", "example", "module.go"), v4StubSrc("example"))
+	writeGoFile(t, filepath.Join(root, "cmd", "main.go"), impSrc("main", "server-api/modules/example"))
+
+	got, err := scanRefs(t, root, "example")
+	if err != nil {
+		t.Fatalf("ScanModuleRefs 报错: %v", err)
+	}
+	if want := []string{"cmd/main.go"}; !slices.Equal(got, want) {
+		t.Fatalf("项目根以点开头时普通目录里的引用应照常命中, got %v, want %v", got, want)
+	}
+}
+
 // TestScanModuleRefsParseError 坏 .go 文件（缺 package 声明）→ 报错点名
 // 文件, 绝不静默跳过（漏检依赖比报错危险）。
 func TestScanModuleRefsParseError(t *testing.T) {
