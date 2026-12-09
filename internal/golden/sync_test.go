@@ -5,26 +5,43 @@ package golden
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 // fixtureRoot mooth 仓内 golden fixture 根（模拟模板仓 modules/ 目录布局）。
 var fixtureRoot = filepath.Join("..", "..", "testdata", "golden", "modules")
 
-// templateModulesDir 定位模板仓 modules/ 目录（mooth 的兄弟 checkout）。
-// 独立 CI 只 checkout mooth 时跳过对比，fixture 存在性仍由 TestFixtureTreePresent 把关。
+// templateModulesPath 模板仓 modules/ 目录（mooth 的兄弟 checkout），相对本包的
+// 测试工作目录。包级变量而非函数内常量：用例可改指其他目录，验证找不到模板仓
+// 时的跳过与失败分支。
+var templateModulesPath = filepath.Join("..", "..", "..", "quick-server-template", "modules")
+
+// requireTemplateRepoEnv 置为 1 时找不到模板仓按失败处理：独立 checkout 只有
+// mooth 时跳过是正常形态，CI 需要确认模板仓在位时显式声明。
+const requireTemplateRepoEnv = "MOOTH_REQUIRE_TEMPLATE_REPO"
+
+// templateModulesDir 找到模板仓时原样返回路径；找不到时跳过并在输出里明示
+// 「已跳过：未找到模板仓」，设置了 MOOTH_REQUIRE_TEMPLATE_REPO=1 则失败。独立 CI
+// 只 checkout mooth 时跳过对比，fixture 存在性仍由 TestFixtureTreePresent 把关。
 func templateModulesDir(t *testing.T) string {
 	t.Helper()
 
-	dir := filepath.Join("..", "..", "..", "quick-server-template", "modules")
-	st, err := os.Stat(dir)
-	if err != nil || !st.IsDir() {
-		t.Skipf("模板仓不可达（%s），跳过与模板仓的一致性对比", dir)
+	st, err := os.Stat(templateModulesPath)
+	if err == nil && st.IsDir() {
+		return templateModulesPath
 	}
-	return dir
+	missing := fmt.Sprintf("未找到模板仓（%s）", templateModulesPath)
+	if os.Getenv(requireTemplateRepoEnv) == "1" {
+		t.Fatalf("%s：已设置 %s=1，找不到模板仓按失败处理；请把模板仓 clone 到该路径", missing, requireTemplateRepoEnv)
+	}
+	t.Skipf("已跳过：%s；独立 checkout 下跳过属正常，需要比对时把模板仓 clone 到该路径", missing)
+	return ""
 }
 
 // TestFixtureTreePresent fixture 骨架必须齐备（不依赖模板仓路径）：
@@ -155,4 +172,91 @@ func listFiles(dir string) ([]string, error) {
 		return nil
 	})
 	return files, err
+}
+
+// goldenProbeEnv 非空时 TestGoldenTemplateRepoMissing 充当子进程探针：把模板仓
+// 路径指向该值后照常定位模板仓（结果是跳过、失败或正常返回）。
+const goldenProbeEnv = "MOOTH_TEST_GOLDEN_TEMPLATE_PATH"
+
+// TestGoldenTemplateRepoMissing 找不到模板仓时的两条分支：默认跳过并在输出里
+// 明示「已跳过：未找到模板仓」；设置 MOOTH_REQUIRE_TEMPLATE_REPO=1 时失败。
+// 跳过与失败都会终止当前用例，分支结果只能在子进程里观察——用例重新执行自身
+// 所在的测试二进制，经环境变量把路径指向指定目录，再检查子进程的输出与退出码。
+func TestGoldenTemplateRepoMissing(t *testing.T) {
+	if dir, ok := os.LookupEnv(goldenProbeEnv); ok {
+		templateModulesPath = dir
+		if got := templateModulesDir(t); got != dir {
+			t.Fatalf("找到模板仓时应原样返回路径 %q，实际 %q", dir, got)
+		}
+		return
+	}
+
+	missing := filepath.Join(t.TempDir(), "no-such-template-repo")
+	present := t.TempDir()
+	cases := []struct {
+		name     string
+		path     string // 探针指向的模板仓路径
+		require  string // MOOTH_REQUIRE_TEMPLATE_REPO 的取值
+		fails    bool   // 期望子进程以失败结束
+		wants    []string
+		notWants []string
+	}{
+		{
+			name:  "找不到模板仓时跳过并明示",
+			path:  missing,
+			wants: []string{"--- SKIP", "已跳过：未找到模板仓"},
+		},
+		{
+			name:     "声明必须找到时失败",
+			path:     missing,
+			require:  "1",
+			fails:    true,
+			wants:    []string{"--- FAIL", "未找到模板仓", requireTemplateRepoEnv + "=1"},
+			notWants: []string{"--- SKIP"},
+		},
+		{
+			name:     "找得到时不跳过",
+			path:     present,
+			notWants: []string{"--- SKIP", "--- FAIL"},
+		},
+		{
+			name:     "声明必须找到且找得到时正常通过",
+			path:     present,
+			require:  "1",
+			notWants: []string{"--- SKIP", "--- FAIL"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestGoldenTemplateRepoMissing$", "-test.v")
+			cmd.Env = goldenProbeEnvList(tc.path, tc.require)
+			out, err := cmd.CombinedOutput()
+			if failed := err != nil; failed != tc.fails {
+				t.Fatalf("子进程失败状态应为 %v，实际 err=%v；输出:\n%s", tc.fails, err, out)
+			}
+			for _, want := range tc.wants {
+				if !strings.Contains(string(out), want) {
+					t.Errorf("子进程输出应含 %q:\n%s", want, out)
+				}
+			}
+			for _, notWant := range tc.notWants {
+				if strings.Contains(string(out), notWant) {
+					t.Errorf("子进程输出不应含 %q:\n%s", notWant, out)
+				}
+			}
+		})
+	}
+}
+
+// goldenProbeEnvList 探针子进程的环境：去掉宿主环境里的两个相关变量（避免宿主
+// 的取值盖过用例指定的取值），再补上用例指定的取值。
+func goldenProbeEnvList(path, require string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, goldenProbeEnv+"=") || strings.HasPrefix(kv, requireTemplateRepoEnv+"=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, goldenProbeEnv+"="+path, requireTemplateRepoEnv+"="+require)
 }
