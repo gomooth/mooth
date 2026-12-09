@@ -69,6 +69,14 @@ type renderCtx struct {
 	Lang         string    // lang.json 渲染时设置（zh-CN / en-US；扩语言加 spec 即可，语言发现是动态的）
 	CurFace      *faceInfo // 面模板（face_http/service）渲染时设置
 
+	// TopicTitle/TopicName 词汇表骨架（topics.go.tmpl）随骨架落下的 topic 常量：
+	// 常量名 Topic<TopicTitle>、值 <TopicName>。两者为空 = consumer 面渲染，落下
+	// 以模块名命名的演示 topic（Topic<Title> = "<Name>"，模块装配文件登记消费者
+	// 示例时引用它）；add-consumer/add-producer 新建词汇表时设为 --topic——增量
+	// 命令的 topic 已有处理函数或发送函数引用，再带模块演示常量则无人引用。
+	TopicTitle string
+	TopicName  string
+
 	HasJob      bool
 	HasConsumer bool
 	HTTPFaces   []faceInfo

@@ -3,10 +3,6 @@
 // 消费与生产共享同一词汇表。
 package core
 
-// TopicDemo demo 消费者演示 topic（模块消息词汇表：消费与生产共享）。
-
-const TopicDemo = "demo"
-
 // TopicDemoEvents demo.events topic（模块消息词汇表：消费与生产共享）。
 
 const TopicDemoEvents = "demo.events"

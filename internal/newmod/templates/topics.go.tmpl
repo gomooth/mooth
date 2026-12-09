@@ -3,8 +3,13 @@
 // 消费与生产共享同一词汇表。
 package core
 
+{{if .TopicName -}}
+// Topic{{.TopicTitle}} {{.TopicName}} topic（模块消息词汇表：消费与生产共享）。
+
+{{else -}}
 // Topic{{.Title}} {{.Name}} 消费者演示 topic（模块消息词汇表：消费与生产共享）。
 
-const Topic{{.Title}} = "{{.Name}}"
+{{end -}}
+const Topic{{if .TopicTitle}}{{.TopicTitle}}{{else}}{{.Title}}{{end}} = "{{if .TopicName}}{{.TopicName}}{{else}}{{.Name}}{{end}}"
 
 // NOTE: 新 topic 常量加在此处之前

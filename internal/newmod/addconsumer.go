@@ -17,8 +17,9 @@ type AddConsumerOptions struct {
 }
 
 // AddConsumer 给既有模块追加一个消费者（topic 级，B3）：产 consumer/<snake>.go
-// 引擎无关处理器（consumer_topic.go.tmpl，已存在报错不覆盖）；topics.go 不存在时
-// 经 topics.go.tmpl 建骨架，常量经 AppendTopicConst 锚前追加（幂等）；Register 登记块
+// 引擎无关处理器（consumer_topic.go.tmpl，已存在报错不覆盖）；词汇表 topics.go
+// 不存在时新建（只含本 topic 的常量），已存在则把本 topic 的常量锚前追加
+// （幂等）；Register 登记块
 // 插消费者分 kind 锚前（insertBeforeAnchor 回退链），imports 复用 add-face 补丁机制；
 // 登记以 core.Topic<Pascal> 引用为标记幂等。全程 gofmt 校验。
 func AddConsumer(opts AddConsumerOptions) error {
@@ -64,14 +65,8 @@ func AddConsumer(opts AddConsumerOptions) error {
 
 	modCtx := renderCtx{Name: opts.Module, Title: toTitle(opts.Module)}
 
-	// 2. topics 词汇表：不存在经模板建骨架（模块演示常量 + 锚），常量幂等追加
-	topicsRel := filepath.Join("internal", "core", "topics.go")
-	if _, err := os.Stat(filepath.Join(root, topicsRel)); os.IsNotExist(err) {
-		if err := renderFile(modCtx, fileSpec{tmpl: "topics.go.tmpl", rel: topicsRel}, root); err != nil {
-			return err
-		}
-	}
-	if err := AppendTopicConst(filepath.Join(root, topicsRel), opts.Topic); err != nil {
+	// 2. topics 词汇表（不存在时新建，只含本 topic 的常量）
+	if err := ensureTopics(root, opts.Module, opts.Topic); err != nil {
 		return err
 	}
 

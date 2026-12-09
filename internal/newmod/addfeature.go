@@ -88,6 +88,22 @@ func AppendTopicConst(topicsPath, topic string) error {
 	return os.WriteFile(topicsPath, []byte(formatted), 0o644)
 }
 
+// ensureTopics 模块词汇表 internal/core/topics.go 的就位（add-consumer/add-producer
+// 共用）：文件不存在时经模板新建，只落 topic 对应的常量与追加锚（不带模块演示
+// 常量——没有消费者面的模块里无人引用它）；topic 的常量不在词汇表时锚前追加
+// （已存在跳过）。
+func ensureTopics(root, module, topic string) error {
+	rel := filepath.Join("internal", "core", "topics.go")
+	path := filepath.Join(root, rel)
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		ctx := renderCtx{Name: module, Title: toTitle(module), TopicTitle: TopicPascal(topic), TopicName: topic}
+		if err := renderFile(ctx, fileSpec{tmpl: "topics.go.tmpl", rel: rel}, root); err != nil {
+			return err
+		}
+	}
+	return AppendTopicConst(path, topic)
+}
+
 // EnsureCorePackage 模块 internal/core 包存在性守卫（topic 常量与任务/命令入口的
 // 落点；对齐 TestAddFaceJobRequiresCore 先例：非 mooth 生成的模块报错点名）。
 func EnsureCorePackage(root string) error {

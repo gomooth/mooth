@@ -382,7 +382,7 @@ func TestAddConsumerConsecutiveSeparatorTopic(t *testing.T) {
 }
 
 // TestAddConsumerFreshTopics 基座无 consumer 面（topics.go 不存在）：经 topics.go.tmpl
-// 建骨架（模块演示常量 + topic 锚）后追加新常量；登记块与 imports
+// 新建词汇表（只含本 topic 的常量与追加锚）；登记块与 imports
 // （mqhelper/consumer 一并新补）齐备。
 func TestAddConsumerFreshTopics(t *testing.T) {
 	dir := t.TempDir()
@@ -399,19 +399,7 @@ func TestAddConsumerFreshTopics(t *testing.T) {
 	}
 
 	root := filepath.Join(dir, "demo")
-	topics, err := os.ReadFile(filepath.Join(root, "internal", "core", "topics.go"))
-	if err != nil {
-		t.Fatalf("应经模板建 internal/core/topics.go: %v", err)
-	}
-	for _, want := range []string{
-		`const TopicDemo = "demo"`,
-		`const TopicDemoEvents = "demo.events"`,
-		"// NOTE: 新 topic 常量加在此处之前",
-	} {
-		if !strings.Contains(string(topics), want) {
-			t.Errorf("topics.go 应含 %q:\n%s", want, topics)
-		}
-	}
+	assertOnlyTopicConst(t, readTopics(t, dir, "demo"), "TopicDemoEvents")
 
 	module, err := os.ReadFile(filepath.Join(root, "module.go"))
 	if err != nil {
@@ -627,4 +615,20 @@ func TestAddConsumerGolden(t *testing.T) {
 			assertTreeEqual(t, filepath.Join(goldenAddConsumerDir, tc.name), filepath.Join(dir, "demo"))
 		})
 	}
+}
+
+// TestAddConsumerNoDemoConstant 模块没有消费者面、尚无词汇表时追加消费者：
+// 新建的 topics.go 只含与 --topic 对应的常量，不生成无人引用的模块演示常量
+// TopicDemo（与 add-producer 同一建骨架路径）。
+func TestAddConsumerNoDemoConstant(t *testing.T) {
+	dir := t.TempDir()
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceJob}, EcodeStart: 12, ModulesDir: dir}); err != nil {
+		t.Fatalf("基座渲染失败: %v", err)
+	}
+
+	if err := AddConsumer(AddConsumerOptions{Module: "demo", Topic: "demo.events", ModulesDir: dir}); err != nil {
+		t.Fatalf("追加消费者失败: %v", err)
+	}
+
+	assertOnlyTopicConst(t, readTopics(t, dir, "demo"), "TopicDemoEvents")
 }

@@ -3,9 +3,43 @@ package newmod
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// topicConstRe topics.go 词汇表常量声明行（const <名> = "<topic>"）。
+var topicConstRe = regexp.MustCompile(`(?m)^const (Topic\w+) = "([^"]*)"$`)
+
+// topicConsts 词汇表内的常量名，按出现先后。
+func topicConsts(topics string) []string {
+	var names []string
+	for _, m := range topicConstRe.FindAllStringSubmatch(topics, -1) {
+		names = append(names, m[1])
+	}
+	return names
+}
+
+// readTopics 读取模块的 internal/core/topics.go。
+func readTopics(t *testing.T, dir, module string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, module, "internal", "core", "topics.go"))
+	if err != nil {
+		t.Fatalf("应存在 internal/core/topics.go: %v", err)
+	}
+	return string(data)
+}
+
+// assertOnlyTopicConst 词汇表只含指定常量与追加锚。
+func assertOnlyTopicConst(t *testing.T, topics string, want ...string) {
+	t.Helper()
+	if got := topicConsts(topics); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("词汇表常量应为 %v，实际 %v:\n%s", want, got, topics)
+	}
+	if !strings.Contains(topics, "// NOTE: 新 topic 常量加在此处之前") {
+		t.Errorf("词汇表应保留追加锚:\n%s", topics)
+	}
+}
 
 // TestAddProducer happy path（consumer 面单基座，topics.go 已含模块演示常量与锚）：
 // 产 internal/core/producer.go 薄发送函数（PublishDemoEvents 引 TopicDemoEvents、
@@ -115,6 +149,27 @@ func TestAddProducer(t *testing.T) {
 	}
 	if string(moduleBefore) != string(moduleFinal) {
 		t.Errorf("追加生产者始终不得改动模块装配文件:\n%s", moduleFinal)
+	}
+}
+
+// TestAddProducerNoDemoConstant 模块没有消费者面、尚无词汇表时追加生产者：
+// 新建的 topics.go 只含与 --topic 对应的常量。以模块名命名的演示常量
+// TopicDemo 只在消费者面有用（模块装配文件登记消费者示例时引用），没有
+// 消费者面的模块里无人引用，不生成。
+func TestAddProducerNoDemoConstant(t *testing.T) {
+	dir := t.TempDir()
+	if err := Render(Options{Name: "demo", Faces: []Face{FaceUser}, EcodeStart: 12, ModulesDir: dir}); err != nil {
+		t.Fatalf("基座渲染失败: %v", err)
+	}
+
+	if err := AddProducer(AddProducerOptions{Module: "demo", Topic: "demo.events", ModulesDir: dir}); err != nil {
+		t.Fatalf("追加生产者失败: %v", err)
+	}
+
+	topics := readTopics(t, dir, "demo")
+	assertOnlyTopicConst(t, topics, "TopicDemoEvents")
+	if !strings.Contains(topics, `const TopicDemoEvents = "demo.events"`) {
+		t.Errorf("词汇表应含 topic 常量:\n%s", topics)
 	}
 }
 

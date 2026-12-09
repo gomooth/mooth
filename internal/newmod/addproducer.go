@@ -25,8 +25,8 @@ type AddProducerOptions struct {
 
 // AddProducer 给既有模块追加一个生产者发送函数（topic 级，B4）：产 internal/core/producer.go
 // 薄发送函数（producer.go.tmpl 建骨架含 producer 锚，已存在跳过建；func Publish<Pascal>
-// 锚前追加，已存在跳过——幂等）；topics.go 不存在时经 topics.go.tmpl 建骨架，常量经
-// AppendTopicConst 锚前追加（幂等复用）。**不改 Register**——生产端无登记，引擎选择归
+// 锚前追加，已存在跳过——幂等）；词汇表 topics.go 不存在时新建（只含本 topic 的常量），
+// 已存在则把本 topic 的常量锚前追加（幂等复用）。**不改 Register**——生产端无登记，引擎选择归
 // [producer] 配置（生成物引擎无关）。engine 仅归一校验（redis 缺省），不做引擎连带
 // 启用（B7 接管）。全程 gofmt 校验。
 func AddProducer(opts AddProducerOptions) error {
@@ -61,15 +61,9 @@ func AddProducer(opts AddProducerOptions) error {
 
 	modCtx := renderCtx{Name: opts.Module, Title: toTitle(opts.Module)}
 
-	// 1. topics 词汇表：不存在经模板建骨架（模块演示常量 + 锚），常量幂等追加。
+	// 1. topics 词汇表（不存在时新建，只含本 topic 的常量）。
 	// 先于 producer——常量独立成立，producer 追加失败不遗留坏引用
-	topicsRel := filepath.Join("internal", "core", "topics.go")
-	if _, err := os.Stat(filepath.Join(root, topicsRel)); os.IsNotExist(err) {
-		if err := renderFile(modCtx, fileSpec{tmpl: "topics.go.tmpl", rel: topicsRel}, root); err != nil {
-			return err
-		}
-	}
-	if err := AppendTopicConst(filepath.Join(root, topicsRel), opts.Topic); err != nil {
+	if err := ensureTopics(root, opts.Module, opts.Topic); err != nil {
 		return err
 	}
 
