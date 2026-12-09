@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/gomooth/mooth/internal/engineenable"
 	"github.com/gomooth/mooth/internal/newmod"
 )
 
@@ -49,7 +51,8 @@ func statusOf(t *testing.T, rep Report, check string) (Status, string) {
 	return "", ""
 }
 
-// TestDoctorHealthy 正常基座：全 ok、HasFail false（编译检查真跑 fixture）。
+// TestDoctorHealthy 正常基座：全 ok、HasFail false（编译检查真跑 fixture）；
+// build 项成功文案点名自检的两步（构建与静态检查），不得只提构建。
 func TestDoctorHealthy(t *testing.T) {
 	rep := RunDoctor(copyFixture(t))
 	for _, check := range []string{"repo", "layout", "config", "engines", "build"} {
@@ -57,14 +60,17 @@ func TestDoctorHealthy(t *testing.T) {
 			t.Errorf("%s 应 ok，实际 %s: %s", check, st, detail)
 		}
 	}
+	if _, detail := statusOf(t, rep, "build"); !strings.Contains(detail, buildStep) || !strings.Contains(detail, vetStep) {
+		t.Errorf("build 成功文案应点名两步自检（%s 与 %s），实际: %s", buildStep, vetStep, detail)
+	}
 	if rep.HasFail() {
 		t.Error("健康基座不应有 fail")
 	}
 }
 
 // TestDoctorVirginClone fresh clone 无 config.toml（storage/.gitignore=*）：
-// config 项 warn 且指路 cp、engines 项 skip（无值可查）、编译照跑 ok、退出码
-// 语义（HasFail）为 false——「全绿 = exit 0 允许 warn」（Review Focus #2）。
+// config 项 warn 且指路 cp、engines 项 warn 并说明仅检查依赖行（不跳过）、
+// 编译照跑 ok、退出码语义（HasFail）为 false——「全绿 = exit 0 允许 warn」。
 func TestDoctorVirginClone(t *testing.T) {
 	dir := copyFixture(t)
 	if err := os.Remove(filepath.Join(dir, "storage", "config", "config.toml")); err != nil {
@@ -75,8 +81,8 @@ func TestDoctorVirginClone(t *testing.T) {
 	if st != StatusWarn || !strings.Contains(detail, "cp storage/config") {
 		t.Errorf("virgin config 应 warn 且指路 cp，实际 %s: %s", st, detail)
 	}
-	if st, _ := statusOf(t, rep, "engines"); st != StatusSkip {
-		t.Errorf("virgin engines 应 skip（config 缺失无值可查），实际 %s", st)
+	if st, detail := statusOf(t, rep, "engines"); st != StatusWarn || !strings.Contains(detail, "配置缺失") {
+		t.Errorf("virgin engines 应 warn 并说明仅检查依赖行（不跳过），实际 %s: %s", st, detail)
 	}
 	if st, _ := statusOf(t, rep, "build"); st != StatusOK {
 		t.Errorf("virgin 编译应照跑 ok，实际 %s", st)
@@ -175,7 +181,8 @@ func TestDoctorEngineEmptySemantics(t *testing.T) {
 // 缺陷，不阻断 exit 0）；接线有缺口时仍 fail 且不叠加警示行。
 func TestEnginesCheckHttpsqSemanticsWarn(t *testing.T) {
 	enginesSrc := "mqhelper.RegisterEngine(\"httpsqs\", nil)\n"
-	goModSrc := "require github.com/gomooth/mq-httpsqs v0.9.0\n"
+	// 驱动版本取钉版表的值：本用例只看投递语义警示，不夹带版本差异
+	goModSrc := "require github.com/gomooth/mq-httpsqs " + engineenable.Drivers["httpsqs"].Version + "\n"
 	cfg := "[consumer]\nengine = \"httpsqs\"\n\n[consumer.httpsqs]\naddr = \"http://localhost:1218\"\n"
 	warnLine := "httpsqs 引擎投递语义为至多一次，崩溃窗口可能丢消息"
 
@@ -190,6 +197,9 @@ func TestEnginesCheckHttpsqSemanticsWarn(t *testing.T) {
 		if strings.Contains(detail, "未接线") {
 			t.Errorf("三落点齐备不应报接线缺口，实际: %s", detail)
 		}
+		if strings.Contains(detail, "钉版") {
+			t.Errorf("驱动版本与钉版一致时不应出现版本差异提示，实际: %s", detail)
+		}
 	})
 
 	t.Run("wiring gap stays fail without semantics line", func(t *testing.T) {
@@ -202,6 +212,194 @@ func TestEnginesCheckHttpsqSemanticsWarn(t *testing.T) {
 		}
 		if strings.Contains(detail, warnLine) {
 			t.Errorf("未接线不应叠加投递语义警示行，实际: %s", detail)
+		}
+	})
+}
+
+// staleVersion 任意一个不等于钉版的驱动版本，作 go.mod 一侧的落后取值。
+const staleVersion = "v0.7.0"
+
+// staleDiffersFromPins 夹具前提：落后取值与各引擎的当前钉版都不同，否则
+// 「版本落后」的断言失去意义。
+func staleDiffersFromPins(t *testing.T) {
+	t.Helper()
+	for _, engine := range []string{"kafka", "httpsqs", "rabbitmq"} {
+		if engineenable.Drivers[engine].Version == staleVersion {
+			t.Fatalf("夹具失效：落后取值 %s 等于 %s 的当前钉版", staleVersion, engine)
+		}
+	}
+}
+
+// pinnedRequire 生成「驱动依赖行版本与钉版一致」的 go.mod 文本（单行 require）。
+func pinnedRequire(engine string) string {
+	return "require " + engineenable.Drivers[engine].Pkg + " " + engineenable.Drivers[engine].Version + "\n"
+}
+
+// staleRequire 生成「驱动依赖行版本落后于钉版」的 go.mod 文本（单行 require）。
+func staleRequire(engine string) string {
+	return "require " + engineenable.Drivers[engine].Pkg + " " + staleVersion + "\n"
+}
+
+// TestEnginePinDeltas 逐引擎比较 go.mod 驱动版本与 mooth 钉版：版本一致、
+// 或 go.mod 未依赖该引擎的，不出现在结果里；不一致的每个引擎一条
+// 「引擎: go.mod 版本，mooth 钉 版本」。块内行与单行 require 都要认得，
+// 模块路径按整段匹配（同前缀的其他模块不算），多个引擎按引擎名升序。
+// 依赖行只认 require 的单行与块内行：replace / exclude 块内行的首字段同样
+// 是模块路径，不得读出版本、不得算作已依赖——否则 go.mod 里只剩 replace
+// 块（如引擎移除后 go mod tidy 删掉 require、保留 replace）时，会提示一条
+// 不存在的版本差异。
+func TestEnginePinDeltas(t *testing.T) {
+	staleDiffersFromPins(t)
+	kafka := engineenable.Drivers["kafka"]
+	// staleDelta 该引擎版本落后时应有的一条差异
+	staleDelta := func(engine string) string {
+		return engine + ": go.mod " + staleVersion + "，mooth 钉 " + engineenable.Drivers[engine].Version
+	}
+	// 块内行首字段是驱动模块路径的 replace / exclude 块，以及对照用的 require 块
+	replaceBlock := "replace (\n\t" + kafka.Pkg + " => ../mq-kafka\n)\n"
+	versionedReplaceBlock := "replace (\n\t" + kafka.Pkg + " " + staleVersion + " => ../mq-kafka\n)\n"
+	excludeBlock := "exclude (\n\t" + kafka.Pkg + " " + staleVersion + "\n)\n"
+	pinnedBlock := "require (\n\t" + kafka.Pkg + " " + kafka.Version + " // indirect\n)\n"
+
+	cases := []struct {
+		name     string
+		goModSrc string
+		want     []string
+	}{
+		{"无引擎驱动依赖", "module server-api\n\ngo 1.27\n", nil},
+		{"版本一致", pinnedRequire("kafka"), nil},
+		{"单行 require 版本落后", staleRequire("kafka"), []string{staleDelta("kafka")}},
+		{"块内行带行尾注释",
+			"module server-api\n\nrequire (\n\t" + kafka.Pkg + " " + staleVersion + " // indirect\n)\n",
+			[]string{staleDelta("kafka")}},
+		{"一致与落后并存", pinnedRequire("httpsqs") + staleRequire("kafka"), []string{staleDelta("kafka")}},
+		{"多引擎按引擎名升序", staleRequire("rabbitmq") + staleRequire("kafka") + staleRequire("httpsqs"),
+			[]string{staleDelta("httpsqs"), staleDelta("kafka"), staleDelta("rabbitmq")}},
+		{"同前缀的其他模块不算该引擎", "require " + kafka.Pkg + "-extra " + staleVersion + "\n", nil},
+		{"replace 与 exclude 行不算依赖行",
+			"replace " + kafka.Pkg + " => ../mq-kafka\n\nexclude " + kafka.Pkg + " " + staleVersion + "\n", nil},
+		{"只有 replace 块、没有该依赖", replaceBlock, nil},
+		{"replace 块排在 require 之前", replaceBlock + "\n" + pinnedBlock, nil},
+		{"replace 块内带旧版本的行不算依赖行", versionedReplaceBlock, nil},
+		{"exclude 块内的行不算依赖行", excludeBlock, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := enginePinDeltas(c.goModSrc)
+			if !slices.Equal(got, c.want) {
+				t.Errorf("enginePinDeltas 结果不符:\n得到: %q\n期望: %q\ngo.mod:\n%s", got, c.want, c.goModSrc)
+			}
+		})
+	}
+
+	// 依赖行的判定：版本差异与「是否已依赖」同出 goModRequireVersion 一处。
+	// replace / exclude 块内的行不得读出版本，也不得算作已依赖；replace 块
+	// 之后的 require 块照常识别。
+	depCases := []struct {
+		name     string
+		goModSrc string
+		want     string
+		ok       bool
+	}{
+		{"只有 replace 块", replaceBlock, "", false},
+		{"replace 块内带旧版本的行", versionedReplaceBlock, "", false},
+		{"只有 exclude 块", excludeBlock, "", false},
+		{"replace 块排在 require 之前", replaceBlock + "\n" + pinnedBlock, kafka.Version, true},
+	}
+	for _, c := range depCases {
+		t.Run("依赖行判定/"+c.name, func(t *testing.T) {
+			version, ok := goModRequireVersion(c.goModSrc, kafka.Pkg)
+			if version != c.want || ok != c.ok {
+				t.Errorf("goModRequireVersion = (%q, %v)，期望 (%q, %v)\ngo.mod:\n%s", version, ok, c.want, c.ok, c.goModSrc)
+			}
+		})
+	}
+}
+
+// TestEnginesCheckReportsStalePin go.mod 里的引擎驱动版本与 mooth 钉版不一致：
+// 接线本身没有缺口时不判失败，升为告警并在详情里点名引擎与两个版本——已接线
+// 的驱动照常可用，但同一版本的 mooth 下次连带启用会写入另一个版本。版本
+// 比较不依赖配置，配置缺失时同样提示。
+func TestEnginesCheckReportsStalePin(t *testing.T) {
+	staleDiffersFromPins(t)
+	enginesSrc := "mqhelper.RegisterEngine(\"kafka\", nil)\nmqhelper.RegisterProducer(\"kafka\", nil)\n"
+	cfg := "[consumer]\nengine = \"kafka\"\n\n[consumer.kafka]\naddrs = [\"127.0.0.1:9092\"]\n"
+	pinned := engineenable.Drivers["kafka"].Version
+
+	for name, checkCfg := range map[string]string{"有配置": cfg, "配置缺失": ""} {
+		t.Run(name+"时提示版本落后", func(t *testing.T) {
+			st, detail := enginesCheck(checkCfg, enginesSrc, staleRequire("kafka"))
+			if st != StatusWarn {
+				t.Errorf("驱动版本落后于钉版应 warn，实际 %s: %s", st, detail)
+			}
+			if !strings.Contains(detail, "kafka") || !strings.Contains(detail, pinned) {
+				t.Errorf("详情应点名引擎 kafka 与钉版 %s，实际: %s", pinned, detail)
+			}
+			if strings.Contains(detail, "未接线") {
+				t.Errorf("版本差异不是接线缺口，实际: %s", detail)
+			}
+		})
+	}
+
+	t.Run("版本一致时不提示", func(t *testing.T) {
+		st, detail := enginesCheck(cfg, enginesSrc, pinnedRequire("kafka"))
+		if st != StatusOK {
+			t.Errorf("接线齐备且驱动版本与钉版一致应 ok，实际 %s: %s", st, detail)
+		}
+		if strings.Contains(detail, "钉版") {
+			t.Errorf("版本一致时不应出现版本差异提示，实际: %s", detail)
+		}
+	})
+}
+
+// TestEnginesCheckWithoutConfig 配置缺失时引擎检查不跳过：引擎值无从查起，
+// 配置缺失本身按告警计；engines.go 已注册引擎的 go.mod 依赖行与驱动钉版
+// 不依赖配置，照常核对——缺依赖行判失败（编译即红），其余给出核对结论。
+func TestEnginesCheckWithoutConfig(t *testing.T) {
+	staleDiffersFromPins(t)
+	kafkaSrc := "mqhelper.RegisterEngine(\"kafka\", nil)\nmqhelper.RegisterProducer(\"kafka\", nil)\n"
+	pinned := engineenable.Drivers["kafka"].Version
+
+	t.Run("仅缺省引擎", func(t *testing.T) {
+		st, detail := enginesCheck("", "mqhelper.RegisterEngine(\"redis\", nil)\n", "module server-api\n\ngo 1.27\n")
+		if st != StatusWarn {
+			t.Errorf("配置缺失应 warn，实际 %s: %s", st, detail)
+		}
+		if !strings.Contains(detail, "配置缺失，仅检查依赖行") {
+			t.Errorf("详情应说明配置缺失时仅检查依赖行，实际: %s", detail)
+		}
+	})
+
+	t.Run("已接线引擎依赖行齐备", func(t *testing.T) {
+		st, detail := enginesCheck("", kafkaSrc, pinnedRequire("kafka"))
+		if st != StatusWarn {
+			t.Errorf("配置缺失且依赖行齐备应 warn（告警只来自配置缺失），实际 %s: %s", st, detail)
+		}
+		if !strings.Contains(detail, "配置缺失") || !strings.Contains(detail, "kafka") {
+			t.Errorf("详情应说明配置缺失并点名已核对的引擎 kafka，实际: %s", detail)
+		}
+		if strings.Contains(detail, "缺依赖") || strings.Contains(detail, "钉版") {
+			t.Errorf("依赖行齐备且版本一致时不应报缺口或版本差异，实际: %s", detail)
+		}
+	})
+
+	t.Run("已接线引擎缺依赖行", func(t *testing.T) {
+		st, detail := enginesCheck("", kafkaSrc, "module server-api\n\ngo 1.27\n")
+		if st != StatusFail {
+			t.Errorf("engines.go 已注册的引擎缺 go.mod 依赖应 fail，实际 %s: %s", st, detail)
+		}
+		if !strings.Contains(detail, "kafka") || !strings.Contains(detail, "go.mod") {
+			t.Errorf("详情应点名引擎 kafka 与 go.mod 依赖，实际: %s", detail)
+		}
+	})
+
+	t.Run("驱动版本落后于钉版", func(t *testing.T) {
+		st, detail := enginesCheck("", kafkaSrc, staleRequire("kafka"))
+		if st != StatusWarn {
+			t.Errorf("配置缺失且版本落后应 warn，实际 %s: %s", st, detail)
+		}
+		if !strings.Contains(detail, "配置缺失") || !strings.Contains(detail, "kafka") || !strings.Contains(detail, pinned) {
+			t.Errorf("详情应含配置缺失说明与 kafka 的钉版 %s，实际: %s", pinned, detail)
 		}
 	})
 }

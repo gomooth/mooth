@@ -90,7 +90,7 @@ func Run(dirArg string, opts Options) error {
 	// 9. 编译自检（环境性失败：项目保留）
 	if opts.Verify != nil {
 		if err := opts.Verify(target); err != nil {
-			return fmt.Errorf("编译自检未过（项目已保留在 %s，不回滚）：若为依赖拉取失败，检查本机 GOPROXY/网络环境后可重跑 go build ./...：%w", target, err)
+			return fmt.Errorf("编译自检未过（项目已保留在 %s，不回滚）：若为依赖拉取失败，检查本机 GOPROXY/网络环境后可重跑 go build ./... 与 go vet ./...（静态检查）：%w", target, err)
 		}
 	}
 

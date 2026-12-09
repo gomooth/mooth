@@ -8,10 +8,12 @@
 
 每条命令执行前置对拍仓根 `.mooth-layout`（版本漂移第一秒硬报错并给可粘贴重装指令
 `go install github.com/gomooth/mooth@latest`，模板仓零改动）；产物写盘后收尾自动
-`go build ./...`（失败不回滚、输出透传、指路 `mooth doctor`）。缺参在非交互环境
-（stdin 非 TTY，如 CI/脚本/AI）直接报错并给出完整命令示例，不进交互表单——
-脚本调用一律加 `--no-interactive`。排障第一步 `mooth doctor`（只读零写入，
-`--json` 供机器消费）。
+依次执行 `go build ./...` 与 `go vet ./...`（失败不回滚、输出透传、
+指路 `mooth doctor`）。静态检查会把测试文件一并编译，耗时取决于构建缓存：
+缓存热时约 2 秒，构建之后的首次静态检查约 26 秒，缓存为空时可达数分钟。
+缺参在非交互环境（stdin 非 TTY，如 CI/脚本/AI）直接报错并给出完整命令示例，
+不进交互表单——脚本调用一律加 `--no-interactive`。排障第一步
+`mooth doctor`（只读零写入，`--json` 供机器消费）。
 
 四命令均要求模块已由 [new-module](./new-module.md) 创建（`internal/core` 存在），
 缺省参数走交互式询问。
@@ -40,6 +42,14 @@ topic 常量（已存在复用）、模块根 `Register()` 的 `RegisterConsumer
 配置段。只接线不切引擎——`[consumer].engine` / `[producer].engine` 为部署决策，
 需自行修改。参数校验（引擎名 / topic 字符集 / kafka-group 规则 / 模块存在）先于
 接线执行——非法参数不会改写模板仓。
+
+**钉版策略**：上面的「固定版本」取自 mooth 内置的引擎钉版表（kafka、httpsqs、
+rabbitmq 各一个版本），同一版本的 mooth 写入 `go.mod` 的驱动版本恒定。mooth
+发版前把钉版表对齐到各引擎的最新 tag；引擎在两次 mooth 发版之间又发了新版时，
+钉版不是最新，属正常。`mooth doctor` 的引擎检查会比较 `go.mod` 里的驱动版本与
+当前 mooth 的钉版，不一致时给出告警——仅提示，退出码不变（已接线的驱动照常
+可用）。需要比钉版更新的驱动时，自行执行
+`go get <mq-驱动仓>@<版本> && go mod tidy`，此后 doctor 提示与钉版不一致属预期。
 
 幂等语义：handler 文件已存在即报错拒绝（不覆盖）；模块文件已引用
 `core.Topic<Pascal>` 则跳过登记插入（不重复）。

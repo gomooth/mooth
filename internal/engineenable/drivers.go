@@ -17,10 +17,15 @@ type Driver struct {
 
 // Drivers 引擎名 → 驱动仓坐标。redis 为缺省引擎、模板已接线，不在表内（无连带
 // 启用）；新引擎接入时补此表 + 下方注册块/配置段文本。
+//
+// Version 是钉版：go get 按它写入模板仓 go.mod，同一版本的 mooth 写入的驱动
+// 版本恒定。mooth 发版前把本表对齐到各引擎的最新 tag；引擎在两次 mooth 发版
+// 之间发了新版时，钉版不是最新属正常，mooth doctor 会提示 go.mod 里的驱动
+// 版本与钉版不一致。
 var Drivers = map[string]Driver{
-	"kafka":    {"github.com/gomooth/mq-kafka", "v0.7.0"},
-	"httpsqs":  {"github.com/gomooth/mq-httpsqs", "v0.7.0"},
-	"rabbitmq": {"github.com/gomooth/mq-rabbit", "v0.7.0"},
+	"kafka":    {"github.com/gomooth/mq-kafka", "v0.9.4"},
+	"httpsqs":  {"github.com/gomooth/mq-httpsqs", "v0.9.3"},
+	"rabbitmq": {"github.com/gomooth/mq-rabbit", "v0.9.3"},
 }
 
 // engineImports 引擎 → import 行（别名对齐模板 A2 收敛前 engines.go：mqkafka/

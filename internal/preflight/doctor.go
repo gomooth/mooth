@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/gomooth/mooth/internal/engineenable"
@@ -69,7 +70,7 @@ var requiredConfigSections = []string{"[server]", "[app]", "[data]", "[consumer]
 
 // RunDoctor 在 repoRoot 跑六检查并返回报告（各检查自吞错转 fail/warn，
 // 顶层无 error）。检查顺序：mooth → repo 识别（失败则下游全 skip）→ layout →
-// config（缺失则 engines skip）→ engines → build。
+// config → engines（config 缺失时只核对依赖行与驱动钉版，不跳过）→ build。
 func RunDoctor(repoRoot string) Report {
 	rep := Report{Mooth: MoothInfo{
 		ModuleVersion: ResolveModuleVersion(),
@@ -100,30 +101,29 @@ func RunDoctor(repoRoot string) Report {
 		rep.add("layout", StatusOK, fmt.Sprintf("模板仓声明与 mooth 支持一致（%s）", newmod.TemplateLayoutVersion))
 	}
 
-	// ③ config 完整性 + ④ 引擎接线一致性（config 缺失 → engines skip）
+	// ③ config 完整性 + ④ 引擎接线一致性。config 缺失或读不到时引擎项不跳过：
+	// 引擎值无从查起，但 engines.go 已注册引擎的依赖行与 go.mod 里的驱动版本
+	// 不依赖配置，照常核对。
 	enginesSrc, _ := os.ReadFile(enginesPath)
 	goModSrc, _ := os.ReadFile(filepath.Join(repoRoot, "go.mod"))
-	cfgPath := filepath.Join(repoRoot, "storage", "config", "config.toml")
-	cfgSrc, cfgErr := os.ReadFile(cfgPath)
-	if os.IsNotExist(cfgErr) {
+	cfgSrc, cfgErr := os.ReadFile(filepath.Join(repoRoot, "storage", "config", "config.toml"))
+	switch {
+	case os.IsNotExist(cfgErr):
 		rep.add("config", StatusWarn, "未找到 storage/config/config.toml（fresh clone 上手第一步）——执行 cp storage/config/config.example.toml storage/config/config.toml")
-		rep.add("engines", StatusSkip, "config.toml 缺失，无引擎值可查")
-	} else if cfgErr != nil {
+	case cfgErr != nil:
 		rep.add("config", StatusFail, "读 config.toml 失败: "+cfgErr.Error())
-		rep.add("engines", StatusSkip, "config.toml 不可读")
-	} else {
-		cfg := string(cfgSrc)
-		st, detail := configCheck(cfg)
+	default:
+		st, detail := configCheck(string(cfgSrc))
 		rep.add("config", st, detail)
-		st, detail = enginesCheck(cfg, string(enginesSrc), string(goModSrc))
-		rep.add("engines", st, detail)
 	}
+	st, detail := enginesCheck(string(cfgSrc), string(enginesSrc), string(goModSrc))
+	rep.add("engines", st, detail)
 
 	// ⑤ 编译（复用乙原语，真跑）
 	if err := BuildVerify(repoRoot); err != nil {
 		rep.add("build", StatusFail, err.Error())
 	} else {
-		rep.add("build", StatusOK, "go build ./... 通过")
+		rep.add("build", StatusOK, buildStep+" 与 "+vetStep+" 均通过")
 	}
 	return rep
 }
@@ -147,17 +147,54 @@ func configCheck(cfg string) (Status, string) {
 	return StatusOK, "config.toml 必需段齐备（[producer] 未配：懒构造，不产消息的项目合法）"
 }
 
-// enginesCheck 引擎接线一致性：consumer 空 = ok（运行时 normalizeEngine 归一
-// redis，与平台行为一致）；producer 空或未配 = 懒构造合法——**无运行时归一**
-// （qst mqhelper GetProducer 对空 engine 返回 ErrProducerNotConfigured，
-// doctor 不得称已归一接线，结论须与运行时一致）；非 redis
-// 引擎三落点核对——engines.go 注册行 + go.mod 依赖 + config 段，缺口 fail 且
-// 点名（运行时确定红：启动即报错，doctor 把「启动才发现」提前到「上手第一
-// 天」）。httpsqs 三落点齐备时追加投递语义警示（at-most-once：破坏性读无
-// 备份协议，崩溃窗口丢消息——语义事实非接线缺陷，warn 放行不阻断）。
-// 单检查项承载双侧语义（Ruling：side 级状态入 detail，项级状态取
-// 最坏——JSON 消费者看整体状态足够决策）。
+// enginesCheck 引擎接线一致性，结论由三部分组成，项级状态取其中最严重的
+// 一个（各部分结论按序写进 detail；JSON 消费者看整体状态足够决策）：
+//
+//   - 有配置时的接线核对（configuredEngineWiring）。
+//   - 配置缺失时只核对依赖行（registeredEngineDeps），不跳过：引擎值无从
+//     查起按 warn 计，但 engines.go 已注册引擎的 go.mod 依赖行不依赖配置，
+//     跳过会让编译即红的缺口在补上配置之前无人发现。
+//   - 驱动钉版（两种情况都查，enginePinDeltas）：go.mod 里的引擎驱动版本与
+//     mooth 钉版不一致时提示。只告警不判失败——已接线的驱动照常可用，差异
+//     只说明它与同一版本 mooth 下次连带启用会写入的版本不同。
 func enginesCheck(cfg, enginesSrc, goModSrc string) (Status, string) {
+	var (
+		parts  []string
+		status Status
+	)
+	if cfg == "" {
+		depStatus, depParts := registeredEngineDeps(enginesSrc, goModSrc)
+		status = atLeastWarn(depStatus) // 配置缺失至少告警；缺依赖的失败保持
+		parts = append(parts, "配置缺失，仅检查依赖行")
+		parts = append(parts, depParts...)
+	} else {
+		status, parts = configuredEngineWiring(cfg, enginesSrc, goModSrc)
+	}
+	if deltas := enginePinDeltas(goModSrc); len(deltas) > 0 {
+		status = atLeastWarn(status)
+		parts = append(parts, "引擎驱动版本与 mooth 钉版不一致（提示不报错，升级驱动时按 mooth 钉版对齐）: "+strings.Join(deltas, "、"))
+	}
+	return status, strings.Join(parts, "；")
+}
+
+// atLeastWarn 状态为 ok 时升为 warn；warn 与 fail 原样返回（只升不降）。
+func atLeastWarn(st Status) Status {
+	if st == StatusOK {
+		return StatusWarn
+	}
+	return st
+}
+
+// configuredEngineWiring 有配置时的接线核对，消费、生产两侧各按引擎值给结论：
+// consumer 空 = ok（运行时 normalizeEngine 归一 redis，与平台行为一致）；
+// producer 空或未配 = 懒构造合法——**无运行时归一**（qst mqhelper GetProducer
+// 对空 engine 返回 ErrProducerNotConfigured，doctor 不得称已归一接线，结论
+// 须与运行时一致）；非 redis 引擎三落点核对——engines.go 注册行 + go.mod
+// 依赖 + config 段，缺口 fail 且点名（运行时确定红：启动即报错，doctor 把
+// 「启动才发现」提前到「上手第一天」）。httpsqs 三落点齐备时追加投递语义
+// 警示（at-most-once：破坏性读无备份协议，崩溃窗口丢消息——语义事实非接线
+// 缺陷，warn 放行不阻断）。
+func configuredEngineWiring(cfg, enginesSrc, goModSrc string) (Status, []string) {
 	consumer, _ := readEngineValue(cfg, "consumer")
 	producer, producerFound := readEngineValue(cfg, "producer")
 
@@ -196,12 +233,10 @@ func enginesCheck(cfg, enginesSrc, goModSrc string) (Status, string) {
 		}
 	}
 	if warnSemantics {
-		if status == StatusOK {
-			status = StatusWarn
-		}
+		status = atLeastWarn(status)
 		parts = append(parts, httpsqsSemanticsWarn)
 	}
-	return status, strings.Join(parts, "；")
+	return status, parts
 }
 
 // redisWord 空值/redis 的展示词（空=运行时归一 redis，与平台行为一致）。
@@ -210,6 +245,102 @@ func redisWord(engine string) string {
 		return "redis（空值运行时归一）"
 	}
 	return engine
+}
+
+// registeredEngineDeps 配置缺失时的依赖行核对：engines.go 有注册行（消费或
+// 生产任一）的引擎，go.mod 须有对应的驱动依赖——注册了却没有依赖，编译即
+// 红，判失败并点名；没有缺口时给出核对结论。缺省引擎 redis 不在核对范围
+// （模板恒已接线，不在钉版表内）。
+func registeredEngineDeps(enginesSrc, goModSrc string) (Status, []string) {
+	var wired, missing []string
+	for _, engine := range driverEngines() {
+		if !engineRegistered(enginesSrc, engine) {
+			continue
+		}
+		drv := engineenable.Drivers[engine]
+		wired = append(wired, engine)
+		if _, ok := goModRequireVersion(goModSrc, drv.Pkg); !ok {
+			missing = append(missing, engine+"（"+drv.Pkg+"）")
+		}
+	}
+	switch {
+	case len(missing) > 0:
+		return StatusFail, []string{"engines.go 已注册但 go.mod 缺依赖: " + strings.Join(missing, "、")}
+	case len(wired) > 0:
+		return StatusOK, []string{"已接线引擎依赖行齐备: " + strings.Join(wired, "、")}
+	default:
+		return StatusOK, []string{"engines.go 未注册缺省引擎之外的引擎"}
+	}
+}
+
+// engineRegistered engines.go 是否有该引擎的注册行（消费或生产任一）。
+func engineRegistered(enginesSrc, engine string) bool {
+	return containsLineMark(enginesSrc, `mqhelper.RegisterEngine("`+engine+`"`) ||
+		containsLineMark(enginesSrc, `mqhelper.RegisterProducer("`+engine+`"`)
+}
+
+// enginePinDeltas 逐引擎比较 go.mod 里的驱动版本与 mooth 钉版
+// （engineenable.Drivers）：go.mod 依赖了该引擎的驱动、且版本不等于钉版时，
+// 返回一条「引擎: go.mod 版本，mooth 钉 版本」；版本一致、或 go.mod 没有依赖
+// 该引擎的，不出现在结果里。按引擎名升序。
+func enginePinDeltas(goModSrc string) []string {
+	var deltas []string
+	for _, engine := range driverEngines() {
+		drv := engineenable.Drivers[engine]
+		version, ok := goModRequireVersion(goModSrc, drv.Pkg)
+		if !ok || version == drv.Version {
+			continue
+		}
+		deltas = append(deltas, fmt.Sprintf("%s: go.mod %s，mooth 钉 %s", engine, version, drv.Version))
+	}
+	return deltas
+}
+
+// driverEngines 钉版表的引擎名，按名升序（map 遍历顺序不定，排序后输出可复现）。
+func driverEngines() []string {
+	engines := make([]string, 0, len(engineenable.Drivers))
+	for engine := range engineenable.Drivers {
+		engines = append(engines, engine)
+	}
+	slices.Sort(engines)
+	return engines
+}
+
+// goModRequireVersion 读 go.mod 里 pkg 的 require 版本：(版本, 是否依赖)。
+// 只有单行 require（「require <pkg> <版本>」）与 require 块（「require (」到
+// 收块的「)」之间）内的行（「\t<pkg> <版本> // indirect」）算依赖行，行尾注释
+// 不计；模块路径按整段比较，同前缀的其他模块不算。replace / exclude / retract
+// 等其它指令的块内行一律不算：块内 replace 行（「\t<pkg> => ../路径」）与
+// exclude 行（「\t<pkg> <版本>」）的首字段同样是模块路径，只按首字段匹配会把
+// 它们误认成依赖行。
+func goModRequireVersion(goModSrc, pkg string) (string, bool) {
+	// 所在块的指令名（require / replace / exclude …），空串表示不在块内
+	block := ""
+	for _, line := range strings.Split(goModSrc, "\n") {
+		if before, _, found := strings.Cut(line, "//"); found {
+			line = before
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if block != "" {
+			switch {
+			case fields[0] == ")":
+				block = ""
+			case block == "require" && fields[0] == pkg && len(fields) >= 2:
+				return fields[1], true
+			}
+			continue
+		}
+		switch {
+		case len(fields) == 2 && fields[1] == "(": // 「<指令> (」开块
+			block = fields[0]
+		case fields[0] == "require" && len(fields) >= 3 && fields[1] == pkg:
+			return fields[2], true
+		}
+	}
+	return "", false
 }
 
 // engineWiringGaps 非 redis 引擎的三落点缺口清单：engines.go 注册行 /
@@ -222,7 +353,7 @@ func engineWiringGaps(side, engine, regMark, enginesSrc, goModSrc, cfg string) [
 	drv, ok := engineenable.Drivers[engine]
 	if !ok {
 		gaps = append(gaps, "未知引擎（合法: kafka, httpsqs, rabbitmq）")
-	} else if !containsLineMark(goModSrc, drv.Pkg) {
+	} else if _, ok := goModRequireVersion(goModSrc, drv.Pkg); !ok {
 		gaps = append(gaps, "go.mod 依赖 "+drv.Pkg)
 	}
 	if !hasTomlSection(cfg, "["+side+"."+engine+"]") {

@@ -7,10 +7,12 @@ quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V6`）：
 
 每条命令执行前置对拍仓根 `.mooth-layout`（版本漂移第一秒硬报错并给可粘贴重装指令
 `go install github.com/gomooth/mooth@latest`，模板仓零改动）；产物写盘后收尾自动
-`go build ./...`（失败不回滚、输出透传、指路 `mooth doctor`）。缺参在非交互环境
-（stdin 非 TTY，如 CI/脚本/AI）直接报错并给出完整命令示例，不进交互表单——
-脚本调用一律加 `--no-interactive`。排障第一步 `mooth doctor`（只读零写入，
-`--json` 供机器消费）。
+依次执行 `go build ./...` 与 `go vet ./...`（失败不回滚、输出透传、
+指路 `mooth doctor`）。静态检查会把测试文件一并编译，耗时取决于构建缓存：
+缓存热时约 2 秒，构建之后的首次静态检查约 26 秒，缓存为空时可达数分钟。
+缺参在非交互环境（stdin 非 TTY，如 CI/脚本/AI）直接报错并给出完整命令示例，
+不进交互表单——脚本调用一律加 `--no-interactive`。排障第一步
+`mooth doctor`（只读零写入，`--json` 供机器消费）。
 
 ```
 modules/<m>/internal/

@@ -40,7 +40,8 @@ mooth init server-api --source /path/to/quick-server-template
 - 结构性失败（克隆 / 基线写入 / 模板结构版本不配套）：自动清理 mooth 写入
   的内容（你预建的目录本体保留）；
 - 编译失败（依赖拉取等环境问题）：项目保留、报错带 GOPROXY/网络指引，
-  环境修复后可重跑 `go build ./...`。
+  环境修复后可重跑 `go build ./...` 与 `go vet ./...`（静态检查会
+  一并编译测试文件）。
 
 模板结构版本不配套时（模板新于本 mooth）会硬报错并给重装指令——先
 `go install github.com/gomooth/mooth@latest` 再重试，或 `--tag` 钉配套旧版。

@@ -1,12 +1,19 @@
 package engineenable
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"go/format"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // enginesV2Fixture qst 现行 engines.go（A2 终态：redis-only + 消费/生产双锚，
@@ -226,16 +233,351 @@ func TestPreA2FixtureMatchesReference(t *testing.T) {
 	}
 }
 
-// TestDrivers 引擎表与驱动仓坐标（go get 用）。
+// TestDrivers 引擎表结构：引擎键集与驱动仓坐标固定；版本须是正式 tag 形态
+// （v主.次.修订）——分支名或伪版本会让 go get 写入 go.mod 的版本随时间漂移，
+// 钉版就不再恒定。具体取值不在此写死（随引擎发版更新），另由
+// TestDriversResolvable 守护「钉版可解析」、TestEnableWritesPinnedVersion
+// 守护「启用写入 go.mod 的版本等于表内版本」。
 func TestDrivers(t *testing.T) {
-	want := map[string]Driver{
-		"kafka":    {"github.com/gomooth/mq-kafka", "v0.7.0"},
-		"httpsqs":  {"github.com/gomooth/mq-httpsqs", "v0.7.0"},
-		"rabbitmq": {"github.com/gomooth/mq-rabbit", "v0.7.0"},
+	wantPkgs := map[string]string{
+		"kafka":    "github.com/gomooth/mq-kafka",
+		"httpsqs":  "github.com/gomooth/mq-httpsqs",
+		"rabbitmq": "github.com/gomooth/mq-rabbit",
 	}
-	if !reflect.DeepEqual(Drivers, want) {
-		t.Errorf("Drivers 表不符:\n得到: %+v\n期望: %+v", Drivers, want)
+	if len(Drivers) != len(wantPkgs) {
+		t.Errorf("Drivers 应含 %d 个引擎，实际 %d: %v", len(wantPkgs), len(Drivers), Drivers)
 	}
+	releaseTag := regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	for engine, pkg := range wantPkgs {
+		drv, ok := Drivers[engine]
+		if !ok {
+			t.Errorf("Drivers 缺引擎 %q", engine)
+			continue
+		}
+		if drv.Pkg != pkg {
+			t.Errorf("Drivers[%q].Pkg = %q, 期望 %q", engine, drv.Pkg, pkg)
+		}
+		if !releaseTag.MatchString(drv.Version) {
+			t.Errorf("Drivers[%q].Version = %q，应为正式 tag 形态（v主.次.修订）", engine, drv.Version)
+		}
+	}
+}
+
+// TestDriversResolvable 钉版逐引擎可解析：表里的 <驱动仓>@<版本> 须是模块
+// 代理上真实存在的版本——钉版写错时连带启用在 go get 一步即失败。真走模块
+// 代理（本地模块缓存已有的版本不联网）。模块代理不可达时跳过并写明原因；
+// 版本不存在之类的报错不是网络问题，按失败处理。
+func TestDriversResolvable(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short 模式跳过需要模块代理的钉版解析")
+	}
+	// 在临时目录执行：不在 mooth 模块内跑 go mod download，本仓 go.sum 不受影响
+	work := t.TempDir()
+	for _, engine := range driverEngines() {
+		drv := Drivers[engine]
+		if err := moduleResolvable(work, drv.Pkg, drv.Version); err != nil {
+			if networkFailure(err) {
+				t.Skipf("模块代理不可达，跳过: %v", err)
+			}
+			t.Errorf("%s 的钉版 %s@%s 不可解析: %v", engine, drv.Pkg, drv.Version, err)
+		}
+	}
+}
+
+// TestNetworkFailureClassification 上一用例的跳过判据（报错文本取自实测）：
+// 版本不存在必须判为「不是网络问题」，否则钉版写错会被跳过；版本号里的数字
+// 不得被当成 HTTP 状态码。
+func TestNetworkFailureClassification(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"版本不存在", errors.New("reading https://goproxy.cn/github.com/gomooth/mq-kafka/@v/v9.9.9.info: 404 Not Found\n\tserver response: not found: github.com/gomooth/mq-kafka@v9.9.9: invalid version: unknown revision v9.9.9"), false},
+		{"版本号里的数字不当作状态码", errors.New("github.com/gomooth/mq-kafka@v0.503.0: invalid version: unknown revision v0.503.0"), false},
+		{"连接被拒", errors.New(`Get "https://127.0.0.1:1/github.com/gomooth/mq-kafka/@v/v.info": dial tcp 127.0.0.1:1: connect: connection refused`), true},
+		{"域名解析失败", errors.New("dial tcp: lookup nonexistent-proxy.invalid: no such host"), true},
+		{"代理返回 502", errors.New("reading http://127.0.0.1:18999/github.com/gomooth/mq-kafka/@v/v.info: 502 Bad Gateway"), true},
+		{"关闭了模块代理", errors.New("github.com/gomooth/mq-kafka@v: module lookup disabled by GOPROXY=off"), true},
+		{"解析超时", fmt.Errorf("%w: signal: killed", errModuleProbeTimeout), true},
+	}
+	for _, c := range cases {
+		if got := networkFailure(c.err); got != c.want {
+			t.Errorf("%s: networkFailure = %v, 期望 %v（报错: %v）", c.name, got, c.want, c.err)
+		}
+	}
+}
+
+// TestEnableWritesPinnedVersion 连带启用写入 go.mod 的引擎驱动版本等于钉版表
+// 内的版本（真跑 Enable 的 go get 与 go mod tidy，需要模块代理）。驱动版本
+// 若不取自钉版表（另写一处，或取了 latest），同一版本的 mooth 写入 go.mod
+// 的版本就会漂移。
+func TestEnableWritesPinnedVersion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short 模式跳过需要模块代理的启用验证")
+	}
+	dir := writeEnableFixture(t)
+	drv := Drivers["kafka"]
+	var err error
+	captureStdout(t, func() { err = Enable(dir, "kafka") })
+	if err != nil {
+		if networkFailure(err) {
+			t.Skipf("模块代理不可达，跳过: %v", err)
+		}
+		t.Fatalf("启用 kafka 失败: %v", err)
+	}
+	goModSrc, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := goModRequireVersion(string(goModSrc), drv.Pkg)
+	if !ok {
+		t.Fatalf("启用后 go.mod 应含 %s 依赖行，实际:\n%s", drv.Pkg, goModSrc)
+	}
+	if got != drv.Version {
+		t.Errorf("启用后 go.mod 的 %s 版本为 %s，应等于钉版 %s", drv.Pkg, got, drv.Version)
+	}
+}
+
+// 连带启用最小夹具：module 名与 engines.go 基座文本同模板仓；engines.go 所
+// import 的本地包（config / mqhelper）各给一份最小桩，同包的 failedHandler
+// 补一份同签名的桩——Enable 的 go mod tidy 要解析全部 import 才能走通。
+// config 桩的字段形状同模板仓（消费、生产两侧的 HTTPSQS 字段名不同），mq 与
+// mq-redis 的版本取模板仓现行值。
+const (
+	enableFixtureGoMod = `module server-api
+
+go 1.27
+
+require (
+	github.com/gomooth/mq v0.9.2
+	github.com/gomooth/mq-redis v0.9.2
+)
+`
+	enableFixtureConfig = `package config
+
+type redisConfig struct {
+	Addr     string
+	Password string
+	DB       int
+}
+
+type consumerConfig struct {
+	Engine   string
+	Redis    redisConfig
+	Kafka    struct{ Addrs []string }
+	HTTPSQS  struct {
+		Addr     string
+		Password string
+		Timeout  int64
+	}
+	RabbitMQ struct {
+		URL      string
+		Exchange string
+	}
+}
+
+type producerConfig struct {
+	Engine   string
+	Redis    redisConfig
+	Kafka    struct{ Addrs []string }
+	HTTPSQS  struct {
+		Addr       string
+		Password   string
+		TimeoutSec int64
+	}
+	RabbitMQ struct {
+		URL      string
+		Exchange string
+	}
+}
+
+type rootConfig struct {
+	Consumer consumerConfig
+	Producer producerConfig
+}
+
+func Current() rootConfig { return rootConfig{} }
+`
+	enableFixtureMQHelper = `package mqhelper
+
+import "github.com/gomooth/mq"
+
+type EngineFactory func() (mq.IConsumeServer, error)
+
+type ProducerFactory func() (mq.IProducer, error)
+
+func RegisterEngine(name string, factory EngineFactory) {}
+
+func RegisterProducer(name string, factory ProducerFactory) {}
+`
+	// failedHandler 在模板仓属 queuer 包（与 engines.go 同包，定义在 server.go）
+	enableFixtureQueuerServer = `package queuer
+
+import (
+	"context"
+
+	"github.com/gomooth/mq"
+)
+
+func failedHandler(ctx context.Context, msg mq.Message, err error) {}
+`
+	enableFixtureConfigToml = "[consumer]\nengine = \"redis\"\n\n[producer]\nengine = \"redis\"\n"
+)
+
+// writeEnableFixture 在临时目录落最小模板仓夹具，返回仓根。
+func writeEnableFixture(t *testing.T) string {
+	t.Helper()
+	files := map[string]string{
+		"go.mod":                             enableFixtureGoMod,
+		EnginesRelPath:                       enginesV2Fixture,
+		"internal/server/queuer/server.go":   enableFixtureQueuerServer,
+		"internal/config/config.go":          enableFixtureConfig,
+		"internal/mqhelper/mqhelper.go":      enableFixtureMQHelper,
+		"storage/config/config.example.toml": enableFixtureConfigToml,
+	}
+	dir := t.TempDir()
+	for rel, src := range files {
+		path := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// 下面的 goModRequireVersion 与 internal/preflight/doctor.go 的同名函数逐字
+// 一致（internal 包间不导出私有原语，测试自持一份），修改时两处同步。
+
+// goModRequireVersion 读 go.mod 里 pkg 的 require 版本：(版本, 是否依赖)。
+// 只有单行 require（「require <pkg> <版本>」）与 require 块（「require (」到
+// 收块的「)」之间）内的行（「\t<pkg> <版本> // indirect」）算依赖行，行尾注释
+// 不计；模块路径按整段比较，同前缀的其他模块不算。replace / exclude / retract
+// 等其它指令的块内行一律不算：块内 replace 行（「\t<pkg> => ../路径」）与
+// exclude 行（「\t<pkg> <版本>」）的首字段同样是模块路径，只按首字段匹配会把
+// 它们误认成依赖行。
+func goModRequireVersion(goModSrc, pkg string) (string, bool) {
+	// 所在块的指令名（require / replace / exclude …），空串表示不在块内
+	block := ""
+	for _, line := range strings.Split(goModSrc, "\n") {
+		if before, _, found := strings.Cut(line, "//"); found {
+			line = before
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if block != "" {
+			switch {
+			case fields[0] == ")":
+				block = ""
+			case block == "require" && fields[0] == pkg && len(fields) >= 2:
+				return fields[1], true
+			}
+			continue
+		}
+		switch {
+		case len(fields) == 2 && fields[1] == "(": // 「<指令> (」开块
+			block = fields[0]
+		case fields[0] == "require" && len(fields) >= 3 && fields[1] == pkg:
+			return fields[2], true
+		}
+	}
+	return "", false
+}
+
+// driverEngines 钉版表的引擎名，按名升序（遍历顺序稳定）。
+func driverEngines() []string {
+	engines := make([]string, 0, len(Drivers))
+	for engine := range Drivers {
+		engines = append(engines, engine)
+	}
+	slices.Sort(engines)
+	return engines
+}
+
+// moduleProbeTimeout 模块解析的时限：代理无响应时不能让用例一直挂着。
+const moduleProbeTimeout = 60 * time.Second
+
+// errModuleProbeTimeout 模块解析超时（网络无响应的特征）。
+var errModuleProbeTimeout = errors.New("go mod download 超时")
+
+// moduleResolvable 在 dir 执行 go mod download -json <模块>@<版本>，解析失败时
+// 返回带原始报错的 error。
+func moduleResolvable(dir, pkg, version string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), moduleProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "mod", "download", "-json", pkg+"@"+version)
+	cmd.Dir = dir
+	cmd.Env = proxyOnlyEnv()
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return fmt.Errorf("%w（%s 内无响应）: %s", errModuleProbeTimeout, moduleProbeTimeout, strings.TrimSpace(string(out)))
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// proxyOnlyEnv 模块解析子进程的环境：沿用宿主环境，模块代理列表去掉直连
+// 回退（direct）。版本不存在时直连源可能长时间无响应，报错被拖成超时后就
+// 与网络故障分不清；只走代理时「版本不存在」稳定表现为 404。宿主未配代理
+// （或只配了 direct）时关闭代理查询，已缓存模块照常解析。
+func proxyOnlyEnv() []string {
+	proxies := os.Getenv("GOPROXY")
+	if proxies == "" {
+		proxies = "https://proxy.golang.org,direct"
+	}
+	var kept []string
+	for _, p := range strings.Split(proxies, ",") {
+		if !strings.EqualFold(strings.TrimSpace(p), "direct") {
+			kept = append(kept, strings.TrimSpace(p))
+		}
+	}
+	if len(kept) == 0 {
+		kept = []string{"off"}
+	}
+	return append(os.Environ(), "GOPROXY="+strings.Join(kept, ","))
+}
+
+// networkErrMarks 模块代理不可达类报错的特征：命中即视为网络不可用。HTTP
+// 状态码带冒号与空格（代理报错写作「reading <url>: 502 Bad Gateway」），不会
+// 误中版本号里的数字。
+var networkErrMarks = []string{
+	"dial tcp", "no such host", "i/o timeout", "connection refused",
+	"TLS handshake", "EOF", "proxyconnect", "context deadline exceeded",
+	"module lookup disabled", ": 502", ": 503", ": 504", ": 408",
+}
+
+// networkFailure 判断依赖模块代理的报错是否源于网络不可用。版本不存在
+// （404 / unknown revision）之类的报错不属于此类——钉版写错不得被当成网络
+// 问题跳过。
+func networkFailure(err error) bool {
+	if errors.Is(err, errModuleProbeTimeout) {
+		return true
+	}
+	msg := err.Error()
+	return slices.ContainsFunc(networkErrMarks, func(mark string) bool { return strings.Contains(msg, mark) })
+}
+
+// captureStdout 在 fn 执行期间接管标准输出（Enable 会打印部署决策提醒，
+// 不让它混进测试输出）。
+func captureStdout(t *testing.T, fn func()) {
+	t.Helper()
+	saved := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	defer func() { os.Stdout = saved }()
+	fn()
+	w.Close()
+	_, _ = io.Copy(io.Discard, r)
 }
 
 // TestIsEnabled 正反例：基座（redis-only）redis 已接线、其余未接线；收敛前文本
