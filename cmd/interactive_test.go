@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -57,7 +59,7 @@ func TestGuardInteractiveAllowsTTY(t *testing.T) {
 	}
 }
 
-// TestCmdExamples 八命令示例串结构：每条含 "mooth <命令名> " 前缀且带显式
+// TestCmdExamples 各命令示例串结构：每条含 "mooth <命令名> " 前缀且带显式
 // 参数（可粘贴即正确——缺参报错给的示例若错，用户照抄必挂）。
 func TestCmdExamples(t *testing.T) {
 	for name, example := range cmdExamples {
@@ -74,5 +76,47 @@ func TestCmdExamples(t *testing.T) {
 	}
 	if got := cmdExamples["add-consumer"]; got != "mooth add-consumer demo --topic demo.events" {
 		t.Errorf("add-consumer 示例与 Long 文档漂移: %q", got)
+	}
+}
+
+// TestCmdExamplesHasAddModule add-module 的示例命令完整可粘贴：命令层在非交互
+// 缺参的报错里引用它，表里没有这个键时取到空串，报错末尾就是一个空示例。
+func TestCmdExamplesHasAddModule(t *testing.T) {
+	got := cmdExamples["add-module"]
+	if !strings.HasPrefix(got, "mooth add-module ") {
+		t.Fatalf("add-module 示例应以 \"mooth add-module \" 开头，实际: %q", got)
+	}
+	if want := "mooth add-module rbac --source /path/to/modules-clone"; got != want {
+		t.Errorf("add-module 示例应与 Long 文档示例行逐字一致，期望 %q，实际 %q", want, got)
+	}
+}
+
+// TestCmdExamplesCoverGuardedCommands 命令层引用的每个示例键都在表里：
+// TestCmdExamples 按已有的键遍历，看不到「引用了却不存在的键」，这里从命令
+// 源码反查。
+func TestCmdExamplesCoverGuardedCommands(t *testing.T) {
+	ref := regexp.MustCompile(`cmdExamples\["([^"]+)"\]`)
+	files, err := filepath.Glob(filepath.Join(".", "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range ref.FindAllStringSubmatch(string(src), -1) {
+			seen++
+			if cmdExamples[key[1]] == "" {
+				t.Errorf("%s 引用的示例 %q 不在 cmdExamples 表里（非交互缺参的报错会给出空示例）", filepath.Base(file), key[1])
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("没有扫到任何 cmdExamples 引用，扫描失效")
 	}
 }

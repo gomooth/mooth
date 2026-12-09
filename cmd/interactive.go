@@ -27,6 +27,7 @@ var cmdExamples = map[string]string{
 	"add-producer": "mooth add-producer demo --topic demo.events",
 	"add-job":      "mooth add-job demo --name demo.cleanup --spec \"*/10 * * * *\"",
 	"add-cmd":      "mooth add-cmd demo --name demo-simple",
+	"add-module":   "mooth add-module rbac --source /path/to/modules-clone",
 }
 
 // guardInteractive 交互前置守卫：TTY 且未设旗标 → nil（进 huh 正常交互）；
