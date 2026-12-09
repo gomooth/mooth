@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"charm.land/huh/v2"
+	"github.com/charmbracelet/x/term"
 	"github.com/gomooth/mooth/internal/genapi"
 	"github.com/spf13/cobra"
 )
@@ -16,6 +17,9 @@ var (
 	domain   string // 业务域（modules/<m>/<face>/<domain>/；空 = 与模块同名）
 	endpoint string
 	public   bool // --public：显式公开（挂裸 router；缺省挂受保护组 protected——fail-secure）
+
+	forceOverwrite bool // --force：用生成结果覆盖内容不同的文件（覆盖前原文件备份）
+	genAPIDryRun   bool // --dry-run：只列出将要写入与将会冲突的文件，不写盘
 )
 
 var genAPICmd = &cobra.Command{
@@ -30,6 +34,13 @@ modules/<m>/internal/service/<face>/<domain>/，路由分组文件落面包。
   mooth gen-api -c admin -m order -d product -e all
   mooth gen-api -c user -m order -d order -e read
   mooth gen-api -c admin -m category -e write
+  mooth gen-api -c user -m order -d product -e all --dry-run
+  mooth gen-api -c user -m order -d product -e all --force
+
+重跑时，内容与生成结果不同的已有文件默认不覆盖（报错列出这些文件）：
+加 --force 覆盖（覆盖前原文件备份到 .mooth-gen-backup/<时间戳>/），或手工合并后重跑；
+--dry-run 只列出将要写入与将会冲突的文件，不写入任何文件。
+交互式终端下逐个询问是否覆盖，非交互环境（stdin 非 TTY 或 --no-interactive）缺 --force 即拒绝。
 
 如果没有提供参数，将进入交互式模式询问参数。`,
 	Run: func(cmd *cobra.Command, args []string) {
@@ -64,10 +75,26 @@ modules/<m>/internal/service/<face>/<domain>/，路由分组文件落面包。
 		fmt.Printf("  模块: %s\n", module)
 		fmt.Printf("  端点类型: %s\n", endpoint)
 
-		// 调用生成器
-		if err := generateAPI(); err != nil {
+		// 调用生成器（内容不同的已有文件默认不覆盖：拒绝时错误列出文件与出路）
+		report, err := generateAPI()
+		if err != nil {
 			fmt.Printf("❌ API生成失败: %v\n", err)
+			// 已有文件写入时（如逐文件确认只同意了一部分），已写入的文件可能与
+			// 保留的手写文件不配套：收尾自检照跑并打印结果，再以非零退出码结束
+			if buildErr := finishBuildAfterPartialWrite(report, genAPIDryRun); buildErr != nil {
+				fmt.Printf("❌ %v\n", buildErr)
+			}
 			os.Exit(1)
+		}
+
+		if genAPIDryRun {
+			fmt.Println("✅ 预演完成：未写入任何文件")
+			return
+		}
+		// 没有写入任何文件（内容全部相同）就没有可验证的对象，不跑收尾自检
+		if len(report.Written) == 0 {
+			fmt.Println("✅ 生成结果与现有文件一致，未改动任何文件")
+			return
 		}
 
 		// 收尾编译自检：产物保留不回滚，失败指路
@@ -86,6 +113,8 @@ func init() {
 	genAPICmd.Flags().StringVarP(&domain, "domain", "d", "", "业务域（modules/<m>/<face>/<domain>/；缺省与模块同名）")
 	genAPICmd.Flags().StringVarP(&endpoint, "endpoint", "e", "all", "端点类型: all/read/write")
 	genAPICmd.Flags().BoolVarP(&public, "public", "", false, "挂公开组（默认挂受保护组 protected——fail-secure 默认）")
+	genAPICmd.Flags().BoolVar(&forceOverwrite, "force", false, "用生成结果覆盖内容不同的已有文件（覆盖前原文件备份到 .mooth-gen-backup/）")
+	genAPICmd.Flags().BoolVar(&genAPIDryRun, "dry-run", false, "只列出将要写入与将会冲突的文件，不写入任何文件")
 
 	// 不再标记为必填参数，因为有交互式模式
 }
@@ -122,8 +151,8 @@ func validateArgs() error {
 	return nil
 }
 
-// generateAPI 生成API代码
-func generateAPI() error {
+// generateAPI 生成API代码，返回落盘结果（没有写入任何文件时不做收尾自检）
+func generateAPI() (genapi.RunReport, error) {
 	// 根据端点类型确定要生成的端点
 	endpoints := map[string]bool{}
 	switch endpoint {
@@ -150,16 +179,60 @@ func generateAPI() error {
 
 	// 创建API信息
 	info := genapi.APIInfo{
-		Port:        client,
-		Module:      module,
-		Domain:      domain,
-		Description: getModuleDescription(domain),
-		Endpoints:   endpoints,
-		Public:      public,
+		Port:             client,
+		Module:           module,
+		Domain:           domain,
+		Description:      getModuleDescription(domain),
+		Endpoints:        endpoints,
+		Public:           public,
+		Force:            forceOverwrite,
+		DryRun:           genAPIDryRun,
+		ConfirmOverwrite: overwriteConfirm(),
 	}
 
 	// 调用生成器
-	return genapi.GenerateAPI(info)
+	return genapi.GenerateAPIWithReport(info)
+}
+
+// finishBuildAfterPartialWrite 生成以错误结束但已有文件写入时（如逐文件确认
+// 只同意了一部分）的收尾自检：已写入的文件可能与保留的手写文件不配套，编译与
+// 静态检查的问题不能因为命令本来就要以非零退出码结束而不报。没有写入任何
+// 文件或预演时没有可验证的对象，不跑。自检通过打印结果并返回 nil，失败返回
+// 自检的错误（调用方打印后以非零退出码结束）。
+func finishBuildAfterPartialWrite(report genapi.RunReport, dryRun bool) error {
+	if dryRun || len(report.Written) == 0 {
+		return nil
+	}
+	if err := finishBuild(); err != nil {
+		return err
+	}
+	fmt.Println("✅ 收尾自检通过：已写入的文件通过编译与静态检查")
+	return nil
+}
+
+// overwriteConfirm 内容不同的已有文件的逐个覆盖确认（交互形态）：TTY 且未加
+// --no-interactive 时返回询问函数，同意覆盖的文件先备份再覆盖；非交互环境返回
+// nil，内容不同的文件直接报错拒绝（缺 --force 即拒绝）。
+func overwriteConfirm() func(string) bool {
+	if noInteractive || !term.IsTerminal(os.Stdin.Fd()) {
+		return nil
+	}
+	return func(path string) bool {
+		yes := false
+		err := huh.NewForm(huh.NewGroup(
+			huh.NewConfirm().
+				Title(fmt.Sprintf("%s 与生成结果不同，用生成结果覆盖？", path)).
+				Description("选「是」：原文件先备份到 .mooth-gen-backup/ 再覆盖；选「否」：保持原文件").
+				Affirmative("是").
+				Negative("否").
+				Value(&yes),
+		)).Run()
+		if err != nil {
+			// 询问中断（如 Ctrl+C）按不覆盖处理
+			return false
+		}
+		return yes
+	}
 }
 
 // promptForMissingArgs 交互式询问缺失的参数

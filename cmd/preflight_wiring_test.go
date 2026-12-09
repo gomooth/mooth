@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gomooth/mooth/internal/genapi"
 	"github.com/gomooth/mooth/internal/preflight"
 )
 
@@ -94,6 +95,62 @@ func TestFinishBuildGreen(t *testing.T) {
 	if err := finishBuild(); err != nil {
 		t.Errorf("mini fixture 应编译绿，实际: %v", err)
 	}
+}
+
+// TestFinishBuildAfterPartialWrite 生成以错误结束但已有文件写入（逐文件确认只
+// 同意了一部分）时照跑收尾自检并给出结果：可编译的目录返回 nil 并打印通过提示，
+// 编译红的目录返回自检错误。没有写入任何文件或预演时没有可验证的对象，不跑
+// ——放在无 go.mod 的目录下验证（跑了必报错）。
+func TestFinishBuildAfterPartialWrite(t *testing.T) {
+	fixtures := filepath.Join("..", "internal", "preflight", "testdata")
+	written := genapi.RunReport{Written: []string{"modules/order/userapi/product/controller.go"}}
+
+	t.Run("有写入且自检通过", func(t *testing.T) {
+		t.Chdir(filepath.Join(fixtures, "mini"))
+		saved := os.Stdout
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Stdout = w
+		err = finishBuildAfterPartialWrite(written, false)
+		os.Stdout = saved
+		w.Close()
+		out, _ := io.ReadAll(r)
+		if err != nil {
+			t.Fatalf("mini fixture 应自检通过，实际: %v", err)
+		}
+		if !strings.Contains(string(out), "收尾自检") {
+			t.Errorf("自检通过应打印结果，实际 stdout: %q", out)
+		}
+	})
+
+	t.Run("有写入且自检失败", func(t *testing.T) {
+		t.Chdir(filepath.Join(fixtures, "broken"))
+		err := finishBuildAfterPartialWrite(written, false)
+		if err == nil {
+			t.Fatal("broken fixture 应返回自检错误，实际 nil")
+		}
+		for _, want := range []string{"产物已生成但未过编译", "undefinedSymbol"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("自检错误应含 %q，实际: %v", want, err)
+			}
+		}
+	})
+
+	t.Run("没有写入不跑", func(t *testing.T) {
+		t.Chdir(t.TempDir()) // 无 go.mod
+		if err := finishBuildAfterPartialWrite(genapi.RunReport{}, false); err != nil {
+			t.Errorf("没有写入任何文件时不应跑收尾自检，实际: %v", err)
+		}
+	})
+
+	t.Run("预演不跑", func(t *testing.T) {
+		t.Chdir(t.TempDir()) // 无 go.mod
+		if err := finishBuildAfterPartialWrite(written, true); err != nil {
+			t.Errorf("预演不应跑收尾自检，实际: %v", err)
+		}
+	})
 }
 
 // TestShouldFinishBuild remove-module --dry-run 不写盘、无验证对象——

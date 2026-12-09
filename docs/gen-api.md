@@ -29,6 +29,12 @@ mooth gen-api -c admin -m order -e write
 
 # 只读端点
 mooth gen-api -c user -m order -d product -e read
+
+# 重跑前预演：只看将要写入与将会冲突的文件，不写盘
+mooth gen-api -c user -m order -d product -e all --dry-run
+
+# 确认后用生成结果覆盖内容不同的已有文件（覆盖前先备份原文件）
+mooth gen-api -c user -m order -d product -e all --force
 ```
 
 缺参数时进入交互式模式（面端口 / 模块树 / 端点逐项询问）。
@@ -41,6 +47,9 @@ mooth gen-api -c user -m order -d product -e read
 | `--module` | `-m` | 是 | 目标模块树名（`modules/<m>`，须已由 `mooth new-module` 创建） |
 | `--domain` | `-d` | 否 | 业务域（`modules/<m>/<face>/<domain>/`；缺省与模块同名） |
 | `--endpoint` | `-e` | 否 | 端点类型（默认 `all`）：`all` / `read` / `write` |
+| `--public` | | 否 | 挂公开组 public（缺省挂受保护组 protected，见「面壳自动挂载」） |
+| `--force` | | 否 | 用生成结果覆盖内容不同的已有文件（覆盖前原文件先备份） |
+| `--dry-run` | | 否 | 只列出将要写入与将会冲突的文件，不写入任何文件或目录 |
 
 ### 面端口选择
 
@@ -72,6 +81,32 @@ modules/order/
     └── response.go              # entity（能力包私有）
 ```
 
+## 重跑与覆盖保护
+
+生成前逐个目标文件与磁盘现状比对：
+
+- 文件不存在 → 写入；已存在且内容与生成结果相同 → 跳过（不重写）
+- 已存在但内容与生成结果不同 → 默认**不覆盖**，命令以非零退出码结束，并列出
+  这些文件与两条出路：确认后加 `--force` 覆盖，或手工合并后重跑
+
+- `--force`：被覆盖文件先复制到项目根 `.mooth-gen-backup/<YYYYMMDD-HHMMSS>/<原相对路径>`，
+  再写入。每次覆盖各占一个时间戳目录；同一秒内再次覆盖时目录名追加 `-2`、`-3`，
+  先前的备份不会被覆盖。备份目录**仅供找回**：不参与 `go build ./...`，确认后可
+  删除；不要提交（`git add -A` 前先删除，或把 `.mooth-gen-backup/` 加入 `.gitignore`）
+- `--dry-run`：打印「将要写入的文件」与「将会冲突的文件」两类清单，不创建任何
+  文件或目录（错误码、词条与面壳挂载三项联动也不执行）。与 `--force` 同时给出时，
+  冲突文件按「将覆盖」列出
+
+交互式终端（stdin 为 TTY 且未加 `--no-interactive`）下不要求 `--force`：内容不同的
+文件**逐个询问**是否覆盖——同意的先备份再覆盖，不同意的保持原样；有文件未获同意时
+命令以非零退出码结束并列出这些文件。非交互环境（stdin 非 TTY 或 `--no-interactive`）
+不询问，缺 `--force` 即拒绝。
+
+换参数重跑走同一规则：例如先以 `-e all` 生成、再以 `-e read` 重跑，端点集合缩小后
+路由等文件与生成结果不同，不会被静默改写。
+
+没有写入任何文件时（内容全部相同，或 `--dry-run`）不执行收尾编译自检。
+
 ## 面壳自动挂载（命令内闭环）
 
 域产物落盘后自动改写面壳 `main.go`：追加 import 与 `product.Register(protected)`
@@ -81,7 +116,8 @@ V6 面壳自带 `protected := router.Group(facepath.Prefix("<端口>", "<模块>
 域路由整体过 JWT/AppID 链）；显式公开端点用 `--public` 旗标挂**公开组 public**
 （同模块命名空间、无 guard——V6 面壳自带；域 router 内部已 `Group("/<复数>")`，
 路径如 `/user/order/products`，公开端点同持模块段不落端口根）；挂载后手工
-调整分组（后续重跑不触碰手改形态）。
+调整分组（后续重跑不触碰手改形态）。域已挂载后带 `--public` 重跑不会改挂公开组，
+输出写明 `--public 未生效`；需要公开访问请手工调整面壳中的挂载。
 
 报错不猜：模块无该面（面壳 main.go 缺失）→ 指路 `mooth add-face`，零目录残留；
 面壳 NOTE 锚缺失 → 给两行手工挂载示例；同包名冲突 → 指路手工别名挂载；

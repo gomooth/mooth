@@ -3,11 +3,14 @@ package genapi
 import (
 	"bytes"
 	"embed"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/gomooth/mooth/internal/importfmt"
 )
@@ -28,6 +31,26 @@ type APIInfo struct {
 	ModuleTitle  string          // 域首字母大写（自动生成）
 	FaceDir      string          // 面目录名（user→userapi 等，自动生成）
 	Public       bool            // --public：显式公开（挂面壳公开组 public，模块命名空间下无 guard；缺省 false=挂受保护组 protected——fail-secure）
+	Force        bool            // --force：用生成结果覆盖内容不同的文件（覆盖前原文件先备份到 .mooth-gen-backup/）
+	DryRun       bool            // --dry-run：只列出将要写入与将会冲突的文件，不写入任何文件或目录
+	// ConfirmOverwrite 未加 Force 时逐文件询问是否覆盖（交互形态由命令层注入）：
+	// 返回 true 表示同意覆盖该文件（同样先备份）；nil 表示不询问，遇到内容不同的文件直接报错。
+	ConfirmOverwrite func(path string) bool
+}
+
+// FilePlan 单个目标文件的比对结果（PlanFiles 产物，零写盘）：目标不存在或内容
+// 相同可直接写入/跳过；Diverged 为真表示文件已存在且与生成结果不同——默认不覆盖。
+type FilePlan struct {
+	Path     string // 相对项目根的路径
+	Content  string // 将要写入的内容（已格式化）
+	Exists   bool   // 目标文件已存在
+	Diverged bool   // 已存在且内容与生成结果不同
+}
+
+// RunReport 一次生成的落盘结果：Written 列出本次实际写入的文件（相对项目根），
+// 含域文件与错误码、词条、面壳挂载的联动改写。
+type RunReport struct {
+	Written []string
 }
 
 // faceDirs 面端口 → 面壳目录名映射。
@@ -37,145 +60,445 @@ var faceDirs = map[string]string{
 	"openapi": "openapi",
 }
 
+// 备份目录：被覆盖文件的原件复制到 <项目根>/.mooth-gen-backup/<YYYYMMDD-HHMMSS>/<原相对路径>。
+const (
+	backupRootDir    = ".mooth-gen-backup"
+	backupTimeLayout = "20060102-150405"
+)
+
 // GenerateAPI 生成完整的API代码（新模块结构）：
 // controller/router 落 modules/<m>/<face>/<domain>/（域目录），
 // service/request/response 落 modules/<m>/internal/service/<face>/<domain>/（能力包），
-// route 分组文件落 modules/<m>/<face>/<domain>.go（package <face>）。
+// 路由分组文件为域目录下的 router.go（package <domain>，导出 Register）。
+//
+// 生成前逐个目标文件与磁盘现状比对：文件不存在或内容相同才会写入或跳过；内容
+// 不同的文件默认不覆盖——未加 Force 且未逐文件确认时报错，列出文件与出路
+// （加 Force 覆盖，或手工合并后重跑）；逐文件确认全部不同意时同样零写盘。
+// 确认覆盖的文件（Force 或逐文件同意）先把原文件备份到 .mooth-gen-backup/
+// 再写入。DryRun 只列清单，不写盘。
 func GenerateAPI(info APIInfo) error {
-	// 衍生字段
+	_, err := GenerateAPIWithReport(info)
+	return err
+}
+
+// GenerateAPIWithReport GenerateAPI 的带落盘结果版本：调用方据 Written 是否为空
+// 决定收尾动作（没有写入任何文件时没有可验证的对象）。
+func GenerateAPIWithReport(info APIInfo) (RunReport, error) {
+	var report RunReport
+	plans, info, err := planFiles(info)
+	if err != nil {
+		return report, err
+	}
+	projectRoot, err := os.Getwd()
+	if err != nil {
+		return report, fmt.Errorf("获取工作目录失败: %v", err)
+	}
+
+	fmt.Printf("开始生成API: %s/%s/%s\n", info.Module, info.FaceDir, info.Domain)
+	fmt.Printf("域描述: %s\n", info.Description)
+	fmt.Printf("复数形式: %s\n", info.PluralModule)
+	fmt.Printf("支持的端点: %v\n", getEndpointNames(info.Endpoints))
+
+	if info.DryRun {
+		reportDryRun(plans, info.Force)
+		return report, nil
+	}
+
+	// 内容不同的文件：Force 全部覆盖；否则逐文件确认（交互形态）；都不满足即拒绝，
+	// 拒绝先于任何写盘
+	approved, declined, err := confirmOverwrites(plans, info)
+	if err != nil {
+		return report, err
+	}
+	// 逐文件确认全部不同意：与其它拒绝路径一样零写盘——尚未生成的域文件不创建，
+	// 错误码、词条与面壳挂载三项联动也不执行
+	if len(approved) == 0 && len(declined) > 0 {
+		for _, p := range declined {
+			fmt.Printf("未确认覆盖，保持原样: %s\n", p.Path)
+		}
+		return report, unconfirmedFilesError(declined)
+	}
+
+	var toBackup []string
+	for _, p := range plans {
+		if approved[p.Path] {
+			toBackup = append(toBackup, p.Path)
+		}
+	}
+	backupDir, err := backupFiles(projectRoot, toBackup)
+	if err != nil {
+		return report, err
+	}
+
+	for _, p := range plans {
+		target := filepath.Join(projectRoot, p.Path)
+		switch {
+		case !p.Exists:
+			if err := writeProduct(target, p.Content); err != nil {
+				return report, err
+			}
+			fmt.Printf("生成文件: %s\n", p.Path)
+		case !p.Diverged:
+			fmt.Printf("内容相同，跳过: %s\n", p.Path)
+			continue
+		case !approved[p.Path]:
+			fmt.Printf("未确认覆盖，保持原样: %s\n", p.Path)
+			continue
+		default:
+			if err := writeProduct(target, p.Content); err != nil {
+				return report, err
+			}
+			fmt.Printf("已备份并覆盖: %s（原文件备份于 %s）\n", p.Path, filepath.Join(backupDir, p.Path))
+		}
+		report.Written = append(report.Written, p.Path)
+	}
+	if backupDir != "" {
+		fmt.Printf("覆盖前的原文件已备份到 %s/：仅供找回，确认后可删除，不要提交\n", backupDir)
+	}
+
+	// ecode/langs 联动（域五文件落盘后、面壳挂载前）——域 NotFound 码
+	// 与词条自动登记，产物即教程；幂等（同域重跑零重复追加）。三项联动只追加
+	// 不覆盖既有内容，执行前后对拍其目标文件得出实际改写的文件
+	linkTargets := linkTargetPaths(projectRoot, info)
+	before := readFiles(linkTargets)
+
+	code, err := appendDomainEcode(projectRoot, info.Module, info.ModuleTitle)
+	if err != nil {
+		return report, err
+	}
+	if err := insertLangEntries(projectRoot, info.Module, code); err != nil {
+		return report, err
+	}
+
+	// A2：面壳自动挂载（幂等；锚缺失/同包名冲突报错指路，产物不回滚；
+	// 默认挂受保护组 protected，--public 显式公开；V4 形态面壳触发升级门禁）
+	if err := mountDomain(projectRoot, info.Module, info.FaceDir, info.Domain, info.Public); err != nil {
+		return report, err
+	}
+
+	// 词条骨架可能连带新建语言文件，执行后重扫目标集合
+	for _, path := range linkTargetPaths(projectRoot, info) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if string(data) != before[path] {
+			report.Written = append(report.Written, relativePath(path))
+		}
+	}
+
+	if len(declined) > 0 {
+		return report, unconfirmedFilesError(declined)
+	}
+
+	fmt.Println("✅ API代码生成完成！")
+
+	return report, nil
+}
+
+// PlanFiles 生成前逐个目标文件比对（零写盘）：渲染域五文件并与磁盘现状比较，
+// 给出每个文件的存在性与内容差异。入参校验、模块树与面壳存在性校验、模板渲染
+// 与格式化失败都在此报错——先于任何目录创建。
+func PlanFiles(info APIInfo) ([]FilePlan, error) {
+	plans, _, err := planFiles(info)
+	return plans, err
+}
+
+// planFiles PlanFiles 的内部形态：同时返回衍生字段补齐后的 info（生成阶段复用）。
+func planFiles(info APIInfo) ([]FilePlan, APIInfo, error) {
+	info, err := prepareInfo(info)
+	if err != nil {
+		return nil, info, err
+	}
+	projectRoot, err := os.Getwd()
+	if err != nil {
+		return nil, info, fmt.Errorf("获取工作目录失败: %v", err)
+	}
+	if err := checkTarget(projectRoot, info); err != nil {
+		return nil, info, err
+	}
+
+	targets := domainTargets(info)
+	plans := make([]FilePlan, 0, len(targets))
+	for _, tgt := range targets {
+		content, err := tgt.render(info)
+		if err != nil {
+			return nil, info, fmt.Errorf("渲染 %s 失败: %w", tgt.rel, err)
+		}
+		// 落盘前 gofmt 规范化，产物即 make fmt 等价形态；模板渲染语法破坏即报错
+		// 带文件名，不落盘
+		formatted, err := importfmt.Format(tgt.rel, []byte(content))
+		if err != nil {
+			return nil, info, fmt.Errorf("格式化 %s 失败（模板渲染产物语法破坏，不落盘）: %w", tgt.rel, err)
+		}
+
+		plan := FilePlan{Path: tgt.rel, Content: string(formatted)}
+		existing, err := os.ReadFile(filepath.Join(projectRoot, tgt.rel))
+		switch {
+		case err == nil:
+			plan.Exists = true
+			plan.Diverged = string(existing) != plan.Content
+		case errors.Is(err, os.ErrNotExist):
+		default:
+			return nil, info, fmt.Errorf("读取 %s 失败: %w", tgt.rel, err)
+		}
+		plans = append(plans, plan)
+	}
+	return plans, info, nil
+}
+
+// prepareInfo 衍生字段补齐与入参校验。
+func prepareInfo(info APIInfo) (APIInfo, error) {
 	if info.Domain == "" {
 		info.Domain = info.Module
 	}
 	// domain 与 module 同为标识符来源（包名/函数名/目录名），同规则校验（C4）
 	if err := validateIdentifier("domain", info.Domain); err != nil {
-		return err
+		return info, err
 	}
 	if err := validateIdentifier("module", info.Module); err != nil {
-		return err
+		return info, err
 	}
 	info.PluralModule = toPlural(info.Domain)
 	info.ModuleTitle = toTitle(info.Domain)
 	faceDir, ok := faceDirs[info.Port]
 	if !ok {
-		return fmt.Errorf("无效的端口 %q，合法值: user, admin, openapi", info.Port)
+		return info, fmt.Errorf("无效的端口 %q，合法值: user, admin, openapi", info.Port)
 	}
 	info.FaceDir = faceDir
+	return info, nil
+}
 
-	fmt.Printf("开始生成API: %s/%s/%s\n", info.Module, faceDir, info.Domain)
-	fmt.Printf("域描述: %s\n", info.Description)
-	fmt.Printf("复数形式: %s\n", info.PluralModule)
-	fmt.Printf("支持的端点: %v\n", getEndpointNames(info.Endpoints))
-
-	// 获取当前工作目录作为项目根目录
-	projectRoot, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("获取工作目录失败: %v", err)
-	}
-
-	// 目标模块树必须已存在（I3：typo 静默生成孤儿树——无 Register、不进清单、不可编译）
+// checkTarget 目标模块树与面壳必须已存在（typo 静默生成孤儿树——无 Register、
+// 不进清单、不可编译；模块无该面时先 add-face。校验先于任何目录创建，报错后零残留）。
+func checkTarget(projectRoot string, info APIInfo) error {
 	if _, err := os.Stat(filepath.Join(projectRoot, "modules", info.Module)); err != nil {
 		return fmt.Errorf("模块 %s 不存在于 modules/ 下（先用 mooth new-module %s 创建）", info.Module, info.Module)
 	}
-
-	// 面壳存在性校验（A2：模块无该面时先 add-face——校验先于任何目录创建，
-	// 报错后零残留；现状缺口：此前 MkdirAll 会静默创建孤儿面目录）
-	shellPath := filepath.Join(projectRoot, "modules", info.Module, faceDir, "main.go")
+	shellPath := filepath.Join(projectRoot, "modules", info.Module, info.FaceDir, "main.go")
 	if _, err := os.Stat(shellPath); err != nil {
-		return fmt.Errorf("模块 %s 无 %s 面壳（modules/%s/%s/main.go 不存在），先用 mooth add-face %s --face %s", info.Module, faceDir, info.Module, faceDir, info.Module, info.Port)
+		return fmt.Errorf("模块 %s 无 %s 面壳（modules/%s/%s/main.go 不存在），先用 mooth add-face %s --face %s", info.Module, info.FaceDir, info.Module, info.FaceDir, info.Module, info.Port)
 	}
+	return nil
+}
 
-	// 目录路径（新模块结构）
-	apiDir := filepath.Join(projectRoot, "modules", info.Module, faceDir, info.Domain)
-	svcDir := filepath.Join(projectRoot, "modules", info.Module, "internal", "service", info.Port, info.Domain)
+// fileTarget 一个目标文件：相对项目根的落点与内容渲染函数。
+type fileTarget struct {
+	rel    string
+	render func(APIInfo) (string, error)
+}
 
-	// 检查目录是否存在，如果存在则警告
-	if _, err := os.Stat(apiDir); !os.IsNotExist(err) {
-		fmt.Printf("警告: 域目录已存在: %s\n", relativePath(apiDir))
-		fmt.Println("将覆盖现有文件...")
-	} else {
-		if err := os.MkdirAll(apiDir, 0755); err != nil {
-			return fmt.Errorf("创建域目录失败: %v", err)
+// domainTargets 域五文件的落点（顺序即清单与写入顺序）。
+func domainTargets(info APIInfo) []fileTarget {
+	apiDir := filepath.Join("modules", info.Module, info.FaceDir, info.Domain)
+	svcDir := filepath.Join("modules", info.Module, "internal", "service", info.Port, info.Domain)
+	return []fileTarget{
+		{filepath.Join(apiDir, "controller.go"), generateController},
+		{filepath.Join(svcDir, "service.go"), generateService},
+		{filepath.Join(svcDir, "request.go"), generateRequest},
+		{filepath.Join(svcDir, "response.go"), generateResponse},
+		{filepath.Join(apiDir, "router.go"), generateRoute},
+	}
+}
+
+// confirmOverwrites 内容不同的文件的覆盖确认：Force 全部同意；否则调用逐文件
+// 确认（交互形态注入），未同意的记入 declined；没有确认途径时直接拒绝。
+// 返回的 approved 以目标文件路径为键。
+func confirmOverwrites(plans []FilePlan, info APIInfo) (approved map[string]bool, declined []FilePlan, err error) {
+	approved = map[string]bool{}
+	var diverged []FilePlan
+	for _, p := range plans {
+		if p.Diverged {
+			diverged = append(diverged, p)
 		}
-		fmt.Printf("创建域目录: %s\n", relativePath(apiDir))
 	}
-	if err := os.MkdirAll(svcDir, 0755); err != nil {
-		return fmt.Errorf("创建能力包目录失败: %v", err)
+	if len(diverged) == 0 {
+		return approved, nil, nil
 	}
-	fmt.Printf("能力包目录: %s\n", relativePath(svcDir))
+	if info.Force {
+		for _, p := range diverged {
+			approved[p.Path] = true
+		}
+		return approved, nil, nil
+	}
+	if info.ConfirmOverwrite == nil {
+		return approved, nil, divergedFilesError(diverged)
+	}
+	for _, p := range diverged {
+		if info.ConfirmOverwrite(p.Path) {
+			approved[p.Path] = true
+		} else {
+			declined = append(declined, p)
+		}
+	}
+	return approved, declined, nil
+}
 
-	// 生成控制器文件（域目录）
-	controllerContent, err := generateController(info)
+// divergedFilesError 未加覆盖确认时的拒绝文案：列出内容不同的文件与两条出路。
+func divergedFilesError(diverged []FilePlan) error {
+	return fmt.Errorf("有 %d 个文件已存在且与生成结果不同，未覆盖：\n%s确认用生成结果覆盖请加 --force（覆盖前原文件备份到 %s/），或手工合并后重跑",
+		len(diverged), listItems(pathsOf(diverged)), backupRootDir)
+}
+
+// unconfirmedFilesError 逐文件确认后仍未获同意的文件：保持原样，须手工合并。
+func unconfirmedFilesError(declined []FilePlan) error {
+	return fmt.Errorf("有 %d 个文件未确认覆盖，保持原样：\n%s请手工合并这些文件后重跑，或加 --force 覆盖",
+		len(declined), listItems(pathsOf(declined)))
+}
+
+// reportDryRun 预演报告：将要写入与将会冲突的两类清单（不写盘）。
+func reportDryRun(plans []FilePlan, force bool) {
+	var toWrite, conflicts []string
+	for _, p := range plans {
+		switch {
+		case p.Diverged:
+			conflicts = append(conflicts, p.Path)
+		case !p.Exists:
+			toWrite = append(toWrite, p.Path)
+		}
+	}
+	fmt.Println("--dry-run 预演：不写入任何文件")
+	fmt.Print(listLines("将要写入的文件（尚不存在）：", toWrite))
+	if force {
+		fmt.Print(listLines("将覆盖的文件（已存在且内容与生成结果不同，覆盖前原文件备份到 "+backupRootDir+"/）：", conflicts))
+	} else {
+		fmt.Print(listLines("将会冲突的文件（已存在且内容与生成结果不同）：", conflicts))
+		if len(conflicts) > 0 {
+			fmt.Println("正式生成会拒绝并报错：确认覆盖请加 --force，或手工合并后重跑")
+		}
+	}
+	if len(toWrite) == 0 && len(conflicts) == 0 {
+		fmt.Println("所有文件均与生成结果一致，正式生成不会改动任何文件")
+	}
+	fmt.Println("错误码、词条与面壳挂载三项联动在预演中不执行（正式生成时幂等补齐，不覆盖既有内容）")
+}
+
+// listLines 清单输出：标题行 + 缩进的条目行（「  - 」起行），空清单给「（无）」。
+func listLines(title string, items []string) string {
+	if len(items) == 0 {
+		return title + "\n  （无）\n"
+	}
+	return title + "\n" + listItems(items)
+}
+
+// listItems 条目行（每行「  - <条目>」）。
+func listItems(items []string) string {
+	var b strings.Builder
+	for _, item := range items {
+		b.WriteString("  - " + item + "\n")
+	}
+	return b.String()
+}
+
+// pathsOf 文件清单的路径。
+func pathsOf(plans []FilePlan) []string {
+	paths := make([]string, 0, len(plans))
+	for _, p := range plans {
+		paths = append(paths, p.Path)
+	}
+	return paths
+}
+
+// linkTargetPaths 错误码、词条与面壳挂载三项联动可能改写的文件（绝对路径）。
+func linkTargetPaths(projectRoot string, info APIInfo) []string {
+	moduleDir := filepath.Join(projectRoot, "modules", info.Module)
+	paths := []string{
+		filepath.Join(moduleDir, "internal", "ecode", "ecode.go"),
+		filepath.Join(moduleDir, info.FaceDir, "main.go"),
+	}
+	langs, err := filepath.Glob(filepath.Join(moduleDir, "langs", "*.json"))
 	if err != nil {
-		return fmt.Errorf("生成控制器失败: %v", err)
+		return paths
 	}
-	controllerPath := filepath.Join(apiDir, "controller.go")
-	if err := generateFile(controllerPath, controllerContent); err != nil {
-		return err
-	}
-	fmt.Printf("生成控制器文件: %s\n", relativePath(controllerPath))
+	return append(paths, langs...)
+}
 
-	// 生成服务层文件（能力包）
-	serviceContent, err := generateService(info)
+// readFiles 一组文件的内容快照（读不到的文件不入表，按空内容参与比较）。
+func readFiles(paths []string) map[string]string {
+	snapshot := make(map[string]string, len(paths))
+	for _, path := range paths {
+		if data, err := os.ReadFile(path); err == nil {
+			snapshot[path] = string(data)
+		}
+	}
+	return snapshot
+}
+
+// backupFiles 覆盖前备份：把 rels（相对项目根）复制到
+// .mooth-gen-backup/<YYYYMMDD-HHMMSS>/<原相对路径>，返回本次备份目录（相对
+// 项目根）。没有文件需要备份时不创建任何目录；全部复制成功后才返回，
+// 调用方随即才可以覆盖。
+func backupFiles(projectRoot string, rels []string) (string, error) {
+	if len(rels) == 0 {
+		return "", nil
+	}
+	base := filepath.Join(projectRoot, backupRootDir)
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		return "", fmt.Errorf("创建备份目录失败: %v", err)
+	}
+	dir, err := reserveBackupDir(base, time.Now().Format(backupTimeLayout))
 	if err != nil {
-		return fmt.Errorf("生成服务层失败: %v", err)
+		return "", err
 	}
-	servicePath := filepath.Join(svcDir, "service.go")
-	if err := generateFile(servicePath, serviceContent); err != nil {
-		return err
+	for _, rel := range rels {
+		if err := copyFile(filepath.Join(projectRoot, rel), filepath.Join(dir, rel)); err != nil {
+			return "", err
+		}
 	}
-	fmt.Printf("生成服务层文件: %s\n", relativePath(servicePath))
+	return relativePath(dir), nil
+}
 
-	// 生成请求结构文件（能力包）
-	requestContent, err := generateRequest(info)
+// reserveBackupDir 在 base 下创建以时间戳命名的新备份目录；同名目录已存在
+// （同一秒内再次覆盖）时改用「时间戳-2」「时间戳-3」……，先前的备份不会被覆盖。
+func reserveBackupDir(base, stamp string) (string, error) {
+	dir := filepath.Join(base, stamp)
+	for n := 2; ; n++ {
+		err := os.Mkdir(dir, 0o755)
+		if err == nil {
+			return dir, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return "", fmt.Errorf("创建备份目录失败: %v", err)
+		}
+		dir = filepath.Join(base, fmt.Sprintf("%s-%d", stamp, n))
+	}
+}
+
+// copyFile 复制文件并保留权限位；目标已存在即报错（备份不覆盖旧备份）。
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
 	if err != nil {
-		return fmt.Errorf("生成请求结构失败: %v", err)
+		return fmt.Errorf("读取 %s 失败: %v", relativePath(src), err)
 	}
-	requestPath := filepath.Join(svcDir, "request.go")
-	if err := generateFile(requestPath, requestContent); err != nil {
-		return err
-	}
-	fmt.Printf("生成请求结构文件: %s\n", relativePath(requestPath))
-
-	// 生成响应结构文件（能力包）
-	responseContent, err := generateResponse(info)
+	defer in.Close()
+	info, err := in.Stat()
 	if err != nil {
-		return fmt.Errorf("生成响应结构失败: %v", err)
+		return fmt.Errorf("读取 %s 失败: %v", relativePath(src), err)
 	}
-	responsePath := filepath.Join(svcDir, "response.go")
-	if err := generateFile(responsePath, responseContent); err != nil {
-		return err
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return fmt.Errorf("创建备份目录失败: %v", err)
 	}
-	fmt.Printf("生成响应结构文件: %s\n", relativePath(responsePath))
-
-	// 生成路由分组文件（域包，package <domain>，导出 Register）
-	routeContent, err := generateRoute(info)
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 	if err != nil {
-		return fmt.Errorf("生成路由文件失败: %v", err)
+		return fmt.Errorf("创建备份 %s 失败: %v", relativePath(dst), err)
 	}
-	routePath := filepath.Join(apiDir, "router.go")
-	if err := generateFile(routePath, routeContent); err != nil {
-		return err
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(dst)
+		return fmt.Errorf("写入备份 %s 失败: %v", relativePath(dst), errors.Join(copyErr, closeErr))
 	}
-	fmt.Printf("生成路由文件: %s\n", relativePath(routePath))
+	return nil
+}
 
-	//ecode/langs 联动（域五文件落盘后、面壳挂载前）——域 NotFound 码
-	// 与词条自动登记，产物即教程；幂等（同域重跑零重复追加）
-	code, err := appendDomainEcode(projectRoot, info.Module, info.ModuleTitle)
-	if err != nil {
-		return err
+// writeProduct 落盘生成结果（目录按需创建；内容已在比对阶段格式化）。
+func writeProduct(path, content string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("创建目录失败: %v", err)
 	}
-	if err := insertLangEntries(projectRoot, info.Module, code); err != nil {
-		return err
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		return fmt.Errorf("写入文件失败: %v", err)
 	}
-
-	// A2：面壳自动挂载（幂等；锚缺失/同包名冲突报错指路，产物不回滚；
-	//默认挂受保护组 protected，--public 显式公开；V4 形态面壳触发升级门禁）
-	if err := mountDomain(projectRoot, info.Module, faceDir, info.Domain, info.Public); err != nil {
-		return err
-	}
-
-	fmt.Println("✅ API代码生成完成！")
-
 	return nil
 }
 
@@ -260,28 +583,6 @@ func relativePath(fullPath string) string {
 	}
 
 	return relPath
-}
-
-// generateFile 生成文件（A1：落盘前 gofmt 规范化，产物即 make fmt 等价形态；
-// 模板渲染语法破坏即校验拒写——报错带文件名，不落盘）
-func generateFile(filePath, content string) error {
-	// 确保目录存在
-	dir := filepath.Dir(filePath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("创建目录失败: %v", err)
-	}
-
-	formatted, err := importfmt.Format(filePath, []byte(content))
-	if err != nil {
-		return fmt.Errorf("格式化 %s 失败（模板渲染产物语法破坏，不落盘）: %w", filePath, err)
-	}
-
-	// 写入文件
-	if err := os.WriteFile(filePath, formatted, 0644); err != nil {
-		return fmt.Errorf("写入文件失败: %v", err)
-	}
-
-	return nil
 }
 
 // renderTemplate 渲染模板

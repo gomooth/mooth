@@ -994,10 +994,10 @@ func (g *Generator) ensureDir(dir string) error {
 
 // writeFile 写入文件
 func (g *Generator) writeFile(path, content string) error {
-	// 检查文件是否存在
+	// 检查文件是否存在（不覆盖；报错里给出路，使用者在报错现场就能看到）
 	if !g.overwrite {
 		if _, err := os.Stat(path); err == nil {
-			return fmt.Errorf("文件已存在: %s", path)
+			return fmt.Errorf("文件已存在: %s（未覆盖）。确认要覆盖请加 --overwrite（直接覆盖，原文件不保留），或手工合并", path)
 		}
 	}
 

@@ -52,7 +52,12 @@ func mountDomain(projectRoot, module, faceDir, domain string, public bool) error
 	// 已挂载检测：非注释行含 <绑定名>.Register(（注释行跳过——fresh 面壳带
 	// // user.Register(router) 注释示例，engineenable containsLineMark 先例）
 	if containsMountedLine(orig, binding+".Register(") {
-		fmt.Printf("已挂载，跳过面壳改写: %s\n", relativePath(shellPath))
+		if public {
+			// 已挂载的域不改挂公开组（挂载形态以首次为准）：--public 不静默失效
+			fmt.Printf("⚠️ --public 未生效：%s 已挂载到面壳 %s，重跑不改挂公开组；需要公开访问请手工调整该文件中的挂载\n", domain, relativePath(shellPath))
+		} else {
+			fmt.Printf("已挂载，跳过面壳改写: %s\n", relativePath(shellPath))
+		}
 		return nil
 	}
 

@@ -253,8 +253,10 @@ func TestGenerateAPIEcodeLinkIdempotent(t *testing.T) {
 	}
 
 	// 三跑（去掉 detail 端点）：NotFound 不删也不重复加（无条件追加裁定）
+	// 端点集合变化后域文件与生成结果不同，须确认覆盖才会重写
 	partial := genInfo()
 	delete(partial.Endpoints, "detail")
+	partial.Force = true
 	if err := GenerateAPI(partial); err != nil {
 		t.Fatalf("三跑失败: %v", err)
 	}

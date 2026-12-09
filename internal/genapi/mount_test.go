@@ -198,7 +198,7 @@ func TestMountFreshShell(t *testing.T) {
 	}
 }
 
-// TestMountIdempotent 覆盖场景重跑：五文件覆盖、挂载跳过，面壳字节不变（无重复插入）。
+// TestMountIdempotent 重跑：五文件内容相同跳过、挂载跳过，面壳字节不变（无重复插入）。
 func TestMountIdempotent(t *testing.T) {
 	root := setupMountProject(t, freshShell)
 	if err := GenerateAPI(genInfo()); err != nil {

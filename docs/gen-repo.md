@@ -106,7 +106,8 @@ mooth gen-repo -m order -d platform -s ./schema.sql -t products --cache
 - SQL 解析失败：检查语法
 - 模块不存在：先 `mooth new-module <name>` 创建模块树
 - 缺 `--module`：报错并提示
-- 文件已存在：`--overwrite` 覆盖
+- 文件已存在：不覆盖并报错，报错里列出该文件与出路——确认后加 `--overwrite`
+  （直接覆盖，不保留原文件；需要留存原文件请先手工备份），或手工合并
 
 ## 注意事项
 
