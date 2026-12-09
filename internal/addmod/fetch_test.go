@@ -142,3 +142,32 @@ func TestResolveSourceRemoteIsolatedCache(t *testing.T) {
 		t.Fatalf("换源同名 tag 应重新取版（不命中旧源缓存）:\n%s", data2)
 	}
 }
+
+// TestCachedSource 远端取版的缓存命中：克隆过一次之后不联网就能拿到取版目录，与
+// ResolveSource 用同一套缓存键；没有克隆过的版本、换了远端或取版都不命中。
+func TestCachedSource(t *testing.T) {
+	remote := buildGitRemote(t)
+	cache := filepath.Join(t.TempDir(), "market")
+	if got := CachedSource(remote, "v0.9.9", cache); got != "" {
+		t.Fatalf("还没有克隆过不应命中缓存: %s", got)
+	}
+
+	src, err := ResolveSource(Options{Remote: remote, Version: "v0.9.9", CacheDir: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := CachedSource(remote, "v0.9.9", cache); got != src {
+		t.Fatalf("应命中 ResolveSource 取回的目录 %s，实得 %q", src, got)
+	}
+	for _, tc := range []struct {
+		name, remote, version string
+	}{
+		{"换了远端", filepath.Join(remote, "another"), "v0.9.9"},
+		{"换了取版", remote, "v0.8.8"},
+		{"默认分支形态没有可复用的缓存", remote, ""},
+	} {
+		if got := CachedSource(tc.remote, tc.version, cache); got != "" {
+			t.Errorf("%s不应命中缓存，实得 %s", tc.name, got)
+		}
+	}
+}

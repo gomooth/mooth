@@ -23,16 +23,18 @@ type Options struct {
 	CacheDir   string // 远端克隆缓存（空=~/.mooth/market；测试注入）
 	ModulesDir string // 目标 modules 目录；空串按 newmod.DefaultModulesDir
 	ConfigPath string // 目标配置文件；空串按 storage/config/config.toml
-	Force      bool   // 显式放弃本地修改（脏树升级的唯一自动出路）
-	Merge      bool   // git stash 桥接（stash→干净升级→pop 三方合并）
+	Force      bool   // 显式放弃本地修改
+	Merge      bool   // 逐文件三方合并保留本地修改（冲突留标记，以非零结果结束）
 	DryRun     bool   // 预演：只输出变更摘要不落盘
 	Out        io.Writer
 	Verify     func() error // 编译自检（cmd 层注入 finishBuild；nil=跳过）
 }
 
-// Upgrade 受守护的市场模块升级：判脏（零网络）→ 破坏闸 → 预检 →
+// Upgrade 受守护的市场模块升级：判脏（零网络）→ 破坏闸（模型按结构体名
+// 对拍 + 枚举取值/错误码数值/路由路径三类扩展快照）→ 预检 →
 // 干净才执行（备份→剥段→装新版→配置值回放→编译自检），任一步失败恢复
-// 原样；脏树拒绝并给按 git 状态的出路序列（放弃须显式 --force）。
+// 原样；有本地修改时拒绝并给按 git 状态的出路序列（保留须显式 --merge，
+// 放弃须显式 --force）。
 func Upgrade(opts Options) error {
 	if opts.Name == "" {
 		return errors.New("name 必填")
@@ -86,7 +88,7 @@ func Upgrade(opts Options) error {
 		return fmt.Errorf("模块 %s 的基线为本地目录形态（%s），无升级基线——remove-module 后改用远端或 git clone 形态源重装", opts.Name, b.Version)
 	}
 
-	// 3. 判脏（本地零网络）；merge 桥接的 stash 在预演分支后接入（零副作用序）
+	// 3. 判脏（本地零网络）；--merge 的合并安排在预演分支之后定（预演零副作用）
 	dirty, err := CheckDirty(moduleRoot, b)
 	if err != nil {
 		return err
@@ -109,18 +111,25 @@ func Upgrade(opts Options) error {
 	}
 	targetModuleRoot := filepath.Join(srcDir, "modules", opts.Name)
 
-	// 5. 脏树拒绝：本地改动清单 + 上游差异概要 + 按 git 状态的出路
+	// 5. 有本地修改而未加旗标：拒绝——改动清单 + 上游差异概要 + 按 git 状态的出路
 	if !dirty.Clean() && !opts.Force && !opts.Merge {
 		return fmt.Errorf("%s", dirtyRefusal(opts.Name, moduleRoot, targetModuleRoot, dirty, targetRoot))
 	}
 
-	// 6. 破坏闸：旧有新无/既有字段类型或 tag 变化 → 拒绝（宁严勿松）
-	targetModels, err := addmod.SnapshotModels(targetModuleRoot)
+	// 6. 破坏闸：模型（结构体名键）与枚举/错误码/路由三类快照对拍 → 拒绝（宁严勿松）
+	targetModels, targetEnums, targetCodes, targetRoutes, err := addmod.SnapshotModels(targetModuleRoot)
 	if err != nil {
-		return fmt.Errorf("解析目标版模型失败: %w", err)
+		return fmt.Errorf("解析目标版快照失败: %w", err)
 	}
-	if breaking := BreakingChanges(b.Models, targetModels); len(breaking) > 0 {
-		return fmt.Errorf("目标版本含破坏性模型变更，无自动升级路径——remove-module 后 add-module 重装并自行迁移数据:\n  %s", strings.Join(breaking, "\n  "))
+	modelBreaking, modelNonBreaking := BreakingChanges(b.Models, targetModels)
+	breaking := modelBreaking
+	breaking = append(breaking, BreakingEnums(b.Enums, targetEnums)...)
+	breaking = append(breaking, BreakingCodes(b.Codes, targetCodes)...)
+	routeBreaking, routeNonBreaking := BreakingRoutes(b.Routes, targetRoutes)
+	breaking = append(breaking, routeBreaking...)
+	nonBreaking := append(modelNonBreaking, routeNonBreaking...)
+	if len(breaking) > 0 {
+		return fmt.Errorf("目标版本含破坏性变更，无自动升级路径——remove-module 后 add-module 重装并自行迁移数据:\n%s", changeReport(breaking, nonBreaking))
 	}
 
 	// 7. 预检复跑（特征闸+三方依赖——先于任何写盘；Install 内还会再跑同闸）
@@ -153,37 +162,44 @@ func Upgrade(opts Options) error {
 		return nil
 	}
 
-	// 9. 预演：零写盘（merge 不 stash——预演零副作用）
+	// 非破坏性变更清单（预演与实际升级共用）：破坏性与非破坏性分两段报告，
+	// 使用者能区分必须处理与可选处理的变更
+	if len(nonBreaking) > 0 {
+		writeChangeSection(out, fmt.Sprintf("非破坏性变更（%d 项，随升级生效）", len(nonBreaking)), nonBreaking)
+	}
+
+	// 9. 预演：零写盘
 	if opts.DryRun {
 		dryRunReport(out, opts.Name, moduleRoot, targetModuleRoot, targetHashes, configPath, dirty)
 		return nil
 	}
 
-	// 9.5 merge 桥接：stash 暂存本地修改 → 树变干净走干净路径 → 收尾 pop
-	//（git 原生三方合并；冲突标记与解决工具均为使用者 git）
-	stashed := false
+	// 9.5 --merge：合并的前提先查清（只读）——不是 git 仓，或有已改文件取不到装时
+	// 内容（项目的 git 历史与市场源里都没有），都在写盘之前拒绝。装时内容在这里
+	// 取齐，合并时沿用；合并本身在新版装好之后做（见执行段）
+	var postInstall func(backupDir string) (lm localMerge, err error)
+	var merged localMerge
 	if opts.Merge && !dirty.Clean() {
 		modulePath := filepath.ToSlash(filepath.Join("modules", opts.Name))
 		if inside, _ := gitState(targetRoot, modulePath); !inside {
-			return fmt.Errorf("merge 桥接需要 git 仓（%s 不是 git 仓）——先 git init 并 commit 当前状态，或改用 --force / 手动重放", targetRoot)
+			return fmt.Errorf("--merge 需要 git 仓（%s 不是 git 仓）——改用 --force / 手动重放；或先建 git 仓并提交一次，再 --merge", targetRoot)
 		}
-		if err := checkMergePrereq(targetRoot, modulePath); err != nil {
-			return err
+		plan := splitMergeable(dirty, moduleRoot, targetModuleRoot)
+		var missing []string
+		var fetchFail string
+		plan.bases, missing, fetchFail = installContents(targetRoot, modulePath, plan.mergeable, b, opts.CacheDir)
+		if len(missing) > 0 {
+			return errMissingBase(missing, b, fetchFail)
 		}
-		if err := StashPush(targetRoot, modulePath); err != nil {
-			return fmt.Errorf("merge 桥接失败: %w", err)
+		postInstall = func(backupDir string) (localMerge, error) {
+			lm, err := mergeBackLocal(moduleRoot, backupDir, dirty, plan, b, targetModuleRoot)
+			if err != nil {
+				return localMerge{}, err
+			}
+			merged = lm
+			writeMergeReport(out, lm)
+			return lm, nil
 		}
-		stashed = true
-		redirty, err := CheckDirty(moduleRoot, b)
-		if err != nil {
-			_, _ = StashPop(targetRoot, modulePath)
-			return err
-		}
-		if !redirty.Clean() {
-			_, _ = StashPop(targetRoot, modulePath)
-			return fmt.Errorf("merge 桥接中止：stash 后树仍有基线外差异（gitignore 吸走的文件不入 stash 栈）——先 commit 这些文件再 --merge:\n%s", dirtyReportText(redirty))
-		}
-		dirty = redirty
 	}
 
 	// 10. 干净执行（--force 跳过判脏但闸与检测照跑，上方已过）
@@ -197,49 +213,28 @@ func Upgrade(opts Options) error {
 			fmt.Fprintln(out, "ℹ️  修改已在 git 历史中，之后可 cherry-pick 捞回")
 		}
 	}
-	err = executeUpgrade(out, opts, moduleRoot, srcDir, remote, modulesDir, configPath)
-	if stashed {
-		if err == nil {
-			// stage 升级产物（worktree 与 index 对齐——pop 覆写检查放行，
-			// 真三方合并；零 commit 写入，git restore --staged 可撤销）
-			if serr := stageUpgrade(targetRoot, opts.Name); serr != nil {
-				fmt.Fprintf(out, "⚠️  升级已成功但暂存失败（修改仍在 stash 栈——手动 git add 后 git stash pop）: %v\n", serr)
-				return nil
-			}
+	err = executeUpgrade(out, opts, moduleRoot, srcDir, remote, modulesDir, configPath, postInstall)
+	if err != nil {
+		return err
+	}
+	if b.Format < addmod.BaselineSnapshotFormat {
+		fmt.Fprintf(out, "ℹ️  装时快照已按新格式写回（format=%d）；枚举、错误码与路由路径三项保护自下一次升级起生效\n", addmod.BaselineSnapshotFormat)
+	}
+	if len(merged.conflicted) > 0 {
+		version := opts.Version
+		if installed, err := addmod.LoadBaseline(moduleRoot); err == nil && installed != nil {
+			version = installed.Version
 		}
-		conflict, popErr := StashPop(targetRoot, filepath.ToSlash(filepath.Join("modules", opts.Name)))
-		switch {
-		case popErr != nil:
-			fmt.Fprintf(out, "⚠️  git stash pop 失败（修改仍在 stash 栈，手动 git stash pop）: %v\n", popErr)
-		case conflict:
-			fmt.Fprintf(out, "⚠️  升级已成功；git stash pop 产生合并冲突——冲突标记留在工作区，用你自己的 git 解决（git status 自明）\n")
-		case err == nil:
-			fmt.Fprintf(out, "✅ 本地修改已合并回新版本（git 三方合并无冲突）\n")
-		default:
-			fmt.Fprintf(out, "✅ 升级失败已回滚，本地修改已随恢复归还\n")
-		}
+		return errMergeConflicts(merged, version)
 	}
-	return err
-}
-
-// dirtyReportText 判脏报告的紧凑文本（中止报文用；顺序确定：已改→新增→删除）。
-func dirtyReportText(d DirtyReport) string {
-	var parts []string
-	for _, f := range d.Changed {
-		parts = append(parts, "已改: "+f)
-	}
-	for _, f := range d.Extra {
-		parts = append(parts, "新增: "+f)
-	}
-	for _, f := range d.Removed {
-		parts = append(parts, "删除: "+f)
-	}
-	return strings.Join(parts, "\n  ")
+	return nil
 }
 
 // executeUpgrade 执行段：捕获配置原文 → 备份旧树 → 剥段 → 装新版 →
-// 配置值回放 → 编译自检；任一步失败恢复原样（树/配置/清单）。
-func executeUpgrade(out io.Writer, opts Options, moduleRoot, srcDir, remote, modulesDir, configPath string) error {
+// 配置值回放 → （--merge：把备份里的本地修改合回新版）→ 编译自检；任一步
+// 失败恢复原样（树/配置/清单）。postInstall 为 nil 时没有合并这一步；它返回合并
+// 的结果——有文件留着冲突标记时不做编译自检，备份目录也保留下来。
+func executeUpgrade(out io.Writer, opts Options, moduleRoot, srcDir, remote, modulesDir, configPath string, postInstall func(backupDir string) (localMerge, error)) error {
 
 	section, hasSection := CaptureSection(opts.Name, configPath)
 	vals := map[string]string{}
@@ -303,20 +298,55 @@ func executeUpgrade(out io.Writer, opts Options, moduleRoot, srcDir, remote, mod
 			fmt.Fprintf(out, "✅ 配置用户值已保留: %s\n", k)
 		}
 	}
-	if opts.Verify != nil {
+	var lm localMerge // 合并结果；没有合并这一步时为零值
+	if postInstall != nil {
+		var err error
+		if lm, err = postInstall(backupDir); err != nil {
+			return restore(err)
+		}
+	}
+	switch {
+	case lm.hasConflictMarkers():
+		// 留着冲突标记的树编译必败；自检失败会回滚整个升级，而冲突要留给使用者解决
+		fmt.Fprintln(out, "⚠️  存在合并冲突，未做编译自检——解决冲突后请自行运行 go build ./... 与 go vet ./...")
+	case opts.Verify != nil:
 		if err := opts.Verify(); err != nil {
 			return restore(fmt.Errorf("编译自检失败: %w", err))
 		}
 	}
-	_ = os.RemoveAll(backupDir)
 
-	fmt.Fprintf(out, "✅ 模块 %s 升级完成\n", opts.Name)
-	fmt.Fprintf(out, "🎉 收尾: 重启服务（AutoMigrate 补列）→ 跑 %s 自举命令（如 sync-permissions）→ 建议提交一次获得新基线\n", opts.Name)
-	// merge 收尾（pop 归还本地修改）由调用方 Upgrade 统一编排
+	// 有文件需要人工处理时命令以非零退出码结束（见 Upgrade），这几种情形不报「升级完成」
+	switch {
+	case lm.hasConflictMarkers():
+		// 备份目录里是升级前的工作区原样（含未提交的修改）。文件里留着冲突标记时
+		// 保留它：处理冲突期间可以据此找回升级前的内容
+		fmt.Fprintf(out, "ℹ️  模块 %s 已升到新版，有 %d 个文件留有冲突标记，待处理\n", opts.Name, lm.markerCount())
+		noteKeptBackup(out, backupDir)
+		fmt.Fprintf(out, "🎉 收尾: 解决合并冲突 → 重启服务（AutoMigrate 补列）→ 跑 %s 自举命令（如 sync-permissions）→ 提交一次获得新基线\n", opts.Name)
+	case len(lm.conflicted) > 0:
+		_ = os.RemoveAll(backupDir)
+		fmt.Fprintf(out, "ℹ️  模块 %s 已升到新版，有 %d 个文件需要人工处理\n", opts.Name, len(lm.conflicted))
+		fmt.Fprintf(out, "🎉 收尾: 处理需要人工处理的文件 → 重启服务（AutoMigrate 补列）→ 跑 %s 自举命令（如 sync-permissions）→ 提交一次获得新基线\n", opts.Name)
+	default:
+		_ = os.RemoveAll(backupDir)
+		fmt.Fprintf(out, "✅ 模块 %s 升级完成\n", opts.Name)
+		fmt.Fprintf(out, "🎉 收尾: 重启服务（AutoMigrate 补列）→ 跑 %s 自举命令（如 sync-permissions）→ 建议提交一次获得新基线\n", opts.Name)
+	}
 	return nil
 }
 
-// dirtyRefusal 脏树拒绝报文：改动清单 + 上游差异概要 + 按 git 状态的出路。
+// noteKeptBackup 备份目录保留下来时提示它的位置。目录里写入内容为 * 的 .gitignore：
+// 备份不出现在 git status 里，不会被连同升级结果一并提交。
+func noteKeptBackup(out io.Writer, backupDir string) {
+	if err := os.WriteFile(filepath.Join(backupDir, ".gitignore"), []byte("*\n"), 0o644); err != nil {
+		fmt.Fprintf(out, "ℹ️  升级前的工作区备份在 %s（含未提交的修改；不要提交这个目录，确认不再需要后可删除）\n", backupDir)
+		return
+	}
+	fmt.Fprintf(out, "ℹ️  升级前的工作区备份在 %s（含未提交的修改；该目录不会出现在 git status 里，确认不再需要后可删除）\n", backupDir)
+}
+
+// dirtyRefusal 有本地修改而未加旗标时的拒绝报文：改动清单 + 上游差异概要 + 按
+// git 状态的出路。
 func dirtyRefusal(name, moduleRoot, targetModuleRoot string, dirty DirtyReport, targetRoot string) string {
 	var msg strings.Builder
 	fmt.Fprintf(&msg, "模块 %s 有本地修改，拒绝升级（修改权归你——自动放弃须显式 --force）:\n", name)
@@ -335,6 +365,25 @@ func dirtyRefusal(name, moduleRoot, targetModuleRoot string, dirty DirtyReport, 
 	return msg.String()
 }
 
+// changeReport 变更报告文本：破坏性段必列，非破坏性段有内容才列
+// （拒绝报文两段齐全——使用者能完整对照新版改了什么再决定出路）。
+func changeReport(breaking, nonBreaking []string) string {
+	var msg strings.Builder
+	writeChangeSection(&msg, "破坏性", breaking)
+	if len(nonBreaking) > 0 {
+		writeChangeSection(&msg, "非破坏性变更", nonBreaking)
+	}
+	return msg.String()
+}
+
+// writeChangeSection 输出一段变更清单（标题行 + 缩进条目行）。
+func writeChangeSection(w io.Writer, title string, items []string) {
+	fmt.Fprintf(w, "%s:\n", title)
+	for _, item := range items {
+		fmt.Fprintf(w, "  - %s\n", item)
+	}
+}
+
 // writeList 列表行（空清单零行）。
 func writeList(msg *strings.Builder, label string, items []string) {
 	for _, f := range items {
@@ -342,17 +391,23 @@ func writeList(msg *strings.Builder, label string, items []string) {
 	}
 }
 
-// escapeAdvice 按 git 状态给可照抄的出路序列。
+// escapeAdvice 按 git 状态给可照抄的出路序列。--merge 逐文件三方合并，已提交与
+// 未提交的本地修改同样适用；它的基准（装时内容）取自项目的 git 历史或市场源的
+// 已装版本，不是 git 仓时用不了。
 func escapeAdvice(targetRoot, modulePath string) string {
 	inside, uncommitted := gitState(targetRoot, modulePath)
+	const merge = "  - mooth upgrade-module <name> --merge（逐文件三方合并，保留本地修改；冲突标记留在工作区，用你自己的 git 解决）\n"
 	var b strings.Builder
 	b.WriteString("出路:\n")
 	switch {
 	case !inside:
 		b.WriteString("  - revert 本地修改后重跑升级\n  - mooth upgrade-module <name> --force 显式放弃修改\n  - 手动对照上游差异重放你的修改\n")
+		b.WriteString("  - 要用 --merge：需要 git 仓\n")
 	case uncommitted:
-		fmt.Fprintf(&b, "  - mooth upgrade-module <name> --merge（git stash 桥接，冲突用你自己的 git 解决）\n  - git stash push -- %s && mooth upgrade-module <name> && git stash pop\n  - mooth upgrade-module <name> --force 显式放弃修改\n", modulePath)
+		b.WriteString(merge)
+		b.WriteString("  - mooth upgrade-module <name> --force 显式放弃修改\n  - revert 本地修改后重跑升级\n")
 	default:
+		b.WriteString(merge)
 		fmt.Fprintf(&b, "  - mooth upgrade-module <name> --force 后 git cherry-pick 你的修改提交（修改在 git 历史不丢）\n  - 手动对照上游差异重放\n  - 源文件在 %s\n", modulePath)
 	}
 	return b.String()
@@ -402,8 +457,10 @@ func dryRunReport(out io.Writer, name, moduleRoot, targetModuleRoot string, targ
 		}
 	}
 	if !dirty.Clean() {
-		fmt.Fprintf(out, "⚠️  当前树有本地修改（%d 项），实际升级将被拒绝——revert 后重跑或 --force\n",
-			len(dirty.Changed)+len(dirty.Extra)+len(dirty.Removed))
+		fmt.Fprintf(out, "⚠️  当前树有本地修改（%d 项），不加旗标时实际升级会被拒绝:\n", len(dirty.Changed)+len(dirty.Extra)+len(dirty.Removed))
+		fmt.Fprintln(out, "  加 --merge：本地修改逐文件三方合并回新版，合并干净的保留；有冲突的把冲突标记留在工作区，命令以非零退出码结束并列出这些文件")
+		fmt.Fprintln(out, "        （合并的基准是装时内容，从 git 历史里找，取不到时从市场源的已装版本取；都取不到的文件不合并，命令同样以非零退出码结束并列出这些文件）")
+		fmt.Fprintln(out, "  加 --force：放弃以上修改后升级")
 	}
 }
 

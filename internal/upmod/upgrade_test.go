@@ -3,6 +3,7 @@ package upmod
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,8 @@ const (
 	fxModelV2  = "package model\n\ntype Thing struct {\n\tID int64\n\tName string\n\tRemark string\n}\n"
 	fxSvcV1    = "package rbac\n\nfunc Hello() string { return \"v1\" }\n"
 	fxSvcV2    = "package rbac\n\nfunc Hello() string { return \"v2\" }\n"
+	// fxSvcRewritten 市场仓改写已装版本后的 service.go（与任何装出的内容都不同）
+	fxSvcRewritten = "package rbac\n\nfunc Hello() string { return \"rewritten\" }\n"
 )
 
 // fxWrite 夹具写文件。
@@ -93,12 +96,14 @@ func fxInstall(t *testing.T, market, target, cache, version string) {
 	}
 }
 
-// fxUpgradeOpts 标准升级参数（可变注入）。
+// fxUpgradeOpts 标准升级参数（可变注入）。输出缺省丢弃——要断言输出的用例自行
+// 换成缓冲区。
 func fxUpgradeOpts(market, target, cache, version string) Options {
 	return Options{
 		Name: "rbac", Remote: market, Version: version, CacheDir: cache,
 		ModulesDir: filepath.Join(target, "modules"),
 		ConfigPath: filepath.Join(target, "storage", "config", "config.toml"),
+		Out:        io.Discard,
 	}
 }
 

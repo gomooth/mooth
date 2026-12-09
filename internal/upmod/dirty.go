@@ -1,5 +1,5 @@
 // Package upmod 市场模块升级编排：判脏（本地零网络）、破坏闸、配置段
-// 捕获回放、升级执行与 merge 桥接。地基与安装零件复用 addmod/newmod。
+// 捕获回放、升级执行与本地修改的三方合并。地基与安装零件复用 addmod/newmod。
 package upmod
 
 import (

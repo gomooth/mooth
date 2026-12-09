@@ -108,13 +108,24 @@ var upgradeTemplateCmd = &cobra.Command{
 }
 
 // retainedNote 收尾自检报错的通用结尾：生成命令失败后产物保留不回滚。
-// 模板升级相反——编译自检失败会撤回升级写入的变更，这句不能原样透出。
+// 升级类命令（模板升级、模块升级）相反——编译自检失败会撤回升级写入的变更，
+// 这句不能原样透出。
 const retainedNote = "产物已保留未回滚"
 
-// verifyAfterUpgrade 模板升级的编译自检。失败时报错里那句通用结尾换成升级
-// 的说法：变更撤回到什么程度，由升级随后的消息交代（已恢复升级前状态，
-// 或恢复失败与备份位置）。
+// verifyAfterUpgrade 模板升级的编译自检。
 func verifyAfterUpgrade() error {
+	return verifyAfterUpgradeOf("模板升级")
+}
+
+// verifyModuleUpgrade 模块升级的编译自检。
+func verifyModuleUpgrade() error {
+	return verifyAfterUpgradeOf("模块升级")
+}
+
+// verifyAfterUpgradeOf 升级类命令的编译自检。失败时报错里那句通用结尾换成
+// 升级的说法：变更撤回到什么程度，由升级随后的消息交代（已恢复升级前状态，
+// 或恢复失败与备份位置）。
+func verifyAfterUpgradeOf(upgrade string) error {
 	err := finishBuild()
 	if err == nil {
 		return nil
@@ -123,7 +134,7 @@ func verifyAfterUpgrade() error {
 	if !found {
 		return err
 	}
-	return errors.New(head + "这是模板升级的编译自检，升级写入的变更是否已撤回以本条消息开头的说明为准")
+	return errors.New(head + "这是" + upgrade + "的编译自检，升级写入的变更是否已撤回以本条消息开头的说明为准")
 }
 
 func init() {

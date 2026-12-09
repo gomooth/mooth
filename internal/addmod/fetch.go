@@ -33,27 +33,14 @@ func ResolveSource(opts Options) (string, error) {
 	if remote == "" {
 		remote = DefaultRemote
 	}
-	cache := opts.CacheDir
-	if cache == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("定位缓存目录失败: %w", err)
-		}
-		cache = filepath.Join(home, ".mooth", "market")
+	cache, err := cacheRoot(opts.CacheDir)
+	if err != nil {
+		return "", err
 	}
 
-	// 缓存子目录：远端+取版双键（换源同名 tag 不静默命中旧源缓存——
-	// 指纹 8 hex，缓存目录可读性让位于隔离正确性）；tag 形态按 tag 名
-	// 隔离；main 形态固定 main（重拉）
-	sub := "main"
-	tagged := false
-	if opts.Version != "" {
-		sub = strings.TrimPrefix(opts.Version, "v")
-		sub = strings.ReplaceAll(sub, "/", "_")
-		tagged = true
-	}
-	dst := filepath.Join(cache, remoteKeyOf(remote), sub)
-
+	// 缓存子目录（远端+取版双键）见 cacheDirOf
+	dst := cacheDirOf(cache, remote, opts.Version)
+	tagged := opts.Version != ""
 	if tagged {
 		if _, err := os.Stat(dst); err == nil {
 			return dst, nil // tag 缓存命中（tag 不可变——零克隆）
@@ -81,4 +68,47 @@ func ResolveSource(opts Options) (string, error) {
 		return "", fmt.Errorf("远端拉取失败（%s）: %w\n%s", remote, err, hint+"\n"+string(out))
 	}
 	return dst, nil
+}
+
+// CachedSource 远端取版的缓存命中：该版本的克隆还在缓存里时返回它的目录，否则
+// 返回空串（不联网、不克隆）。缓存键与 ResolveSource 相同。
+func CachedSource(remote, version, cacheDir string) string {
+	if version == "" {
+		return "" // 默认分支形态每次重拉，没有可复用的缓存
+	}
+	if remote == "" {
+		remote = DefaultRemote
+	}
+	cache, err := cacheRoot(cacheDir)
+	if err != nil {
+		return ""
+	}
+	dst := cacheDirOf(cache, remote, version)
+	if info, err := os.Stat(dst); err != nil || !info.IsDir() {
+		return ""
+	}
+	return dst
+}
+
+// cacheRoot 克隆缓存根目录（空=用户目录下的 .mooth/market）。
+func cacheRoot(dir string) (string, error) {
+	if dir != "" {
+		return dir, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("定位缓存目录失败: %w", err)
+	}
+	return filepath.Join(home, ".mooth", "market"), nil
+}
+
+// cacheDirOf 远端取版的缓存目录：远端+取版双键（换源同名 tag 不静默命中旧源
+// 缓存——指纹 8 hex，缓存目录可读性让位于隔离正确性）；tag 形态按 tag 名隔离
+// （去掉 v 前缀、斜杠换成下划线）；main 形态固定 main（重拉）。
+func cacheDirOf(cache, remote, version string) string {
+	sub := "main"
+	if version != "" {
+		sub = strings.ReplaceAll(strings.TrimPrefix(version, "v"), "/", "_")
+	}
+	return filepath.Join(cache, remoteKeyOf(remote), sub)
 }

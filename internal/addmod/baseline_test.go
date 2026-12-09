@@ -18,7 +18,8 @@ func TestBaselineFileSuffix(t *testing.T) {
 	}
 }
 
-// TestBaselineRoundtrip 往返：TOML 落盘 → LoadBaseline 全字段一致。
+// TestBaselineRoundtrip 往返：TOML 落盘 → LoadBaseline 全字段一致
+// （含快照格式版本与枚举/错误码/路由三类扩展快照）。
 func TestBaselineRoundtrip(t *testing.T) {
 	root := t.TempDir()
 	want := &Baseline{
@@ -26,9 +27,13 @@ func TestBaselineRoundtrip(t *testing.T) {
 		Source:      "https://example.com/modules",
 		InstalledAt: "2026-12-03T01:00:00+08:00",
 		Files:       map[string]string{"module.go": "abc123", "internal/model/thing.go": "def456"},
+		Format:      BaselineSnapshotFormat,
 		Models: ModelSnapshot{
-			"internal/model/thing.go": {"Thing": {{Name: "ID", Type: "int64", Tag: ""}}},
+			"Thing": {{Name: "ID", Type: "int64", Tag: ""}},
 		},
+		Enums:  map[string][]string{"Color": {"Red", "Green"}},
+		Codes:  map[string]string{"CodeA": "101001"},
+		Routes: []string{"/a", "/b"},
 	}
 	var buf bytes.Buffer
 	if err := toml.NewEncoder(&buf).Encode(want); err != nil {
@@ -47,8 +52,68 @@ func TestBaselineRoundtrip(t *testing.T) {
 	if got.Files["module.go"] != "abc123" || got.Files["internal/model/thing.go"] != "def456" {
 		t.Fatalf("Files 不一致: %v", got.Files)
 	}
-	if len(got.Models["internal/model/thing.go"]["Thing"]) != 1 || got.Models["internal/model/thing.go"]["Thing"][0].Name != "ID" {
+	if got.Format != BaselineSnapshotFormat {
+		t.Fatalf("Format = %d, want %d", got.Format, BaselineSnapshotFormat)
+	}
+	if len(got.Models["Thing"]) != 1 || got.Models["Thing"][0].Name != "ID" {
 		t.Fatalf("Models 不一致: %v", got.Models)
+	}
+	if len(got.Enums["Color"]) != 2 || got.Enums["Color"][1] != "Green" {
+		t.Fatalf("Enums 不一致: %v", got.Enums)
+	}
+	if got.Codes["CodeA"] != "101001" {
+		t.Fatalf("Codes 不一致: %v", got.Codes)
+	}
+	if len(got.Routes) != 2 || got.Routes[1] != "/b" {
+		t.Fatalf("Routes 不一致: %v", got.Routes)
+	}
+}
+
+// TestLoadBaselineLegacyFlattens 旧格式基线（模型按文件路径嵌套存放、无
+// format 键）：读取时按结构体名摊平、Format 视为 1，其余字段保真。
+func TestLoadBaselineLegacyFlattens(t *testing.T) {
+	root := t.TempDir()
+	content := `
+version = "v1.0.0"
+source = "https://example.com/modules"
+installed_at = "2026-12-03T01:00:00+08:00"
+
+[files]
+"module.go" = "abc123"
+
+[[models."internal/model/thing.go".Thing]]
+Name = "ID"
+Type = "int64"
+Tag = ""
+
+[[models."internal/model/thing.go".Thing]]
+Name = "Name"
+Type = "string"
+Tag = ""
+
+[[models."internal/model/extra.go".Extra]]
+Name = "ID"
+Type = "int64"
+Tag = ""
+`
+	if err := os.WriteFile(filepath.Join(root, BaselineFile), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadBaseline(root)
+	if err != nil {
+		t.Fatalf("旧格式基线应可读: %v", err)
+	}
+	if got.Format != 1 {
+		t.Fatalf("旧格式 Format 应视为 1, 实得 %d", got.Format)
+	}
+	if got.Version != "v1.0.0" || got.Files["module.go"] != "abc123" {
+		t.Fatalf("标量与 Files 应保真: %+v", got)
+	}
+	if len(got.Models["Thing"]) != 2 || got.Models["Thing"][1].Name != "Name" {
+		t.Fatalf("Thing 应摊平为结构体名键（两字段）: %v", got.Models)
+	}
+	if len(got.Models["Extra"]) != 1 {
+		t.Fatalf("Extra 应摊平（跨文件聚合）: %v", got.Models)
 	}
 }
 
@@ -237,8 +302,11 @@ func TestInstallStampsBaselineLocalFallback(t *testing.T) {
 	if _, ok := b.Files[BaselineFile]; ok {
 		t.Error("Files 不应含基线自身")
 	}
-	if len(b.Models["internal/model/thing.go"]["Thing"]) != 1 {
-		t.Fatalf("Models 应捕获 Thing: %v", b.Models)
+	if b.Format != BaselineSnapshotFormat {
+		t.Errorf("装时基线 Format = %d, want %d", b.Format, BaselineSnapshotFormat)
+	}
+	if len(b.Models["Thing"]) != 1 {
+		t.Fatalf("Models 应以结构体名捕获 Thing: %v", b.Models)
 	}
 }
 

@@ -14,7 +14,7 @@ mooth/
 │   ├── genrepo/         # 仓库代码生成核心逻辑（含 schema 子包）
 │   ├── newmod/          # 模块渲染/清单重生成/补面/四追加/退役（依赖扫描+删树）
 │   ├── addmod/          # 成品模块安装器（克隆/特征闸/依赖检测/装时基线戳记）
-│   ├── upmod/           # 市场模块升级编排（判脏/破坏闸/配置回放/merge 桥接）
+│   ├── upmod/           # 市场模块升级编排（判脏/破坏闸/配置回放/本地修改三方合并）
 │   ├── synthmarket/     # 合成市场仓构建器（e2e 夹具，非生产面）
 │   ├── marketmod/       # 市场仓基线同步（元数据/四分类/git 操作/Sync+Check）
 │   ├── engineenable/    # 引擎连带启用（go get + engines.go 注册块 + tidy + 配置段）

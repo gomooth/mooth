@@ -114,16 +114,3 @@ func TestUpgradeDryRunNewConfigKeys(t *testing.T) {
 		t.Fatalf("预演应预告新增键 db_connect: %q", buf.String())
 	}
 }
-
-// TestDirtyReportTextDeterministic 中止报文清单顺序确定（已改/新增/删除）。
-func TestDirtyReportTextDeterministic(t *testing.T) {
-	d := DirtyReport{
-		Changed: []string{"b.go", "a.go"},
-		Extra:   []string{"c.go"},
-		Removed: []string{"d.go"},
-	}
-	got := dirtyReportText(d)
-	if got != "已改: b.go\n  已改: a.go\n  新增: c.go\n  删除: d.go" {
-		t.Fatalf("清单顺序应确定（已改→新增→删除）: %q", got)
-	}
-}

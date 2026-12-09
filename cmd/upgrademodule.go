@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -17,8 +18,8 @@ var (
 	upgradeModuleSource  string
 )
 
-// upgradeModuleCmd 升级已装市场模块（受守护：树干净才动，有本地修改
-// 拒绝并给出路——放弃须显式 --force）。
+// upgradeModuleCmd 升级已装市场模块（受守护：不静默动本地修改——保留须显式
+// --merge 逐文件三方合并，放弃须显式 --force，都不加则拒绝并给出路）。
 var upgradeModuleCmd = &cobra.Command{
 	Use:   "upgrade-module <name>",
 	Short: "升级已装的市场成品模块",
@@ -26,13 +27,21 @@ var upgradeModuleCmd = &cobra.Command{
 
   判脏（零网络，本地哈希对拍）→ 破坏性模型变更闸（旧有新无/字段类型或
   tag 变化即拒绝）→ 特征闸与三方依赖检测复跑 → 备份旧树 → remove+install
-  原子串联 → 配置段用户值回放 → 编译自检；任一步失败恢复升级前状态。
+  原子串联 → 配置段用户值回放 →（--merge：把本地修改合并回新版）→ 编译
+  自检；任一步失败恢复升级前状态。
 
 本地修改的出路（工具永不静默动你的修改）：
-  --merge   git stash 桥接（stash → 干净升级 → pop 三方合并；
-            冲突标记留工作区，用你自己的 git 解决）
+  --merge   逐文件三方合并，保留本地修改：以装时内容为基准，把你的修改合到
+            新版上，已提交与未提交的修改同样处理。有冲突时冲突标记留在工作区，
+            用你自己的 git 解决——此时模块已是新版，命令以非零退出码结束并
+            列出这些文件
   --force   显式放弃本地修改（已提交形态可事后 cherry-pick 捞回）
   revert    恢复装时形态后重跑升级
+
+--merge 的基准（装时内容）有两个来源：先在项目的 git 历史里找与安装基线哈希相同的
+版本，找不到时取安装基线记录的市场源里已装版本的同名文件。所以装完还没提交过原貌
+也能用，带着本地修改连续使用 --merge 是支持的；两处都取不到时命令拒绝并列出这些
+文件。
 
 升级后：重启服务（AutoMigrate 幂等补列）→ 跑模块自举命令（如
 rbac:sync-permissions）→ 建议提交一次获得新基线。
@@ -51,27 +60,38 @@ rbac:sync-permissions）→ 建议提交一次获得新基线。
 			reportPreflightWarning(warn)
 		}
 
-		if err := upmod.Upgrade(upmod.Options{
-			Name:    args[0],
-			Version: upgradeModuleVersion,
-			Remote:  upgradeModuleRemote,
-			Source:  upgradeModuleSource,
-			Force:   upgradeModuleForce,
-			Merge:   upgradeModuleMerge,
-			DryRun:  upgradeModuleDryRun,
-			Out:     os.Stdout,
-			Verify:  finishBuild,
-		}); err != nil {
-			fmt.Printf("❌ 模块升级失败: %v\n", err)
+		if err := upmod.Upgrade(upgradeModuleOptions(args[0])); err != nil {
+			// 合并冲突不是「升级失败」：模块已是新版，冲突留给使用者解决。错误里
+			// 带着需要人工处理的文件清单，原样打印；照样以非零退出码结束
+			if errors.Is(err, upmod.ErrMergeConflicts) {
+				fmt.Printf("❌ %v\n", err)
+			} else {
+				fmt.Printf("❌ 模块升级失败: %v\n", err)
+			}
 			os.Exit(1)
 		}
 	},
 }
 
+// upgradeModuleOptions 命令行参数到升级参数的装配。
+func upgradeModuleOptions(name string) upmod.Options {
+	return upmod.Options{
+		Name:    name,
+		Version: upgradeModuleVersion,
+		Remote:  upgradeModuleRemote,
+		Source:  upgradeModuleSource,
+		Force:   upgradeModuleForce,
+		Merge:   upgradeModuleMerge,
+		DryRun:  upgradeModuleDryRun,
+		Out:     os.Stdout,
+		Verify:  verifyModuleUpgrade,
+	}
+}
+
 func init() {
 	upgradeModuleCmd.Flags().StringVar(&upgradeModuleVersion, "version", "", "远端 tag 取版（如 v0.5.0；缺省=默认分支 HEAD）")
 	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleForce, "force", false, "显式放弃本地修改（破坏性——已提交形态可 cherry-pick 捞回）")
-	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleMerge, "merge", false, "git stash 桥接保留本地修改（冲突用你自己的 git 解决）")
+	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleMerge, "merge", false, "逐文件三方合并保留本地修改（有冲突时冲突标记留在工作区、命令以非零退出码结束；与 --force 互斥）")
 	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleDryRun, "dry-run", false, "预演：只输出变更摘要，不写入")
 	upgradeModuleCmd.Flags().StringVar(&upgradeModuleRemote, "remote", "", "市场仓远端地址（缺省=装时记录源，再缺省 github.com/gomooth/modules）")
 	upgradeModuleCmd.Flags().StringVar(&upgradeModuleSource, "source", "", "本地市场仓 clone 路径（优先级最高——离线/开发态逃生门）")
