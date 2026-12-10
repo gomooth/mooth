@@ -200,6 +200,9 @@ func snapshotEnums(moduleRoot string) (map[string][]string, error) {
 					continue
 				}
 				for _, name := range vs.Names {
+					if name.Name == "_" {
+						continue // iota 块的占位名不是取值，不进快照
+					}
 					enums[cur] = append(enums[cur], name.Name)
 				}
 			}
@@ -241,11 +244,16 @@ func snapshotCodes(moduleRoot string) (map[string]string, error) {
 				if !ok {
 					continue
 				}
-				num := firstIntLiteral(vs.Values)
-				if num == "" {
-					continue
-				}
-				for _, name := range vs.Names {
+				// 多名声明（var A, B = 101001, 101002）按位置取值，不得把
+				// 首值安给所有名字；单名与构造调用形态走 firstIntLiteral
+				for i, name := range vs.Names {
+					var num string
+					if i < len(vs.Values) {
+						num = firstIntLiteral(vs.Values[i : i+1])
+					}
+					if num == "" {
+						continue
+					}
 					codes[name.Name] = num
 				}
 			}

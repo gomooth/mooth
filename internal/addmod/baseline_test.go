@@ -334,3 +334,38 @@ func gitHead(t *testing.T, dir string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
+// TestLoadBaselineMissingFormatKeyIsLegacy 有 version/files 等基线键、但没写
+// format 键（旧版 mooth 写出的形态，且模型快照为空不触发旧结构回退）：
+// Format 按 1 读（旧格式语义），不得得 0。
+func TestLoadBaselineMissingFormatKeyIsLegacy(t *testing.T) {
+	root := t.TempDir()
+	content := "version = \"v1.0.0\"\nsource = \"https://example.com/modules\"\ninstalled_at = \"2026-12-03T01:00:00Z\"\n\n[files]\n\"module.go\" = \"abc\"\n"
+	if err := os.WriteFile(filepath.Join(root, BaselineFile), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := LoadBaseline(root)
+	if err != nil {
+		t.Fatalf("旧格式键形态应能读入: %v", err)
+	}
+	if b.Format != 1 {
+		t.Errorf("format 键未写应按旧格式 1 读，实际 %d", b.Format)
+	}
+}
+
+// TestLoadBaselineNewerFormatRefuses 基线快照格式高于本 mooth 支持（更新版
+// mooth 写出的基线）：明确报错指路升级 mooth（向前兼容——旧工具读不懂新
+// 格式不能静默按旧格式误解）。
+func TestLoadBaselineNewerFormatRefuses(t *testing.T) {
+	root := t.TempDir()
+	content := "version = \"v9.0.0\"\nsource = \"https://example.com/modules\"\ninstalled_at = \"2026-12-03T01:00:00Z\"\nformat = 99\n\n[files]\n\"module.go\" = \"abc\"\n"
+	if err := os.WriteFile(filepath.Join(root, BaselineFile), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := LoadBaseline(root)
+	if err == nil || !strings.Contains(err.Error(), "请升级 mooth") {
+		t.Fatalf("快照格式超前应报错并指路升级 mooth，实得: %v", err)
+	}
+}

@@ -84,6 +84,13 @@ func LoadBaseline(moduleRoot string) (*Baseline, error) {
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
 		return nil, fmt.Errorf("基线文件（%s）含未知键 %v——remove-module 后 add-module 重装获得基线", BaselineFile, undecoded)
 	}
+	if b.Format == 0 {
+		// 快照格式键未写 = 旧版 mooth 写出的基线（旧格式语义），按 1 读
+		b.Format = 1
+	}
+	if b.Format > BaselineSnapshotFormat {
+		return nil, fmt.Errorf("基线快照格式 %d 高于本 mooth 支持的 %d：请升级 mooth（go install github.com/gomooth/mooth@latest）后再升级该模块", b.Format, BaselineSnapshotFormat)
+	}
 	return &b, nil
 }
 

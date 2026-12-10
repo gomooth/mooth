@@ -312,3 +312,39 @@ func TestSnapshotModelsSyntaxError(t *testing.T) {
 		t.Fatal("语法错应报错")
 	}
 }
+
+// TestSnapshotSkipsEnumPlaceholderAndPairsNamesWithValues 枚举 iota 块的 _ 占位
+// 不是取值，不进快照；多名声明（var A, B = 101001, 101002）按位置取值，
+// 不得把首值安给所有名字。
+func TestSnapshotSkipsEnumPlaceholderAndPairsNamesWithValues(t *testing.T) {
+	root := t.TempDir()
+	writeModuleGoFile(t, root, "internal/attr/attr.go", `package attr
+
+type Color int
+
+const (
+	ColorRed Color = iota + 1
+	_
+	ColorBlue
+)
+`)
+	writeModuleGoFile(t, root, "internal/ecode/ecode.go", `package ecode
+
+var (
+	CodeA, CodeB = 101001, 101002
+)
+`)
+	_, enums, codes, _, err := SnapshotModels(root)
+	if err != nil {
+		t.Fatalf("SnapshotModels 报错: %v", err)
+	}
+	if len(enums["Color"]) != 2 || enums["Color"][0] != "ColorRed" || enums["Color"][1] != "ColorBlue" {
+		t.Fatalf("Color 取值应恰两条且跳过占位 _, 实得 %v", enums["Color"])
+	}
+	if got := codes["CodeA"]; got != "101001" {
+		t.Errorf("多名声明的首个名字应取首值, 实得 %q", got)
+	}
+	if got := codes["CodeB"]; got != "101002" {
+		t.Errorf("多名声明的第二个名字应按位置取值, 实得 %q", got)
+	}
+}
