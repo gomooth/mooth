@@ -26,7 +26,8 @@ type SyncPlan struct {
 // Classify 四分类集运算（纯函数、无文件系统访问）。violations 非空时
 // 调用方必须中止（硬安全不变量——封死 overlay 清单损坏导致市场模块被
 // 静默删除的路径）：
-//  1. 删除候选含 modules/ 前缀 → 市场模块命名空间受保护
+//  1. 删除候选含 modules/ 前缀 → 市场模块命名空间受保护；唯一例外：
+//     上游仍在的出厂模块目录内的文件放行（上游自己删掉的基线内容）
 //  2. overlay 声明悬空（未命中任何市场跟踪文件）
 //  3. modules/ 下存在未声明的市场自有树（不在克隆集、未被 overlay 命中）
 func Classify(marketTracked, cloneTracked []string, meta *MarketMeta) (plan SyncPlan, violations []string) {
@@ -53,7 +54,9 @@ func Classify(marketTracked, cloneTracked []string, meta *MarketMeta) (plan Sync
 	}
 
 	// Deletions = marketTracked − cloneTracked − overlay 命中 − 生成 − 派生
-	//   − 元数据 − 排除；modules/ 前缀项剔除并计违例
+	//   − 元数据 − 排除；modules/ 前缀项两类：上游仍在的出厂模块目录内的
+	//   文件放行删除（上游自己删掉的基线内容），其余计违例
+	upstreamModules := upstreamModuleDirs(cloneTracked)
 	for _, p := range marketTracked {
 		if slices.Contains(cloneTracked, p) {
 			continue
@@ -63,6 +66,10 @@ func Classify(marketTracked, cloneTracked []string, meta *MarketMeta) (plan Sync
 			continue
 		}
 		if strings.HasPrefix(p, "modules/") {
+			if name, ok := moduleDirOf(p); ok && upstreamModules[name] {
+				plan.Deletions = append(plan.Deletions, p)
+				continue
+			}
 			violations = append(violations,
 				"市场模块命名空间受保护，绝不经基线同步删除: "+p,
 				"modules/ 下存在未声明的市场自有树: "+p)
@@ -86,4 +93,36 @@ func Classify(marketTracked, cloneTracked []string, meta *MarketMeta) (plan Sync
 	plan.Generated = generatedPaths
 	plan.Derived = derivedPaths
 	return plan, violations
+}
+
+// upstreamModuleDirs 克隆跟踪集里仍存在的出厂模块目录名——modules/<名>/
+// 下至少一个跟踪文件（git 跟踪集以文件为单位，目录存在即有文件在册）。
+func upstreamModuleDirs(cloneTracked []string) map[string]bool {
+	dirs := make(map[string]bool)
+	for _, p := range cloneTracked {
+		rest, ok := strings.CutPrefix(p, "modules/")
+		if !ok {
+			continue
+		}
+		name, file, ok := strings.Cut(rest, "/")
+		if ok && file != "" {
+			dirs[name] = true
+		}
+	}
+	return dirs
+}
+
+// moduleDirOf 删除候选所属的出厂模块目录名——仅当候选是 modules/<名>/
+// 下的文件段；目录项 modules/<名> 本身不算（整目录删除按保护规则处理，
+// 不走放行分支）。命中时返回模块名。
+func moduleDirOf(p string) (string, bool) {
+	rest, ok := strings.CutPrefix(p, "modules/")
+	if !ok {
+		return "", false
+	}
+	name, file, hasFile := strings.Cut(rest, "/")
+	if !hasFile || file == "" {
+		return "", false
+	}
+	return name, true
 }

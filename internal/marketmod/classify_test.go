@@ -34,6 +34,94 @@ func TestClassifyBaselineCopyDelete(t *testing.T) {
 	}
 }
 
+func TestClassifyAllowsUpstreamDeletionInFactoryModule(t *testing.T) {
+	// 上游自己删掉的出厂模块文件（如模板升级删除 modules/account/a_test.go）
+	// 随基线放行删除——市场仓同步不再被卡住
+	meta := &MarketMeta{Overlay: []string{}}
+	clone := []string{"main.go", "modules/account/module.go", "modules/modules.go", "go.mod"}
+	market := []string{"main.go", "modules/account/module.go",
+		"modules/account/service/user.go", "modules/account/a_test.go",
+		"modules/modules.go", "go.mod"}
+
+	plan, violations := Classify(market, clone, meta)
+	if len(violations) != 0 {
+		t.Fatalf("上游仍在的出厂模块内删除应零违例: %v", violations)
+	}
+	if !slices.Contains(plan.Deletions, "modules/account/a_test.go") {
+		t.Errorf("上游已删的出厂模块文件应入删除集: %v", plan.Deletions)
+	}
+	// 模块目录内的整棵子树（service/）同样逐文件放行
+	if !slices.Contains(plan.Deletions, "modules/account/service/user.go") {
+		t.Errorf("模块目录内子树的文件应一并入删除集: %v", plan.Deletions)
+	}
+	if len(plan.Deletions) != 2 {
+		t.Errorf("删除集应恰含出厂模块内两个文件: %v", plan.Deletions)
+	}
+}
+
+func TestClassifyStillProtectsOverlayAndUnknownModule(t *testing.T) {
+	meta := &MarketMeta{Overlay: []string{"modules/rbac"}}
+
+	t.Run("overlay命中路径静默保留", func(t *testing.T) {
+		// 同步永不触碰市场自有路径：不入删除集、不计违例
+		market := []string{"go.mod", "modules/rbac/x.go"}
+		clone := []string{"go.mod", "modules/account/module.go"}
+
+		plan, violations := Classify(market, clone, meta)
+		if len(violations) != 0 {
+			t.Errorf("overlay 命中的市场自有树应静默保留: %v", violations)
+		}
+		if slices.Contains(plan.Deletions, "modules/rbac/x.go") || len(plan.Deletions) != 0 {
+			t.Errorf("overlay 路径绝不入删除集: %v", plan.Deletions)
+		}
+	})
+
+	t.Run("上游已不存在的模块目录计违例", func(t *testing.T) {
+		// 未声明的市场自有树：克隆树里没有 modules/ghost/
+		// （市场树带一件 rbac 文件命中 overlay，避免悬空违例混入计数）
+		market := []string{"go.mod", "modules/rbac/x.go", "modules/ghost/y.go"}
+		clone := []string{"go.mod"}
+
+		plan, violations := Classify(market, clone, meta)
+		if len(violations) != 2 {
+			t.Fatalf("未声明的市场自有树应计两条违例: %v", violations)
+		}
+		if len(plan.Deletions) != 0 {
+			t.Errorf("违例形态不得有删除项: %v", plan.Deletions)
+		}
+	})
+
+	t.Run("上游整体退役的模块目录计违例", func(t *testing.T) {
+		// 模板把整个出厂模块退役：整目录删除不放行，宁可中止也不猜
+		market := []string{"go.mod", "modules/rbac/x.go",
+			"modules/audit/module.go", "modules/audit/userapi/x.go"}
+		clone := []string{"go.mod", "modules/account/module.go"}
+
+		plan, violations := Classify(market, clone, meta)
+		if len(violations) != 4 {
+			t.Fatalf("整体退役的模块目录应逐文件计违例: %v", violations)
+		}
+		if len(plan.Deletions) != 0 {
+			t.Errorf("违例形态不得有删除项: %v", plan.Deletions)
+		}
+	})
+
+	t.Run("目录项本身的删除候选计违例", func(t *testing.T) {
+		// git 跟踪集以文件为单位、目录项不会真出现；纯函数边界锁定：
+		// modules/<名> 本身不走放行分支
+		market := []string{"go.mod", "modules/rbac/x.go", "modules/audit"}
+		clone := []string{"go.mod", "modules/audit/module.go"}
+
+		plan, violations := Classify(market, clone, meta)
+		if len(violations) != 2 {
+			t.Fatalf("目录项删除候选应计违例: %v", violations)
+		}
+		if len(plan.Deletions) != 0 {
+			t.Errorf("违例形态不得有删除项: %v", plan.Deletions)
+		}
+	})
+}
+
 func TestClassifyOverlayProtected(t *testing.T) {
 	// Review Focus 1：overlay 清单丢失（空数组）+ 市场树含 rbac——
 	// 悲剧路径必须被违例拦死，Deletions 绝不含 modules/ 路径
