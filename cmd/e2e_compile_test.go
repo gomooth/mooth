@@ -173,3 +173,61 @@ func copyFile(src, dst string) error {
 	}
 	return os.WriteFile(dst, data, 0o644)
 }
+
+// TestE2EGenAPIDoneOnce 「完成恰好一次」在完整命令输出上的单点断言：生成器
+// 与命令层各打印一次时，同一条命令的完整输出里会出现两遍，两层各自的用例
+// 相加证明不了这一点——真实命令的完整输出只数一次。
+//
+// 真实链路：浅 clone 兄弟目录的 quick-server-template → mooth 二进制
+// new-module → gen-api → 统计完整输出里「生成完成」的出现次数。
+// 跳过档：-short 或兄弟目录不存在（独立 clone 场景）时 skip。
+func TestE2EGenAPIDoneOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short 模式跳过 E2E 编译验证")
+	}
+
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("无法定位测试文件")
+	}
+	tmplRepo := filepath.Join(filepath.Dir(thisFile), "..", "..", "quick-server-template")
+	if _, err := os.Stat(filepath.Join(tmplRepo, "go.mod")); err != nil {
+		t.Skipf("兄弟目录无 quick-server-template（%s），跳过（独立环境正常形态）", tmplRepo)
+	}
+	gomodBytes, err := os.ReadFile(filepath.Join(tmplRepo, "go.mod"))
+	if err != nil {
+		t.Skipf("读模板仓 go.mod 失败: %v", err)
+	}
+	if strings.Contains(string(gomodBytes), "=> ../mq") {
+		t.Skip("模板仓处于开发中间态（本地 replace + 未发布依赖），跳过——发布态自动恢复")
+	}
+
+	work := t.TempDir()
+	app := filepath.Join(work, "app")
+	if out, err := exec.Command("git", "clone", "-q", "--depth", "1", tmplRepo, app).CombinedOutput(); err != nil {
+		t.Fatalf("clone 模板仓失败: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(work) })
+
+	moothRoot := filepath.Join(filepath.Dir(thisFile), "..")
+	moothBin := filepath.Join(work, "mooth")
+	if out, err := exec.Command("go", "build", "-o", moothBin, moothRoot).CombinedOutput(); err != nil {
+		t.Fatalf("构建 mooth 失败: %v\n%s", err, out)
+	}
+
+	newMod := exec.Command(moothBin, "new-module", "demo", "--faces", "user")
+	newMod.Dir = app
+	if out, err := newMod.CombinedOutput(); err != nil {
+		t.Fatalf("new-module 失败: %v\n%s", err, out)
+	}
+
+	gen := exec.Command(moothBin, "gen-api", "-c", "user", "-m", "demo", "-e", "all")
+	gen.Dir = app
+	out, err := gen.CombinedOutput()
+	if err != nil {
+		t.Fatalf("gen-api 失败: %v\n%s", err, out)
+	}
+	if got := strings.Count(string(out), "生成完成"); got != 1 {
+		t.Errorf("完整命令输出里「生成完成」应恰出现一次，实际 %d 次:\n%s", got, out)
+	}
+}
