@@ -57,6 +57,8 @@ func captureOut(t *testing.T, f func()) (stdout, stderr string) {
 	_ = wErr.Close()
 	out, _ := io.ReadAll(rOut)
 	errOut, _ := io.ReadAll(rErr)
+	_ = rOut.Close()
+	_ = rErr.Close()
 	return string(out), string(errOut)
 }
 

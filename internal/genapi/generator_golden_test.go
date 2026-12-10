@@ -15,7 +15,8 @@ import (
 )
 
 // updateGolden 为真时把生成结果写回快照文件（go test -args -update-golden），
-// 否则逐字节比对。
+// 否则逐字节比对。旗标只在 genapi、genrepo 两包注册：整仓
+// go test ./... -args -update-golden 会因其余包不认识该旗标而报错，须按包运行。
 var updateGolden = flag.Bool("update-golden", false, "把生成结果写回 testdata/golden 下的快照文件")
 
 // goldenDir 生成结果快照目录（绝对路径：用例会切换工作目录）。

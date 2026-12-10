@@ -558,10 +558,7 @@ func moduleResolvable(dir, pkg, version string) error {
 // 与网络故障分不清；只走代理时「版本不存在」稳定表现为 404。宿主未配代理
 // （或只配了 direct）时关闭代理查询，已缓存模块照常解析。
 func proxyOnlyEnv() []string {
-	proxies := os.Getenv("GOPROXY")
-	if proxies == "" {
-		proxies = "https://proxy.golang.org,direct"
-	}
+	proxies := goEnvGOPROXY()
 	var kept []string
 	for _, p := range strings.Split(proxies, ",") {
 		if !strings.EqualFold(strings.TrimSpace(p), "direct") {
@@ -574,13 +571,30 @@ func proxyOnlyEnv() []string {
 	return append(os.Environ(), "GOPROXY="+strings.Join(kept, ","))
 }
 
+// goEnvGOPROXY go 工具认定的有效 GOPROXY：go env -w 写进配置文件的值不在
+// 进程环境变量里（os.Getenv 读不到），只有 go env 读得到；执行失败或为空时
+// 回退进程环境变量。
+func goEnvGOPROXY() string {
+	if out, err := exec.Command("go", "env", "GOPROXY").Output(); err == nil {
+		if v := strings.TrimSpace(string(out)); v != "" {
+			return v
+		}
+	}
+	return os.Getenv("GOPROXY")
+}
+
 // networkErrMarks 模块代理不可达类报错的特征：命中即视为网络不可用。HTTP
 // 状态码带冒号与空格（代理报错写作「reading <url>: 502 Bad Gateway」），不会
-// 误中版本号里的数字。
+// 误中版本号里的数字。表宽窄的两处取舍：
+//   - 裸 "EOF" 偏宽（理论上可能命中非网络原因的输出截断），保留是因为代理
+//     截断连接的常见形态（unexpected EOF 等）都落在这个词上，收窄成精确清单
+//     维护面更大；误命中的代价只是用例被跳过，比把网络抖动判成钉版写错代价低。
+//   - 429/500 入表：go 模块代理协议对「版本不存在」规定必须回 404/410，
+//     429/500 只会是服务端故障或限流（即时不可用），跳过是正确方向。
 var networkErrMarks = []string{
 	"dial tcp", "no such host", "i/o timeout", "connection refused",
 	"TLS handshake", "EOF", "proxyconnect", "context deadline exceeded",
-	"module lookup disabled", ": 502", ": 503", ": 504", ": 408",
+	"module lookup disabled", ": 408", ": 429", ": 500", ": 502", ": 503", ": 504",
 }
 
 // networkFailure 判断依赖模块代理的报错是否源于网络不可用。版本不存在
@@ -595,7 +609,7 @@ func networkFailure(err error) bool {
 }
 
 // captureStdout 在 fn 执行期间接管标准输出（Enable 会打印部署决策提醒，
-// 不让它混进测试输出）。
+// 不让它混进测试输出）。fn 正常返回后关闭写端再排空读端；读端 defer 关闭。
 func captureStdout(t *testing.T, fn func()) {
 	t.Helper()
 	saved := os.Stdout
@@ -603,6 +617,7 @@ func captureStdout(t *testing.T, fn func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer r.Close()
 	os.Stdout = w
 	defer func() { os.Stdout = saved }()
 	fn()

@@ -117,6 +117,7 @@ func TestFinishBuildAfterPartialWrite(t *testing.T) {
 		os.Stdout = saved
 		w.Close()
 		out, _ := io.ReadAll(r)
+		r.Close()
 		if err != nil {
 			t.Fatalf("mini fixture 应自检通过，实际: %v", err)
 		}
@@ -180,6 +181,7 @@ func TestReportPreflightWarningStderr(t *testing.T) {
 	if _, err := io.Copy(&buf, r); err != nil {
 		t.Fatal(err)
 	}
+	r.Close()
 	if !strings.Contains(buf.String(), "测试警告内容") {
 		t.Errorf("警告应落 stderr，实际 stderr 内容: %q", buf.String())
 	}

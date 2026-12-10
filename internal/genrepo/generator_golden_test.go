@@ -21,7 +21,8 @@ import (
 )
 
 // updateGolden 为真时把生成结果写回快照文件（go test -args -update-golden），
-// 否则逐字节比对。
+// 否则逐字节比对。旗标只在 genapi、genrepo 两包注册：整仓
+// go test ./... -args -update-golden 会因其余包不认识该旗标而报错，须按包运行。
 var updateGolden = flag.Bool("update-golden", false, "把生成结果写回 testdata/golden 下的快照文件")
 
 // goldenDir 生成结果快照目录（绝对路径：用例会切换工作目录）。
@@ -196,29 +197,8 @@ func TestRepogenModelSpecialColumnImports(t *testing.T) {
 // TestRepogenCacheUsesRealAPIs --cache 产物必须引用真实 API（C1：
 // global.Cache/dbcache.ICache 不存在，须为 StringCacheManager + dbcache.New）。
 func TestRepogenCacheUsesRealAPIs(t *testing.T) {
-	root := t.TempDir()
-	ensureModule(t, root, "order")
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(wd) //nolint:errcheck
-
-	sql := "CREATE TABLE `tags` (\n  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n  `user_id` bigint unsigned NOT NULL DEFAULT '0' COMMENT '所属用户',\n  `name` varchar(64) NOT NULL DEFAULT '' COMMENT '名称',\n  PRIMARY KEY (`id`),\n  KEY `idx_user_id` (`user_id`)\n) COMMENT='标签表';"
-	config := MultiDBGeneratorConfig{SQLContent: sql, SelectedDB: "platform", SelectedTables: []string{"tags"}, Module: "order", GenerateCache: true}
-	if err := GenerateRepositoryMultiDB(config); err != nil {
-		t.Fatalf("生成失败: %v", err)
-	}
-
-	cache, err := os.ReadFile(filepath.Join(root, "modules", "order", "internal", "cache", "tag.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(cache)
-	for _, bad := range []string{"global.Cache()", "dbcache.ICache\b"} {
+	src := generateCache(t)
+	for _, bad := range []string{"global.Cache()", "dbcache.ICache"} {
 		if strings.Contains(src, bad) {
 			t.Errorf("cache 产物引用不存在的 API %q:\n%s", bad, src)
 		}
@@ -860,16 +840,19 @@ func TestCacheReusesCacher(t *testing.T) {
 		t.Fatalf("生成的缓存文件不是合法的 Go 源码: %v\n%s", err, src)
 	}
 
-	// 逐个方法统计：构造缓存实例的调用数、其中不在任何 if 语句里的调用数、是否调用 cacherFor
+	// 逐个函数统计（含无接收者的构造函数）：构造缓存实例的调用数、其中不在
+	// 任何 if 语句里的调用数、是否调用 cacherFor、加锁与延迟解锁
 	type usage struct {
 		newCalls       int
 		newOutOfIf     int
 		callsCacherFor bool
+		lockCalls      int
+		deferredUnlock bool
 	}
 	usages := map[string]*usage{}
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv == nil {
+		if !ok {
 			continue
 		}
 		u := &usage{}
@@ -878,6 +861,10 @@ func TestCacheReusesCacher(t *testing.T) {
 			switch e := n.(type) {
 			case *ast.IfStmt:
 				ifs = append(ifs, e)
+			case *ast.DeferStmt:
+				if sel, ok := e.Call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Unlock" {
+					u.deferredUnlock = true
+				}
 			case *ast.CallExpr:
 				if isDBCacheNew(e.Fun) {
 					u.newCalls++
@@ -891,8 +878,13 @@ func TestCacheReusesCacher(t *testing.T) {
 						u.newOutOfIf++
 					}
 				}
-				if sel, ok := e.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "cacherFor" {
-					u.callsCacherFor = true
+				if sel, ok := e.Fun.(*ast.SelectorExpr); ok {
+					switch sel.Sel.Name {
+					case "cacherFor":
+						u.callsCacherFor = true
+					case "Lock":
+						u.lockCalls++
+					}
 				}
 			}
 			return true
@@ -910,10 +902,16 @@ func TestCacheReusesCacher(t *testing.T) {
 		if cacherFor.newOutOfIf > 0 {
 			problems = append(problems, "cacherFor 只应在记忆未命中的分支里构造缓存实例")
 		}
+		if cacherFor.lockCalls == 0 {
+			problems = append(problems, "cacherFor 体内应加锁（缓存实例记忆跨并发共享）")
+		}
+		if !cacherFor.deferredUnlock {
+			problems = append(problems, "cacherFor 应延迟解锁（defer Unlock）")
+		}
 	}
 	for name, u := range usages {
 		if name != "cacherFor" && u.newCalls > 0 {
-			problems = append(problems, fmt.Sprintf("%s 不应构造缓存实例（缓存实例只在 cacherFor 里构造，其余方法取记忆里的实例）", name))
+			problems = append(problems, fmt.Sprintf("%s 不应构造缓存实例（缓存实例只在 cacherFor 里构造，其余函数取记忆里的实例）", name))
 		}
 	}
 	if getCacher, ok := usages["getCacher"]; !ok || !getCacher.callsCacherFor {
@@ -929,7 +927,8 @@ func TestGenerateRepositoryCacheGolden(t *testing.T) {
 	assertGolden(t, filepath.Join(goldenDir, "cache.go"), generateCache(t))
 }
 
-// captureStdout 在 fn 执行期间捕获标准输出。
+// captureStdout 在 fn 执行期间捕获标准输出。fn 正常返回后关闭写端再读；
+// 读端 defer 关闭。
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
 	saved := os.Stdout
@@ -937,6 +936,7 @@ func captureStdout(t *testing.T, fn func()) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer r.Close()
 	os.Stdout = w
 	defer func() { os.Stdout = saved }()
 	fn()
