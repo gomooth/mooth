@@ -530,3 +530,42 @@ func TestRestoreTreeSkipsDeleteWhenBackupUnreadable(t *testing.T) {
 func containsStr(s, sub string) bool {
 	return strings.Contains(s, sub)
 }
+
+// TestRestoreTreeVerifiesPrefixDigest 截回前核对保留前缀与追加前摘要：升级
+// 期间追加位置之前的内容被改过时，截回只会截出一份内容错位的文件——报错
+// 说明情形、不截回（宁可不撤销，不破坏内容）。配置文件已不在盘上时单独
+// 措辞（追加的段随文件消失，没有「末尾仍带」可言）。
+func TestRestoreTreeVerifiesPrefixDigest(t *testing.T) {
+	const ours = "[app]\nname = \"mine\"\n"
+	repo := t.TempDir()
+	cfg := filepath.Join(repo, "storage", "config", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte(ours), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	appends := []ConfigAppend{{Name: configFile, OriginalLen: int64(len(ours)), PrefixSum: fnv64a([]byte(ours))}}
+
+	// 升级期间追加位置之前的内容被改过：摘要不符，报错且不截回
+	tampered := strings.Replace(ours, "mine", "ours", 1) + "\n[consumer]\nengine = \"redis\"\n"
+	if err := os.WriteFile(cfg, []byte(tampered), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := RestoreTree(repo, t.TempDir(), nil, appends)
+	if err == nil || !strings.Contains(err.Error(), "摘要不符") {
+		t.Fatalf("追加前内容被改过应报摘要不符且不截回，实得: %v", err)
+	}
+	if data, _ := os.ReadFile(cfg); string(data) != tampered {
+		t.Fatalf("摘要不符时不得改动文件，实得 %q", data)
+	}
+
+	// 配置文件已不在盘上：单独措辞——追加的段随文件消失，没有「末尾仍带」
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	err = RestoreTree(repo, t.TempDir(), nil, appends)
+	if err == nil || !strings.Contains(err.Error(), "已不在盘上") || strings.Contains(err.Error(), "末尾仍带") {
+		t.Fatalf("配置文件缺失应单独措辞，实得: %v", err)
+	}
+}

@@ -1,11 +1,14 @@
 package cmd
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/gomooth/mooth/internal/tmplup"
 	"github.com/spf13/cobra"
 )
 
@@ -130,4 +133,20 @@ func TestUpgradeVerifyErrorDropsRetainedNote(t *testing.T) {
 			t.Fatalf("自检通过不应报错: %v", err)
 		}
 	})
+}
+
+// TestUpgradeExitCode 升级命令的退出码契约：合并冲突 2（结果已落盘待人工
+// 处理，错误链包裹同样识别），其余失败 1（已恢复升级前状态）。脚本据此
+// 分辨「已落盘待处理」与「已回滚」两种结局。
+func TestUpgradeExitCode(t *testing.T) {
+	if got := upgradeExitCode(tmplup.ErrMergeConflicts); got != 2 {
+		t.Errorf("合并冲突退出码应为 2，实际 %d", got)
+	}
+	wrapped := fmt.Errorf("升级链: %w", tmplup.ErrMergeConflicts)
+	if got := upgradeExitCode(wrapped); got != 2 {
+		t.Errorf("错误链包裹的合并冲突退出码应为 2，实际 %d", got)
+	}
+	if got := upgradeExitCode(errors.New("boom")); got != 1 {
+		t.Errorf("其余失败退出码应为 1，实际 %d", got)
+	}
 }

@@ -552,7 +552,7 @@ func TestMergeFileReturnsConflictCount(t *testing.T) {
 
 	// 行重叠（中间没有共同的行隔开）→ 冲突
 	mkTree(t, targetDir, map[string]string{"docs/guide.md": "intro\nupstream\nusage\n"})
-	conflicts, err := mergeFile(repo, baseDir, targetDir, "docs/guide.md")
+	conflicts, err := mergeFile(repo, baseDir, targetDir, "docs/guide.md", false)
 	if err != nil {
 		t.Fatalf("冲突不是失败: %v", err)
 	}
@@ -566,7 +566,7 @@ func TestMergeFileReturnsConflictCount(t *testing.T) {
 	// 改在不同行 → 干净合并，冲突数 0
 	mkTree(t, repo, map[string]string{"docs/guide.md": "local\nbase\nusage\n"})
 	mkTree(t, targetDir, map[string]string{"docs/guide.md": "intro\nbase\nupstream\n"})
-	conflicts, err = mergeFile(repo, baseDir, targetDir, "docs/guide.md")
+	conflicts, err = mergeFile(repo, baseDir, targetDir, "docs/guide.md", false)
 	if err != nil {
 		t.Fatalf("干净合并不应报错: %v", err)
 	}
@@ -1019,4 +1019,102 @@ func gitRevParse(t *testing.T, dir, rev string) string {
 		t.Fatalf("rev-parse %s: %v\n%s", rev, err, out)
 	}
 	return strings.TrimSpace(out)
+}
+
+// TestRefuseDowngradeUncomparable 两个提交无法比较先后（目标提交不在基线
+// 克隆的历史里）：报错并指路 --allow-downgrade，不静默放行。
+func TestRefuseDowngradeUncomparable(t *testing.T) {
+	up, head1 := buildUpstreamWithGuide(t)
+	tgt := &targetRef{sha: strings.Repeat("a", 40), ref: "v9.9.9"}
+
+	downgraded, err := refuseDowngrade(up, head1, "v0.1.0", tgt, false)
+	if err == nil || downgraded {
+		t.Fatalf("无法比较先后应报错, 实得 (downgraded=%v, err=%v)", downgraded, err)
+	}
+	if !strings.Contains(err.Error(), "--allow-downgrade") {
+		t.Errorf("错误应指路 --allow-downgrade: %v", err)
+	}
+}
+
+// TestRefuseDowngradeNamesBranchHEADCause 降级拒绝提示并列三种成因：基线立在
+// 上游分支 HEAD（mooth init --branch）而其已高于最新 tag 时，缺省升级（取
+// 最新 tag）同样会被判为降级——提示不只列「上游删掉较高 tag」「--tag 指向
+// 旧版本」两种。
+func TestRefuseDowngradeNamesBranchHEADCause(t *testing.T) {
+	up, head1 := buildUpstreamWithGuide(t)
+	base := gitHeadOf(t, up) // gen2 提交，高于 head1
+	tgt := &targetRef{sha: head1, ref: "v0.1.0"}
+
+	downgraded, err := refuseDowngrade(up, base, "branch=main", tgt, false)
+	if err == nil || !downgraded {
+		t.Fatalf("目标早于基线应判降级, 实得 (downgraded=%v, err=%v)", downgraded, err)
+	}
+	if !strings.Contains(err.Error(), "分支 HEAD") || !strings.Contains(err.Error(), "--allow-downgrade") {
+		t.Errorf("拒绝提示应含分支 HEAD 成因与 --allow-downgrade 出路: %v", err)
+	}
+}
+
+// TestRefuseDowngradeSameCommitNotDowngrade 重复升级到同一版本不算降级、
+// 不误拒。
+func TestRefuseDowngradeSameCommitNotDowngrade(t *testing.T) {
+	up, head1 := buildUpstreamWithGuide(t)
+	tgt := &targetRef{sha: head1, ref: "v0.1.0"}
+
+	downgraded, err := refuseDowngrade(up, head1, "v0.1.0", tgt, false)
+	if err != nil || downgraded {
+		t.Fatalf("同一提交不应判降级, 实得 (downgraded=%v, err=%v)", downgraded, err)
+	}
+}
+
+// TestResolveBaseFallbackJoinsBothErrors 记录的 sha 不可达、记录的 tag 也不
+// 在上游：两次失败的错误一并报出（回退自身的错误不再被丢弃——网络抖动、
+// 认证失败时标题不再是「上游历史被改写」一种）。
+func TestResolveBaseFallbackJoinsBothErrors(t *testing.T) {
+	up, _ := buildUpstreamWithGuide(t)
+	var w strings.Builder
+
+	_, _, _, err := resolveBase(&w, up, Origin{SHA: strings.Repeat("f", 40), Ref: "v0.7.7"})
+	if err == nil {
+		t.Fatal("sha 与 tag 都不可达应报错")
+	}
+	if !strings.Contains(err.Error(), "上游历史被改写") || !strings.Contains(err.Error(), "按记录的 tag") {
+		t.Fatalf("错误应合并 sha 与 tag 两次失败的原因: %v", err)
+	}
+}
+
+// TestResolveBaseBranchRefNoTagFallback 记录的是分支（branch=）时 sha 不可达
+// 不走按 tag 回退（分支头会移动，取回的不是装时的树），直接报错。
+func TestResolveBaseBranchRefNoTagFallback(t *testing.T) {
+	up, _ := buildUpstreamWithGuide(t)
+	var w strings.Builder
+
+	_, _, _, err := resolveBase(&w, up, Origin{SHA: strings.Repeat("f", 40), Ref: "branch=main"})
+	if err == nil || !strings.Contains(err.Error(), "上游历史被改写") {
+		t.Fatalf("分支形态应直接报错: %v", err)
+	}
+	if strings.Contains(err.Error(), "按记录的 tag") || strings.Contains(w.String(), "改按 tag") {
+		t.Fatalf("分支形态不得回退到按 tag 取基线: %v / %s", err, w.String())
+	}
+}
+
+// TestResolveBaseTagFallbackCheckoutFullRef tag 回退按 refs/tags/<ref> 全称
+// 检出：上游同时存在同名分支与 tag（名字歧义）时仍确定落到 tag 指向的
+// 装时提交；一次克隆服务两次检出（不再为回退做第二次完整克隆）。
+func TestResolveBaseTagFallbackCheckoutFullRef(t *testing.T) {
+	up, head1 := buildUpstreamWithGuide(t)
+	head2 := gitHeadOf(t, up)
+	git(t, up, "branch", "v0.2.0", head1) // 与 tag v0.2.0 同名的分支，指到旧提交
+
+	var w strings.Builder
+	_, sha, cleanup, err := resolveBase(&w, up, Origin{SHA: strings.Repeat("f", 40), Ref: "v0.2.0"})
+	if err != nil {
+		t.Fatalf("按 tag 回退应成功: %v", err)
+	}
+	defer cleanup()
+	if sha != head2 {
+		t.Fatalf("回退应落到 tag v0.2.0 指向的装时提交，实际 %s", sha)
+	}
+	if !strings.Contains(w.String(), "改按 tag") {
+		t.Fatalf("回退时应提示已改按 tag 取基线: %s", w.String())
+	}
 }

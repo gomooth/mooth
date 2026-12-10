@@ -3,7 +3,9 @@ package tmplup
 import (
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -200,13 +202,42 @@ func RestoreTree(repoRoot, backupDir string, received []string, appends []Config
 			}
 		}
 	}
-	// 3. 配置文件截回回放追加前
+	// 3. 配置文件截回回放追加前（先核对保留前缀摘要，见 restoreConfigAppend）
 	for _, a := range appends {
-		if err := truncateTo(filepath.Join(repoRoot, filepath.FromSlash(a.Name)), a.OriginalLen); err != nil {
-			errs = append(errs, configNotTruncated(a, err))
+		if err := restoreConfigAppend(repoRoot, a); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// restoreConfigAppend 单个配置追加记录的撤销：核对保留前缀摘要一致后截回
+// 原长度。追加只发生在文件末尾，保留前缀与追加前不符说明升级期间文件还被
+// 改过——截回只会截出一份内容错位的文件，宁可不撤销、报错交人工核对；
+// 文件已不在盘上时单独措辞（追加的段随文件消失，没有「末尾仍带」可言）。
+func restoreConfigAppend(repoRoot string, a ConfigAppend) error {
+	path := filepath.Join(repoRoot, filepath.FromSlash(a.Name))
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("配置文件 %s 已不在盘上（升级期间被删除），无需截回；如需该文件请从上游模板或备份恢复", a.Name)
+	}
+	if err != nil {
+		return configNotTruncated(a, err)
+	}
+	if a.PrefixSum != 0 && int64(len(data)) >= a.OriginalLen && fnv64a(data[:a.OriginalLen]) != a.PrefixSum {
+		return fmt.Errorf("配置文件 %s 追加位置之前的内容与追加前摘要不符（升级期间还被改过？），不截回——请人工核对文件末尾是否残留本次升级追加的配置段", a.Name)
+	}
+	if err := truncateTo(path, a.OriginalLen); err != nil {
+		return configNotTruncated(a, err)
+	}
+	return nil
+}
+
+// fnv64a 内容的 FNV-1a 64 位摘要（内存摘要，不落盘）。
+func fnv64a(data []byte) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write(data)
+	return h.Sum64()
 }
 
 // configNotTruncated 配置文件没能截回时的错误。配置文件没有备份副本，
@@ -240,10 +271,13 @@ func truncateTo(path string, size int64) error {
 	return os.Truncate(path, size)
 }
 
-// ConfigAppend 一次配置段追加的留痕：追加到的文件与追加前的长度。
+// ConfigAppend 一次配置段追加的留痕：追加到的文件、追加前的长度与保留
+// 前缀的内容摘要。摘要只在内存里带着（不落盘）——撤销追加时先核对保留
+// 部分与追加前一致，再截回。
 type ConfigAppend struct {
 	Name        string // 配置文件（仓内斜杠相对路径）
 	OriginalLen int64  // 追加前的文件长度
+	PrefixSum   uint64 // 追加前内容的 FNV-1a 摘要（零值跳过核对——旧调用方兼容）
 }
 
 // ReplayConfigValues 配置值回放：既有段零触碰（人工注释保值——段落级
@@ -278,7 +312,7 @@ func ReplayConfigValues(repoRoot, upstreamDir string) ([]ConfigAppend, error) {
 	if len(add) == 0 {
 		return nil, nil
 	}
-	appends := []ConfigAppend{{Name: configFile, OriginalLen: int64(len(oursData))}}
+	appends := []ConfigAppend{{Name: configFile, OriginalLen: int64(len(oursData)), PrefixSum: fnv64a(oursData)}}
 	f, err := os.OpenFile(oursPath, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return appends, fmt.Errorf("打开配置文件失败: %w", err)

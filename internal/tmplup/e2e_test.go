@@ -80,7 +80,9 @@ func TestE2EUpgradeFullChain(t *testing.T) {
 	git(t, up, "tag", "v0.2.0")
 
 	repo := buildUserWithMarket(t, up, head1)
-	WriteOrigin(repo, Origin{SHA: head1, Ref: "v0.1.0"})
+	if err := WriteOrigin(repo, Origin{SHA: head1, Ref: "v0.1.0"}); err != nil {
+		t.Fatal(err)
+	}
 	marketBefore := readTree(t, repo)["modules/rbac/module.go"]
 	mineBefore := readTree(t, repo)["modules/mine/module.go"]
 
@@ -272,6 +274,11 @@ func TestE2EUpgradeLocalOnlyChangeNotDirty(t *testing.T) {
 			if !strings.Contains(out, c.wantCount) {
 				t.Fatalf("计数行应为 %s:\n%s", c.wantCount, out)
 			}
+			// --merge 干净合并的文件在报告里列出（「合并 1，其中冲突 0」后
+			// 跟空清单看不出 N 是哪些文件）
+			if c.opts.Merge && !c.opts.DryRun && !strings.Contains(out, "  README.md（干净合并）") {
+				t.Fatalf("--merge 干净合并的文件应列出，实际:\n%s", out)
+			}
 			// 落盘的报告同样列明（预演之外都留痕）
 			if !c.opts.DryRun {
 				logs, _ := filepath.Glob(filepath.Join(repo, "storage", "logs", "upgrade-template-*.log"))
@@ -340,7 +347,9 @@ func TestE2EUpgradeReportOnDisk(t *testing.T) {
 	up := buildUpstreamWithMarket(t, 1)
 	head1 := gitHeadOf(t, up)
 	repo := buildUserWithMarket(t, up, head1)
-	WriteOrigin(repo, Origin{SHA: head1, Ref: "v0.1.0"})
+	if err := WriteOrigin(repo, Origin{SHA: head1, Ref: "v0.1.0"}); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := Upgrade(repo, Options{Source: up, Tag: "v0.1.0"}); err != nil {
 		t.Fatal(err)
@@ -435,8 +444,10 @@ func TestUpgradeMergeReportsConflicts(t *testing.T) {
 	if !strings.Contains(out, "\n"+guideConflict+"\n") {
 		t.Fatalf("报告的冲突清单应列出该文件及其情形:\n%s", out)
 	}
-	if !strings.Contains(err.Error(), "\n"+guideConflict) {
-		t.Fatalf("错误应带着冲突文件清单（命令层据此打印）: %v", err)
+	// 冲突清单只在报告段出现一次：错误只保留一句结论（命令层据此识别冲突
+	// 与给独立退出码），不把文件清单再重复一遍
+	if !strings.Contains(err.Error(), "1 个文件需要人工处理") || strings.Contains(err.Error(), guideConflict) {
+		t.Fatalf("错误应只保留一句结论、清单归报告段，实得: %v", err)
 	}
 	if got := readTree(t, repo)["docs/guide.md"]; !strings.Contains(got, "<<<<<<<") {
 		t.Fatalf("冲突标记应留在文件里, 实得:\n%s", got)
@@ -647,5 +658,145 @@ func TestE2EUpgradeRestoresAppendedConfig(t *testing.T) {
 		if strings.Contains(content, "password") {
 			t.Fatalf("备份目录里不该有配置文件的副本: %s", p)
 		}
+	}
+}
+
+// buildMergeTrialFixture 两代上游：gen2 把 docs/guide.md 第 4 行改成 upstream
+// （与本地改同行——--merge 冲突）、新增 docs/extra.md（使用者自有同名不同
+// 内容——无装时基线可比，合并降级）。
+func buildMergeTrialFixture(t *testing.T) (up, head1 string) {
+	t.Helper()
+	up = t.TempDir()
+	git(t, up, "init", "-q", "-b", "main")
+	mkTree(t, up, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"go.mod":        "module server-api\n\ngo 1.27\n",
+		"docs/guide.md": fiveLineDoc("l4"),
+		"internal/a.go": "package internal\n",
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen1")
+	git(t, up, "tag", "v0.1.0")
+	head1 = gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{
+		"docs/guide.md": fiveLineDoc("upstream"),
+		"docs/extra.md": "upstream extra\n",
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
+	git(t, up, "tag", "v0.2.0")
+	return up, head1
+}
+
+// TestUpgradeMergeDryRunTrialsConflicts --dry-run --merge 预演试算合并冲突：
+// git merge-file -p 不落盘算出冲突与降级，报告与执行形态同口径（合并数、
+// 冲突清单、降级清单）；文件原样、不落报告。
+func TestUpgradeMergeDryRunTrialsConflicts(t *testing.T) {
+	up, head1 := buildMergeTrialFixture(t)
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"docs/guide.md": fiveLineDoc("local"),
+		"docs/extra.md": "local extra\n",
+		"internal/a.go": "package internal\n",
+	})
+
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Merge: true, DryRun: true, Out: &report}); err != nil {
+		t.Fatalf("预演不应报错: %v", err)
+	}
+	out := report.String()
+	if !strings.Contains(out, "合并 2，其中冲突 1") {
+		t.Fatalf("预演应试算合并数与冲突数（降级计入合并总数）:\n%s", out)
+	}
+	if !strings.Contains(out, "  docs/guide.md（冲突标记已留在文件里，解决后再提交）") {
+		t.Fatalf("预演应列出试算出的冲突文件:\n%s", out)
+	}
+	if !strings.Contains(out, "  docs/extra.md（无装时基线可比对，已保留本地版）") {
+		t.Fatalf("预演应列出无基线可比的降级文件:\n%s", out)
+	}
+	tree := readTree(t, repo)
+	if got := tree["docs/guide.md"]; got != fiveLineDoc("local") {
+		t.Fatalf("预演试算不得改写文件, 实得 %q", got)
+	}
+	if got := tree["docs/extra.md"]; got != "local extra\n" {
+		t.Fatalf("预演试算不得改写文件, 实得 %q", got)
+	}
+	if logs, _ := filepath.Glob(filepath.Join(repo, "storage", "logs", "upgrade-template-*.log")); len(logs) != 0 {
+		t.Fatalf("预演不应落盘报告: %v", logs)
+	}
+}
+
+// TestUpgradeMergeDegradeCountedInReport 合并降级（无装时基线可比）进落盘
+// 报告并计入「合并 N」；降级文件保留本地版。
+func TestUpgradeMergeDegradeCountedInReport(t *testing.T) {
+	up, head1 := buildMergeTrialFixture(t)
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"docs/guide.md": fiveLineDoc("local"),
+		"docs/extra.md": "local extra\n",
+		"internal/a.go": "package internal\n",
+	})
+
+	var report strings.Builder
+	err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Merge: true, Out: &report})
+	if !errors.Is(err, ErrMergeConflicts) {
+		t.Fatalf("有冲突应以冲突结束, 实得 %v", err)
+	}
+	out := report.String()
+	if !strings.Contains(out, "合并 2，其中冲突 1") {
+		t.Fatalf("降级文件应计入合并总数:\n%s", out)
+	}
+	if !strings.Contains(out, "  docs/extra.md（无装时基线可比对，已保留本地版）") {
+		t.Fatalf("终端报告应列出降级文件与原因:\n%s", out)
+	}
+	logs, _ := filepath.Glob(filepath.Join(repo, "storage", "logs", "upgrade-template-*.log"))
+	if len(logs) != 1 {
+		t.Fatalf("应恰有一份落盘报告: %v", logs)
+	}
+	data, _ := os.ReadFile(logs[0])
+	if !strings.Contains(string(data), "合并 2，其中冲突 1") || !strings.Contains(string(data), "docs/extra.md（无装时基线可比对，已保留本地版）") {
+		t.Fatalf("落盘报告应与终端一致计入降级:\n%s", data)
+	}
+	tree := readTree(t, repo)
+	if got := tree["docs/extra.md"]; got != "local extra\n" {
+		t.Fatalf("降级文件应保留本地版, 实得 %q", got)
+	}
+	if got := tree["docs/guide.md"]; !strings.Contains(got, "<<<<<<<") {
+		t.Fatalf("冲突文件应留标记, 实得 %q", got)
+	}
+}
+
+// TestUpgradeWriteOriginFailureStillReports 写装自记录失败（记录文件只读）
+// 时报告已先于写记录打印：统计与冲突清单已在终端，失败路径同样提示备份
+// 目录位置；升级写盘照常完成（只差基线记录）。
+func TestUpgradeWriteOriginFailureStillReports(t *testing.T) {
+	up, head1 := buildUpstreamWithGuide(t)
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"docs/guide.md": fiveLineDoc("local"),
+		"internal/a.go": "package internal\n",
+	})
+	if err := os.Chmod(filepath.Join(repo, ".mooth-origin"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+
+	var report strings.Builder
+	err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: &report})
+	if err == nil || !strings.Contains(err.Error(), "写基线记录失败") {
+		t.Fatalf("写装自记录失败应报错, 实得: %v", err)
+	}
+	out := report.String()
+	if !strings.Contains(out, "== 模板升级报告 ==") {
+		t.Fatalf("报告应先于写基线记录打印（失败路径也能看到统计）:\n%s", out)
+	}
+	if !strings.Contains(out, "升级前的文件备份在") {
+		t.Fatalf("失败路径应提示备份目录位置:\n%s", out)
+	}
+	logs, _ := filepath.Glob(filepath.Join(repo, "storage", "logs", "upgrade-template-*.log"))
+	if len(logs) != 1 {
+		t.Fatalf("落盘报告应先于写基线记录生成（失败路径留痕）: %v", logs)
+	}
+	if got := readTree(t, repo)["docs/guide.md"]; got != fiveLineDoc("local") {
+		t.Fatalf("默认跳过的判脏文件应保持本地版, 实得 %q", got)
 	}
 }

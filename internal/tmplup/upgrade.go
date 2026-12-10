@@ -189,31 +189,39 @@ func standardUpgrade(repoRoot string, opts Options, origin Origin) error {
 	defer baseCleanup()
 
 	// 降级闸：目标提交早于已装基线时拒绝。先于一切写盘——备份、合并、
-	// 预演报告都还没发生。
-	if err := refuseDowngrade(baseDir, baseSHA, origin.Ref, tgt, opts.AllowDowngrade); err != nil {
+	// 预演报告都还没发生。返回值记录本次是否真降级，成功文案据此区分。
+	downgraded, err := refuseDowngrade(baseDir, baseSHA, origin.Ref, tgt, opts.AllowDowngrade)
+	if err != nil {
 		return err
 	}
 
-	return executeUpgrade(repoRoot, opts, baseDir, tgt, false)
+	return executeUpgrade(repoRoot, opts, baseDir, tgt, false, downgraded)
 }
 
 // resolveBase 取装时基线树（三方合并的 base），返回检出目录与基线提交——
 // 取检出树的 HEAD：记录的 sha 多数时候就是提交，旧版本 mooth 对注释 tag
 // 记下的是 tag 对象的 sha，检出后 HEAD 同样落在它指向的提交上。
 //
-// 记录的 sha 在上游不可达时，改按记录的 tag 再取一次：tag 被删掉重建后旧
-// tag 对象取不到了，tag 名指向的仍是装时的提交。记录的是分支时不这样取
-// （分支头会移动，取回的不是装时的树）；tag 也不在时无从解析，返回按 sha
-// 取树的错误。
+// 一次完整克隆服务两次检出：先按记录的 sha 检出，不可达时改按记录的 tag
+// 检出（refs/tags/<ref> 全称——上游有同名分支与 tag 时不受 git 消歧规则
+// 影响）：tag 被删掉重建后旧 tag 对象取不到了，tag 名指向的仍是装时的提交。
+// 记录的是分支时不这样取（分支头会移动，取回的不是装时的树）；tag 也不在
+// 时无从解析，sha 与 tag 两次失败的错误一并报出。
 func resolveBase(w io.Writer, source string, origin Origin) (dir, sha string, cleanup func(), err error) {
-	dir, cleanup, err = ResolveUpstream(source, origin.SHA)
+	dir, cleanup, err = cloneBaseTree(source)
 	if err != nil {
+		return "", "", nil, err
+	}
+	if err = checkoutTree(dir, origin.SHA); err != nil {
 		unreachable := fmt.Errorf("取装时基线树失败（origin %s——多为上游历史被改写致旧提交不可达；可用 --source 指向仍含该提交的本地仓逃生）: %w", origin.Ref, err)
 		if strings.HasPrefix(origin.Ref, "branch=") {
+			cleanup()
 			return "", "", nil, unreachable
 		}
-		if dir, cleanup, err = checkoutToTemp(source, origin.Ref); err != nil {
-			return "", "", nil, unreachable
+		if ferr := checkoutTree(dir, "refs/tags/"+origin.Ref); ferr != nil {
+			cleanup()
+			return "", "", nil, errors.Join(unreachable,
+				fmt.Errorf("按记录的 tag %s 取装时基线失败: %w", origin.Ref, ferr))
 		}
 		fmt.Fprintf(w, "⚠️ 基线记录的 %s 在上游不可达，已改按 tag %s 取装时基线（该 tag 若被重新打过，对拍可能有偏差，请核对报告）\n", origin.SHA, origin.Ref)
 	}
@@ -224,9 +232,32 @@ func resolveBase(w io.Writer, source string, origin Origin) (dir, sha string, cl
 	return dir, sha, cleanup, nil
 }
 
+// cloneBaseTree 为取装时基线克隆上游完整历史（本地源也克隆到临时目录——
+// 检出基线提交不得动源仓的 HEAD）。一次克隆，sha 与 tag 两次检出共用。
+func cloneBaseTree(source string) (string, func(), error) {
+	dir, err := os.MkdirTemp("", "mooth-upstream-*")
+	if err != nil {
+		return "", nil, err
+	}
+	if out, err := runGitNoC("clone", "-q", source, dir); err != nil {
+		os.RemoveAll(dir)
+		return "", nil, fmt.Errorf("克隆上游失败: %w\n%s", err, out)
+	}
+	return dir, func() { os.RemoveAll(dir) }, nil
+}
+
+// checkoutTree 检出 ref（失败带原始输出，指明目标不可达）。
+func checkoutTree(dir, ref string) error {
+	if out, err := runGit(dir, "checkout", "-q", ref); err != nil {
+		return fmt.Errorf("检出 %s 失败（上游不含该提交）: %w\n%s", ref, err, out)
+	}
+	return nil
+}
+
 // refuseDowngrade 降级闸：目标提交是已装基线的祖先时返回错误，allow 为真
-// 时放行。上游删掉了较高的 tag（或 --tag 指向了旧版本）时，解析到的目标
-// 早于基线，升级会把项目静默降到旧版本。
+// 时放行并返回 downgraded=true。上游删掉了较高的 tag、--tag 指向了旧版本，
+// 或基线立在上游分支 HEAD（mooth init --branch）而其已高于最新 tag 时，
+// 解析到的目标早于基线，缺省升级（取最新 tag）会被判为降级。
 //
 // 先后用 git merge-base --is-ancestor 两个方向各比一次，目标早于基线、且
 // 基线不早于目标才算降级。两个方向都为真是同一个提交（同一条命令对相同
@@ -236,19 +267,25 @@ func resolveBase(w io.Writer, source string, origin Origin) (dir, sha string, cl
 // gitDir 须同时含有这两个提交的历史，取基线树的克隆（完整克隆；按 tag
 // 检出的目标树可能是浅克隆，没有可比的历史）。baseSHA 是基线提交，baseRef
 // 是它的标注（报错时点名已装的版本）。
-func refuseDowngrade(gitDir, baseSHA, baseRef string, tgt *targetRef, allow bool) error {
-	if allow {
-		return nil
-	}
+func refuseDowngrade(gitDir, baseSHA, baseRef string, tgt *targetRef, allow bool) (downgraded bool, err error) {
 	targetOlder, err := isAncestor(gitDir, tgt.sha, baseSHA)
-	if err != nil || !targetOlder {
-		return err
+	if err != nil {
+		return false, err
+	}
+	if !targetOlder {
+		return false, nil
 	}
 	baseOlder, err := isAncestor(gitDir, baseSHA, tgt.sha)
-	if err != nil || baseOlder {
-		return err
+	if err != nil {
+		return false, err
 	}
-	return fmt.Errorf("目标提交低于已装基线（目标 %s 早于已装的 %s），升级不做降级：核对 --tag 是否指向了旧版本，或上游是否删掉了较高的 tag；确实要回到旧版本请加 --allow-downgrade", tgt.ref, baseRef)
+	if baseOlder {
+		return false, nil // 同一提交
+	}
+	if allow {
+		return true, nil
+	}
+	return true, fmt.Errorf("目标提交低于已装基线（目标 %s 早于已装的 %s），升级不做降级：核对 --tag 是否指向了旧版本、上游是否删掉了较高的 tag，或基线是否立在上游分支 HEAD（mooth init --branch）而其已高于最新 tag；确实要回到旧版本请加 --allow-downgrade", tgt.ref, baseRef)
 }
 
 // isAncestor ancestor 是否为 descendant 的祖先（git merge-base
@@ -280,11 +317,13 @@ func bootstrapUpgrade(repoRoot string, opts Options) error {
 	}
 	defer tgt.cleanup()
 	warnLocalSourceDirty(opts.Out, opts.Source, tgt.dir)
-	return executeUpgrade(repoRoot, opts, "", tgt, true)
+	return executeUpgrade(repoRoot, opts, "", tgt, true, false)
 }
 
 // executeUpgrade 流程主体（自举与标准共用，差异经 bootstrap 旗标传递）。
-func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRef, bootstrap bool) error {
+// downgraded 为真表示本次是 --allow-downgrade 放行的真降级（成功文案据此
+// 区分「基线推进」与「基线更新」）。
+func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRef, bootstrap, downgraded bool) error {
 	w := opts.Out
 
 	// layout 闸：target 结构版本高于本 mooth 支持 → 硬报错重装指路
@@ -384,12 +423,19 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 	}
 
 	if opts.DryRun {
+		rc := reportContext{bootstrap: bootstrap, dryRun: true, dirty: dirtyFiles}
+		if opts.Merge {
+			// 预演试算合并冲突：git merge-file -p 把合并结果打到 stdout
+			// 不落盘，冲突清单与执行形态同一来源（预演零写盘不破）
+			rc.merging = true
+			rc.conflicts, rc.degrades = mergeDecisions(repoRoot, baseDir, tgt.dir, &cls, true)
+		}
 		res, err := Apply(repoRoot, tgt.dir, cls, ApplyOptions{DryRun: true})
 		if err != nil {
 			return err
 		}
 		// 预演零写盘：报告只打到终端，不落盘
-		writeReport(w, cls, res, reportContext{bootstrap: bootstrap, dryRun: true, dirty: dirtyFiles})
+		writeReport(w, cls, res, rc)
 		fmt.Fprintln(w, "（预演完成，未写盘）")
 		return nil
 	}
@@ -417,35 +463,10 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 	rc := reportContext{bootstrap: bootstrap, dirty: dirtyFiles}
 	if opts.Merge {
 		rc.merging = true
-		var mergedErrs []string
-		for i, d := range cls.Decisions {
-			if d.Action != ActDirty {
-				continue
-			}
-			if _, err := os.Stat(filepath.Join(baseDir, filepath.FromSlash(d.Path))); err != nil {
-				cls.Decisions[i].Action = ActKeep
-				mergedErrs = append(mergedErrs, fmt.Sprintf("%s（无装时基线可比对，已保留本地版）", d.Path))
-				continue
-			}
-			conflicts, err := mergeFile(repoRoot, baseDir, tgt.dir, d.Path)
-			switch {
-			case errors.Is(err, errNotText):
-				// 非文本文件不合并：本地版原样，计入冲突清单
-				cls.Decisions[i].Action = ActKeep
-				rc.conflicts = append(rc.conflicts, mergeConflict{path: d.Path})
-			case err != nil:
-				cls.Decisions[i].Action = ActKeep
-				mergedErrs = append(mergedErrs, fmt.Sprintf("%s（合并失败已保留本地版: %v）", d.Path, err))
-			default:
-				cls.Decisions[i].Action = ActMerged
-				if conflicts > 0 {
-					rc.conflicts = append(rc.conflicts, mergeConflict{path: d.Path, merged: true})
-				}
-			}
-		}
-		if len(mergedErrs) > 0 {
-			fmt.Fprintf(w, "⚠️ 合并降级 %d 文件:\n", len(mergedErrs))
-			for _, e := range mergedErrs {
+		rc.conflicts, rc.degrades = mergeDecisions(repoRoot, baseDir, tgt.dir, &cls, false)
+		if len(rc.degrades) > 0 {
+			fmt.Fprintf(w, "⚠️ 合并降级 %d 文件:\n", len(rc.degrades))
+			for _, e := range rc.degrades {
 				fmt.Fprintf(w, "  %s\n", e)
 			}
 		}
@@ -491,6 +512,10 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 		}
 	}
 
+	// 报告先于写基线记录打印：写记录失败时，冲突清单与统计已在终端与落盘
+	// 报告里——带冲突标记的文件已在盘上，使用者必须能看到清单
+	writeReport(w, cls, res, rc)
+	writeReportFile(repoRoot, cls, res, rc)
 	if err := WriteOrigin(repoRoot, Origin{SHA: tgt.sha, Ref: tgt.ref}); err != nil {
 		noteBackupDir(w, backupDir)
 		return fmt.Errorf("升级完成但写基线记录失败: %w（下次升级将走自举对拍）", err)
@@ -498,12 +523,14 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 	// 成功清理备份目录（失败路径保留作恢复证据，并提示位置；残留不阻断
 	// 下次升级——工作树闸对该目录豁免）
 	os.RemoveAll(backupDir)
-	writeReport(w, cls, res, rc)
-	writeReportFile(repoRoot, cls, res, rc)
 	if len(rc.conflicts) > 0 {
 		return errMergeConflicts(rc.conflicts, tgt.ref)
 	}
-	fmt.Fprintf(w, "✅ 模板升级完成（基线推进到 %s）\n", tgt.ref)
+	if downgraded {
+		fmt.Fprintf(w, "✅ 模板升级完成（--allow-downgrade 降级，基线更新到 %s）\n", tgt.ref)
+	} else {
+		fmt.Fprintf(w, "✅ 模板升级完成（基线推进到 %s）\n", tgt.ref)
+	}
 	return nil
 }
 
@@ -525,14 +552,12 @@ func dirtyWorktreeHint(bootstrap bool) string {
 	return hint + "上次升级的变更尚未提交时：确认无误就提交（git add -A && git commit）；不打算保留这些变更就恢复到升级前（git reset --hard HEAD && git clean -fd，会一并丢弃其他未提交改动）"
 }
 
-// errMergeConflicts 冲突清单随错误返回（命令层打印清单后以非零退出码结束）。
+// errMergeConflicts 冲突随错误返回。清单已在报告段列出（终端与落盘报告同一
+// 份），错误只保留一句结论——命令层按错误前缀识别冲突、给独立退出码，文件
+// 清单不再重复一遍。
 func errMergeConflicts(conflicts []mergeConflict, ref string) error {
-	lines := make([]string, 0, len(conflicts))
-	for _, c := range conflicts {
-		lines = append(lines, c.String())
-	}
-	return fmt.Errorf("%w（%d 个文件；基线已推进到 %s，解决后再提交）:\n  %s",
-		ErrMergeConflicts, len(conflicts), ref, strings.Join(lines, "\n  "))
+	return fmt.Errorf("%w: %d 个文件需要人工处理（清单见上方报告段与落盘报告；基线已推进到 %s，解决后再提交）",
+		ErrMergeConflicts, len(conflicts), ref)
 }
 
 // moduleNameOfPath 决策路径的模块名（非模块路径返回空）。
@@ -603,11 +628,48 @@ func (c mergeConflict) String() string {
 // errNotText 非文本文件（含 NUL 字节）：行级三方合并对它没有意义。
 var errNotText = errors.New("非文本文件")
 
-// mergeFile 单文件三方合并（git merge-file ours base target），结果就地写回
-// 本地文件。返回值 conflicts 是冲突块数（大于 0 时冲突标记留在文件里，
-// 不算失败，由使用者自行解决）。非文本文件不合并、不改动任何文件，返回
-// errNotText——调用方把它计入冲突清单、保留本地版。
-func mergeFile(repoRoot, baseDir, targetDir, rel string) (conflicts int, err error) {
+// mergeDecisions 判脏文件的三方合并（--merge）：执行形态就地写盘、冲突留
+// 标记；预演形态用 git merge-file -p 试算、零写盘。返回冲突清单与降级清单
+// （无装时基线可比、合并失败的文件——保留本地版，进报告并计入合并总数）。
+// 两种形态都翻决策（合并过的为 ActMerged、降级与未合并非文本为 ActKeep，
+// Apply 不再覆盖、报告计数同源）；预演的 Apply 只看接收与删除，翻转无副作用。
+func mergeDecisions(repoRoot, baseDir, targetDir string, cls *Classification, dryRun bool) ([]mergeConflict, []string) {
+	var conflicts []mergeConflict
+	var degrades []string
+	for i, d := range cls.Decisions {
+		if d.Action != ActDirty {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(baseDir, filepath.FromSlash(d.Path))); err != nil {
+			cls.Decisions[i].Action = ActKeep
+			degrades = append(degrades, fmt.Sprintf("%s（无装时基线可比对，已保留本地版）", d.Path))
+			continue
+		}
+		c, err := mergeFile(repoRoot, baseDir, targetDir, d.Path, dryRun)
+		switch {
+		case errors.Is(err, errNotText):
+			// 非文本文件不合并：本地版原样，计入冲突清单
+			cls.Decisions[i].Action = ActKeep
+			conflicts = append(conflicts, mergeConflict{path: d.Path})
+		case err != nil:
+			cls.Decisions[i].Action = ActKeep
+			degrades = append(degrades, fmt.Sprintf("%s（合并失败已保留本地版: %v）", d.Path, err))
+		default:
+			cls.Decisions[i].Action = ActMerged
+			if c > 0 {
+				conflicts = append(conflicts, mergeConflict{path: d.Path, merged: true})
+			}
+		}
+	}
+	return conflicts, degrades
+}
+
+// mergeFile 单文件三方合并（git merge-file ours base target）。dryRun 为真时
+// 加 -p：合并结果打到 stdout 不落盘（预演试算）。执行形态结果就地写回本地
+// 文件。返回值 conflicts 是冲突块数（大于 0 时冲突标记留在文件里，不算失败，
+// 由使用者自行解决）。非文本文件不合并、不改动任何文件，返回 errNotText——
+// 调用方把它计入冲突清单、保留本地版。
+func mergeFile(repoRoot, baseDir, targetDir, rel string, dryRun bool) (conflicts int, err error) {
 	oursPath := filepath.Join(repoRoot, filepath.FromSlash(rel))
 	basePath := filepath.Join(baseDir, filepath.FromSlash(rel))
 	targetPath := filepath.Join(targetDir, filepath.FromSlash(rel))
@@ -623,8 +685,12 @@ func mergeFile(repoRoot, baseDir, targetDir, rel string) (conflicts int, err err
 			return 0, errNotText
 		}
 	}
-	// merge-file 就地合并 ours（-p 打到 stdout 不落盘，这里直接就地）
-	cmd := exec.Command("git", "merge-file", "-L", "本地修改", "-L", "装时基线", "-L", "上游新版", oursPath, basePath, targetPath)
+	args := []string{"merge-file", "-L", "本地修改", "-L", "装时基线", "-L", "上游新版"}
+	if dryRun {
+		args = append(args, "-p") // 试算：不落盘
+	}
+	args = append(args, oursPath, basePath, targetPath)
+	cmd := exec.Command("git", args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) {
@@ -673,6 +739,7 @@ type reportContext struct {
 	dirty     []string        // 判脏闸下的文件（本地与上游都改过）
 	merging   bool            // 本次升级带 --merge
 	conflicts []mergeConflict // 没能自动合并干净的文件（留冲突标记的，或未合并的非文本文件）
+	degrades  []string        // 合并降级的文件与原因（无基线可比、合并失败——保留本地版）
 }
 
 // hasConflictMarkers 是否有文件留着冲突标记（这样的树编译必败）。
@@ -721,18 +788,32 @@ func writeReport(w io.Writer, cls Classification, res ApplyResult, rc reportCont
 			fmt.Fprintf(w, "  %s\n", p)
 		}
 	}
-	// 合并结果：走合并的文件数（已合并落盘的，加上未合并的非文本文件）与
-	// 其中要人工处理的
-	merged, unmerged := countAction(cls, ActMerged), 0
+	// 合并结果：合并总数（已合并落盘的 + 未合并的非文本文件 + 降级保留本地
+	// 版的）与其中要人工处理的冲突；无冲突时列出干净合并的文件——「合并 N，
+	// 其中冲突 0」后跟空清单会让人看不出 N 是哪些文件
+	merged := countAction(cls, ActMerged)
+	unmerged := 0
 	for _, c := range rc.conflicts {
 		if !c.merged {
 			unmerged++
 		}
 	}
-	if rc.merging && merged+unmerged > 0 {
-		fmt.Fprintf(w, "合并 %d，其中冲突 %d：\n", merged+unmerged, len(rc.conflicts))
-		for _, c := range rc.conflicts {
-			fmt.Fprintf(w, "  %s\n", c)
+	mergeTotal := merged + unmerged + len(rc.degrades)
+	if rc.merging && mergeTotal > 0 {
+		fmt.Fprintf(w, "合并 %d，其中冲突 %d：\n", mergeTotal, len(rc.conflicts))
+		if len(rc.conflicts) > 0 {
+			for _, c := range rc.conflicts {
+				fmt.Fprintf(w, "  %s\n", c)
+			}
+		} else {
+			for _, d := range cls.Decisions {
+				if d.Action == ActMerged {
+					fmt.Fprintf(w, "  %s（干净合并）\n", d.Path)
+				}
+			}
+		}
+		for _, d := range rc.degrades {
+			fmt.Fprintf(w, "  %s\n", d)
 		}
 	}
 	// 新模板模块按动作分组：Q8 接收 / Q4 跳过（不复活）
