@@ -322,20 +322,22 @@ func parseFieldSection(section string, table *Table) {
 	}
 }
 
-// 表级定义行的开头形态。约束名可以带反引号。
+// 表级定义行的开头形态。约束名可以带反引号或双引号（ANSI_QUOTES 模式）。
 var (
 	// KEY / INDEX / UNIQUE（含 UNIQUE KEY、UNIQUE INDEX、无名的 UNIQUE (…)）
 	indexLine = regexp.MustCompile(`(?i)^(?:KEY|INDEX|UNIQUE)\b`)
-	// 表级定义的任意一种：索引（KEY / INDEX / UNIQUE [KEY|INDEX]），或带可选约束名的
-	// PRIMARY KEY / FOREIGN KEY / CHECK / UNIQUE。关键字后是词边界——列名以这些关键字
-	// 开头（如 unique_code、checked_at、key_name）的列定义不是表级定义。
-	tableLevelLine = regexp.MustCompile("(?i)^(?:CONSTRAINT\\s+(?:`[^`]+`|\\w+)\\s+)?(?:PRIMARY\\s+KEY|UNIQUE(?:\\s+(?:KEY|INDEX))?|FOREIGN\\s+KEY|CHECK|KEY|INDEX)\\b")
+	// 表级定义的任意一种：索引（KEY / INDEX / UNIQUE [KEY|INDEX]）、全文索引
+	// （FULLTEXT KEY——MySQL 专属，gorm 标签表达不了，整行不进列也不进索引），
+	// 或带可选约束名的 PRIMARY KEY / FOREIGN KEY / CHECK / UNIQUE。关键字后是
+	// 词边界——列名以这些关键字开头（如 unique_code、checked_at、key_name）的
+	// 列定义不是表级定义。
+	tableLevelLine = regexp.MustCompile("(?i)^(?:CONSTRAINT\\s+(?:`[^`]+`|\"[^\"]+\"|\\w+)\\s+)?(?:PRIMARY\\s+KEY|UNIQUE(?:\\s+(?:KEY|INDEX))?|FOREIGN\\s+KEY|CHECK|FULLTEXT\\s+KEY|KEY|INDEX)\\b")
 	// CONSTRAINT <约束名> UNIQUE …
-	uniqueConstraintLine = regexp.MustCompile("(?i)^CONSTRAINT\\s+(?:`[^`]+`|\\w+)\\s+UNIQUE\\b")
+	uniqueConstraintLine = regexp.MustCompile("(?i)^CONSTRAINT\\s+(?:`[^`]+`|\"[^\"]+\"|\\w+)\\s+UNIQUE\\b")
 	// FOREIGN KEY … 或 CONSTRAINT <约束名> FOREIGN KEY …
-	foreignKeyLine = regexp.MustCompile("(?i)^(?:FOREIGN\\s+KEY\\b|CONSTRAINT\\s+(?:`[^`]+`|\\w+)\\s+FOREIGN\\s+KEY\\b)")
+	foreignKeyLine = regexp.MustCompile("(?i)^(?:FOREIGN\\s+KEY\\b|CONSTRAINT\\s+(?:`[^`]+`|\"[^\"]+\"|\\w+)\\s+FOREIGN\\s+KEY\\b)")
 	// CHECK (…) 或 CONSTRAINT <约束名> CHECK …
-	checkLine = regexp.MustCompile("(?i)^(?:CHECK\\b|CONSTRAINT\\s+(?:`[^`]+`|\\w+)\\s+CHECK\\b)")
+	checkLine = regexp.MustCompile("(?i)^(?:CHECK\\b|CONSTRAINT\\s+(?:`[^`]+`|\"[^\"]+\"|\\w+)\\s+CHECK\\b)")
 	// 列定义行里的 CHECK (…)
 	checkKeyword = regexp.MustCompile(`(?i)\bCHECK\s*\(`)
 	// 列定义行里的 REFERENCES <表名>
@@ -457,20 +459,12 @@ func parseFieldDefinition(line string) Field {
 		field.Type = normalizeFieldType(matches[1])
 	}
 
-	// 检查是否为主键
-	if strings.Contains(strings.ToUpper(line), "PRIMARY KEY") {
-		field.IsPrimaryKey = true
-	}
-
-	// 检查是否自增
-	if strings.Contains(strings.ToUpper(line), "AUTO_INCREMENT") {
-		field.AutoIncrement = true
-	}
-
-	// 检查是否非空
-	if strings.Contains(strings.ToUpper(line), "NOT NULL") {
-		field.NotNull = true
-	}
+	// 主键 / 自增 / 非空在去掉注释与字符串字面量后的代码行上判定（词边界匹配）：
+	// 列注释或默认值里出现同样文字（如 COMMENT '主键 PRIMARY KEY 说明'）不得置位
+	attrs := strings.ToUpper(stripStringLiterals(stripComments(line)))
+	field.IsPrimaryKey = pkAttrRe.MatchString(attrs)
+	field.AutoIncrement = autoIncrementAttrRe.MatchString(attrs)
+	field.NotNull = notNullAttrRe.MatchString(attrs)
 
 	// 提取默认值，保留原文：字符串默认值的定界符用来区分「默认值为空字符串」
 	// 与「没有默认值」；字符串里连续两个单引号表示一个引号
@@ -503,11 +497,22 @@ func parseFieldDefinition(line string) Field {
 }
 
 // 列定义里没有 gorm 标签可写的属性：ON UPDATE 子句的取值（可带括号参数，如
-// CURRENT_TIMESTAMP(3)）、CHARACTER SET / CHARSET、COLLATE
+// CURRENT_TIMESTAMP(3)）、CHARACTER SET / CHARSET、COLLATE。字符集与排序规则
+// 的关键字后要求空白或等号：列名以 charset_ / collate_ 开头时（如 charset_type）
+// 不算字符集属性。
 var (
 	onUpdateRegex = regexp.MustCompile(`(?i)\bON\s+UPDATE\s+(\w+(?:\([^)]*\))?)`)
-	charsetRegex  = regexp.MustCompile(`(?i)\b(?:CHARACTER\s+SET|CHARSET)\s*=?\s*(\w+)`)
-	collateRegex  = regexp.MustCompile(`(?i)\bCOLLATE\s*=?\s*(\w+)`)
+	charsetRegex  = regexp.MustCompile(`(?i)\b(?:CHARACTER\s+SET|CHARSET)(?:\s*=\s*|\s+)(\w+)`)
+	collateRegex  = regexp.MustCompile(`(?i)\bCOLLATE(?:\s*=\s*|\s+)(\w+)`)
+)
+
+// 列属性词（主键 / 自增 / 非空）的词边界形态：判定只在去掉注释与字符串字面量
+// 后的代码行上做，词边界防的是同名粘连（identifier 里不含空白，Contains 足够，
+// 词边界是防御性收紧）。
+var (
+	pkAttrRe            = regexp.MustCompile(`\bPRIMARY\s+KEY\b`)
+	autoIncrementAttrRe = regexp.MustCompile(`\bAUTO_INCREMENT\b`)
+	notNullAttrRe       = regexp.MustCompile(`\bNOT\s+NULL\b`)
 )
 
 // normalizeFieldType 字段类型统一成大写；ENUM / SET 括号里是字符串字面量，
@@ -552,8 +557,8 @@ func isIndexDefinition(line string) bool {
 }
 
 // uniqueIndexLine 唯一索引的定义行：UNIQUE KEY / UNIQUE INDEX / 无名的
-// UNIQUE (…)，或 CONSTRAINT <约束名> UNIQUE …
-var uniqueIndexLine = regexp.MustCompile("(?i)^(?:UNIQUE\\b|CONSTRAINT\\s+(?:`[^`]+`|\\w+)\\s+UNIQUE\\b)")
+// UNIQUE (…)，或 CONSTRAINT <约束名> UNIQUE …（约束名可带反引号或双引号）
+var uniqueIndexLine = regexp.MustCompile("(?i)^(?:UNIQUE\\b|CONSTRAINT\\s+(?:`[^`]+`|\"[^\"]+\"|\\w+)\\s+UNIQUE\\b)")
 
 // quotedName 一对反引号包裹的名字
 var quotedName = regexp.MustCompile("`([^`]+)`")

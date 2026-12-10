@@ -2,6 +2,7 @@ package genrepo
 
 import (
 	"fmt"
+	"hash/fnv"
 	"strconv"
 	"strings"
 
@@ -210,6 +211,9 @@ func todoNotes(table schema.Table, fields []FieldData) []string {
 // columnAttributeNotes 列上没有 gorm 标签可写的属性，逐项提示
 func columnAttributeNotes(field FieldData) []string {
 	var notes []string
+	if strings.HasSuffix(field.Comment, "\\") {
+		notes = append(notes, fmt.Sprintf("  - 列 %s 的注释以反斜杠结尾：gorm 生成建表语句时不转义反斜杠，注释会被 MySQL 当成转义序列，建表会失败或注释错乱；请去掉注释末尾的反斜杠后再生成，或手工调整模型的 comment 标签", field.ColumnName))
+	}
 	if field.Charset != "" || field.Collation != "" {
 		var parts []string
 		if field.Charset != "" {
@@ -263,9 +267,21 @@ func inDeclarationOrder(columns []string, table schema.Table) bool {
 	return true
 }
 
-// indexGroupName 组合索引的分组名：idx_<表名>_<各列列名>
+// maxMySQLIdentifierLength MySQL 标识符（索引名等）的长度上限。
+const maxMySQLIdentifierLength = 64
+
+// indexGroupName 组合索引的分组名：idx_<表名>_<各列列名>。超过 MySQL 标识符
+// 64 字符上限时截断并追加原名的 FNV-1a 哈希后缀（8 位十六进制）：只截断会
+// 把不同列组合挤成同名，哈希后缀可区分且可复现。
 func indexGroupName(tableName string, columns []string) string {
-	return "idx_" + tableName + "_" + strings.Join(columns, "_")
+	name := "idx_" + tableName + "_" + strings.Join(columns, "_")
+	if len(name) <= maxMySQLIdentifierLength {
+		return name
+	}
+	sum := fnv.New64a()
+	_, _ = sum.Write([]byte(name))
+	suffix := fmt.Sprintf("_%08x", sum.Sum64())
+	return name[:maxMySQLIdentifierLength-len(suffix)] + suffix
 }
 
 // hasDefaultValue 是否有需要提示的默认值（显式的 DEFAULT NULL 等于没有默认值）

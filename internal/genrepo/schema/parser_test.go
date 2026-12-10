@@ -296,6 +296,136 @@ func TestParseFieldDefinitionKeepsUnexpressedAttributes(t *testing.T) {
 	}
 }
 
+// TestParseFieldDefinitionCharsetCollateKeywordBoundary 列名以 charset_ 或
+// collate_ 开头时不得读出假的字符集/排序规则：关键字后面必须跟空白或等号，
+// 紧跟列名（charset_type）不算；等号与空白两种真写法照常识别。
+func TestParseFieldDefinitionCharsetCollateKeywordBoundary(t *testing.T) {
+	col := parseFieldDefinition("charset_type varchar(32) NOT NULL COMMENT '字符集类型'")
+	if col.Charset != "" || col.Collation != "" {
+		t.Errorf("列名 charset_type 不得被当成字符集属性，实际 Charset=%q Collation=%q", col.Charset, col.Collation)
+	}
+	col = parseFieldDefinition("collate_code varchar(32) NOT NULL COMMENT '排序码'")
+	if col.Charset != "" || col.Collation != "" {
+		t.Errorf("列名 collate_code 不得被当成排序规则属性，实际 Charset=%q Collation=%q", col.Charset, col.Collation)
+	}
+
+	eq := parseFieldDefinition("`c1` varchar(32) CHARACTER SET=utf8mb4 COLLATE=utf8mb4_bin NOT NULL")
+	if eq.Charset != "utf8mb4" || eq.Collation != "utf8mb4_bin" {
+		t.Errorf("等号写法的字符集与排序规则应照常识别，实际 %+v", eq)
+	}
+	sp := parseFieldDefinition("`c2` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL")
+	if sp.Charset != "utf8mb4" || sp.Collation != "utf8mb4_bin" {
+		t.Errorf("空白写法的字符集与排序规则应照常识别，实际 %+v", sp)
+	}
+}
+
+// TestParseFieldDefinitionIgnoresAttributeWordsInComment 注释与默认值字符串里
+// 出现 PRIMARY KEY / AUTO_INCREMENT / NOT NULL 等文字不得置位列属性（整行
+// Contains 的误报面）；列定义本身的属性照常置位。
+func TestParseFieldDefinitionIgnoresAttributeWordsInComment(t *testing.T) {
+	col := parseFieldDefinition("`memo` varchar(255) COMMENT '备注（PRIMARY KEY、AUTO_INCREMENT、NOT NULL 字样）'")
+	if col.IsPrimaryKey || col.AutoIncrement || col.NotNull {
+		t.Errorf("注释里的属性字样不得置位，实际 %+v", col)
+	}
+
+	col = parseFieldDefinition("`state` varchar(16) DEFAULT 'NOT NULL' COMMENT '状态字样'")
+	if col.IsPrimaryKey || col.AutoIncrement || col.NotNull {
+		t.Errorf("默认值字符串里的属性字样不得置位，实际 %+v", col)
+	}
+	if col.Default != "'NOT NULL'" {
+		t.Errorf("默认值应保留原文，实际 %q", col.Default)
+	}
+
+	real := parseFieldDefinition("`id` bigint unsigned NOT NULL AUTO_INCREMENT, PRIMARY KEY (`id`) COMMENT '主键'")
+	if !real.IsPrimaryKey || !real.AutoIncrement || !real.NotNull {
+		t.Errorf("列定义本身的属性应照常置位，实际 %+v", real)
+	}
+}
+
+// TestParseTableDoubleQuotedConstraintNames ANSI_QUOTES 模式下约束名用双引号
+// 书写：外键 / CHECK / 唯一约束照常解析（回单引号形式之外多认一种书写），这样的
+// 表级定义行不得被当成列定义（此前双引号约束名整行被静默丢弃）。
+func TestParseTableDoubleQuotedConstraintNames(t *testing.T) {
+	for _, line := range []string{
+		`CONSTRAINT "pk_wallet" PRIMARY KEY ("id")`,
+		`CONSTRAINT "uk_code" UNIQUE ("code")`,
+		`CONSTRAINT "fk_wallet_user" FOREIGN KEY ("user_id") REFERENCES users (id)`,
+		`CONSTRAINT "chk_amount" CHECK (amount >= 0)`,
+	} {
+		if isFieldDefinition(line) {
+			t.Errorf("双引号约束名的表级定义不应识别为列定义: %s", line)
+		}
+	}
+	if !isForeignKeyDefinition(`CONSTRAINT "fk_wallet_user" FOREIGN KEY ("user_id") REFERENCES users (id)`) {
+		t.Error("双引号约束名的外键应被解析")
+	}
+	if !isCheckDefinition(`CONSTRAINT "chk_amount" CHECK (amount >= 0)`) {
+		t.Error("双引号约束名的 CHECK 应被解析")
+	}
+
+	sql := "CREATE TABLE `wallets` (\n" +
+		"  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n" +
+		"  `code` varchar(32) NOT NULL,\n" +
+		"  `user_id` bigint unsigned NOT NULL,\n" +
+		"  `amount` decimal(10,2) NOT NULL,\n" +
+		"  PRIMARY KEY (`id`),\n" +
+		"  CONSTRAINT \"uk_code\" UNIQUE (`code`),\n" +
+		"  CONSTRAINT \"fk_wallet_user\" FOREIGN KEY (`user_id`) REFERENCES `users` (`id`),\n" +
+		"  CONSTRAINT \"chk_amount\" CHECK (`amount` >= 0)\n" +
+		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='钱包表';"
+
+	tables, err := ParseSQL(sql)
+	if err != nil {
+		t.Fatalf("ParseSQL 失败: %v", err)
+	}
+	table := tables[0]
+	wantColumns := []string{"id", "code", "user_id", "amount"}
+	gotColumns := make([]string, 0, len(table.Fields))
+	for _, field := range table.Fields {
+		gotColumns = append(gotColumns, field.Name)
+	}
+	if !reflect.DeepEqual(gotColumns, wantColumns) {
+		t.Errorf("字段应为 %v，实际 %v", wantColumns, gotColumns)
+	}
+	if len(table.Indexes) != 1 || !table.Indexes[0].Unique || !reflect.DeepEqual(table.Indexes[0].Columns, []string{"code"}) {
+		t.Errorf("双引号约束名的唯一约束应被解析成索引，实际 %+v", table.Indexes)
+	}
+	if len(table.ForeignKeys) != 1 || !strings.Contains(table.ForeignKeys[0], "fk_wallet_user") {
+		t.Errorf("双引号约束名的外键应被解析，实际 %v", table.ForeignKeys)
+	}
+	if len(table.Checks) != 1 || !strings.Contains(table.Checks[0], "chk_amount") {
+		t.Errorf("双引号约束名的 CHECK 应被解析，实际 %v", table.Checks)
+	}
+}
+
+// TestParseTableSkipsFulltextKey FULLTEXT KEY 是 MySQL 全文索引：gorm 标签表达
+// 不了全文索引，整行不得被当成名为 FULLTEXT 的列，也不生成普通索引标签。
+func TestParseTableSkipsFulltextKey(t *testing.T) {
+	sql := "CREATE TABLE `articles` (\n" +
+		"  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n" +
+		"  `title` varchar(255) NOT NULL,\n" +
+		"  PRIMARY KEY (`id`),\n" +
+		"  FULLTEXT KEY `ft_title` (`title`)\n" +
+		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='文章表';"
+
+	tables, err := ParseSQL(sql)
+	if err != nil {
+		t.Fatalf("ParseSQL 失败: %v", err)
+	}
+	table := tables[0]
+	wantColumns := []string{"id", "title"}
+	gotColumns := make([]string, 0, len(table.Fields))
+	for _, field := range table.Fields {
+		gotColumns = append(gotColumns, field.Name)
+	}
+	if !reflect.DeepEqual(gotColumns, wantColumns) {
+		t.Errorf("FULLTEXT KEY 行不应被当成列，字段应为 %v，实际 %v", wantColumns, gotColumns)
+	}
+	if len(table.Indexes) != 0 {
+		t.Errorf("FULLTEXT 索引不应生成普通索引标签，实际 %+v", table.Indexes)
+	}
+}
+
 // TestParseFieldDefinitionKeepsRawDefault 默认值保留建表语句里的原文（含字符串
 // 定界符），空字符串默认值才能与「没有默认值」区分开。例如：
 //

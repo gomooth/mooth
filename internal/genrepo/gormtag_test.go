@@ -221,6 +221,51 @@ func TestTodoNotesColumnAttributes(t *testing.T) {
 	}
 }
 
+// TestTodoNotesTrailingBackslashComment 注释以反斜杠结尾：gorm 生成建表语句时
+// 不转义反斜杠，注释会被 MySQL 当成转义序列，建表失败或注释错乱（手写模型的
+// comment 标签同样会踩）——文件头逐条提示，文案由使用者自行调整。
+func TestTodoNotesTrailingBackslashComment(t *testing.T) {
+	table := schema.Table{Name: "wallets", Fields: []schema.Field{{Name: "code"}}}
+	fields := []FieldData{{ColumnName: "code", Comment: "编码\\"}}
+	got := todoNotes(table, fields)
+	if len(got) != 1 || !strings.Contains(got[0], "code") || !strings.Contains(got[0], "反斜杠") {
+		t.Errorf("应以文件头提示反斜杠结尾的注释，实际:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// TestIndexGroupNameCappedAtMySQLLimit 组合索引组名超过 MySQL 标识符 64 字符
+// 上限时截断并追加原名的哈希后缀：长度回到上限内、可复现；不同列组合不会
+// 挤成同名；未超限的短名不加后缀。
+func TestIndexGroupNameCappedAtMySQLLimit(t *testing.T) {
+	cols := []string{"merchant_id", "settlement_batch_no", "refund_request_id", "adjustment_direction"}
+	raw := "idx_wallet_transaction_refund_adjustments_" + strings.Join(cols, "_")
+	if len(raw) <= 64 {
+		t.Fatalf("夹具失效：组合索引组名未超 64 字符，实际 %d", len(raw))
+	}
+
+	capped := indexGroupName("wallet_transaction_refund_adjustments", cols)
+	if capped == raw {
+		t.Errorf("超限的组名应截断加哈希后缀，实际保持原名: %q", capped)
+	}
+	if again := indexGroupName("wallet_transaction_refund_adjustments", cols); again != capped {
+		t.Errorf("同一输入的截断名应可复现: %q vs %q", again, capped)
+	}
+	if len(capped) > 64 {
+		t.Errorf("截断后的组名不应超过 64 字符，实际 %d: %q", len(capped), capped)
+	}
+
+	other := indexGroupName("wallet_transaction_refund_adjustments", []string{
+		"merchant_id", "settlement_batch_no", "refund_request_id", "adjustment_type",
+	})
+	if other == capped {
+		t.Errorf("不同列组合的截断名不应相同: %q", capped)
+	}
+
+	if got := indexGroupName("wallet", []string{"merchant_id"}); got != "idx_wallet_merchant_id" {
+		t.Errorf("未超限的组名不应加后缀，实际 %q", got)
+	}
+}
+
 // TestTagLiteral 标签字面量写进源码后，gorm 读到的必须与标签内容一致（gorm
 // 与 reflect.StructTag.Get 一样，先按 Go 字符串字面量的规则还原标签值）。
 func TestTagLiteral(t *testing.T) {
