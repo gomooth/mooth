@@ -14,7 +14,7 @@ import (
 // add-consumer/add-producer 在引擎连带启用（ensureEngineEnabled——会改写模板仓：
 // go get + engines.go 插块 + tidy + config 追加 + 仓根归属文件）之前的全参数校验。
 // 本函数零写入、不触 engineenable——下列任一非法参数被拒时，Run 中先 os.Exit、
-// ensureEngineEnabled 不执行，引擎接线不可能被触发（含「非 qst 根 + 非法引擎名」
+// ensureEngineEnabled 不执行，引擎接线不可能被触发（含「非模板仓根 + 非法引擎名」
 // 场景：碰 engines.go 之前就被拒，不再误导报「非模板仓根」）。错误口径与
 // newmod.AddConsumer/AddProducer 同源（ResolveEngine/ValidateTopic 导出复用，
 // --kafka-group 与模块存在性 cmd 层薄实现、措辞对齐）。

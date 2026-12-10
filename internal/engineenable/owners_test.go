@@ -202,7 +202,7 @@ func TestMarkedBlocks(t *testing.T) {
 	}{
 		{"连带启用写入的注册块带标记", src, "kafka", 2, 0},
 		{"同一文件里的其他引擎未接线", src, "rabbitmq", 0, 0},
-		{"旧版模板形态的注册块不带标记", enginesPreA2Fixture, "kafka", 0, 2},
+		{"旧版模板形态的注册块不带标记", enginesNoAnchorFixture, "kafka", 0, 2},
 		{"基座未接线", enginesV2Fixture, "kafka", 0, 0},
 	}
 	for _, c := range cases {
@@ -337,7 +337,7 @@ func TestDisableRemovesWiring(t *testing.T) {
 // 不带标记：接线一律不动，报告说明原因并列出手工拆除步骤。
 func TestDisableWithoutMarkerKeepsWiring(t *testing.T) {
 	dir := t.TempDir()
-	writeFixtureFile(t, filepath.Join(dir, EnginesRelPath), enginesPreA2Fixture)
+	writeFixtureFile(t, filepath.Join(dir, EnginesRelPath), enginesNoAnchorFixture)
 	writeFixtureFile(t, filepath.Join(dir, "go.mod"), enableFixtureGoMod+"\nrequire "+Drivers["kafka"].Pkg+" "+Drivers["kafka"].Version+"\n")
 	writeFixtureFile(t, filepath.Join(dir, "storage", "config", "config.example.toml"), enableFixtureConfigToml+ConfigSections("kafka"))
 	before := snapshotFixture(t, dir)

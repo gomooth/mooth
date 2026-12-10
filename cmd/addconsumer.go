@@ -66,7 +66,7 @@ topic 只能含小写字母数字与 . _ -（如 demo.events）。
 		// 廉价校验前移：引擎连带启用会改写模板仓（go get + engines.go 插块 +
 		// tidy + config 追加 + 仓根归属文件），全部参数先经校验——非法引擎名/
 		// topic 字符集/--kafka-group 配非 kafka 引擎/模块不存在在任何接线写入
-		// 之前被拒（含非 qst 根目录时非法引擎名不再误导报「非模板仓根」）
+		// 之前被拒（含非模板仓根目录时非法引擎名不再误导报「非模板仓根」）
 		if err := prevalidateAdd(module, addConsumerTopic, addConsumerEngine, addConsumerKafkaGroup); err != nil {
 			fmt.Printf("❌ 参数校验失败: %v\n", err)
 			os.Exit(1)

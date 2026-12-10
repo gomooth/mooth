@@ -1,6 +1,6 @@
-// Package golden 维护 mooth 仓 golden fixture 与 quick-server-template 模板仓的一致性
-// （实施计划 Task M1）：fixture 是模板仓重构后模块结构的快照，供 new-module 渲染、
-// 清单重生成、apigen/repogen 改版的对比测试做基准；模板仓结构漂移时此处先红。
+// Package golden 维护 mooth 仓 golden fixture 与 quick-server-template 模板仓的一致性：
+// fixture 是模板仓现行模块结构的快照，供 new-module 渲染、清单重生成、
+// apigen/repogen 改版的对比测试做基准；模板仓结构漂移时此处先红。
 package golden
 
 import (

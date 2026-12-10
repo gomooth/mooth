@@ -1,8 +1,10 @@
-// Package engineenable 引擎连带启用（B7）：add-consumer/add-producer 传非 redis
+// Package engineenable 引擎连带启用：add-consumer/add-producer 传非 redis
 // 引擎时，把该引擎的 wiring 连带加进 quick-server-template 模板仓——go.mod 依赖
-// （go get）+ engines.go 注册块（锚前插入，块文本逐字复制模板 A2 收敛前形态）+
-// go mod tidy + 配置段追加。独立于 newmod：本包管模板仓平台文件（engines.go/
-// config），非模块树。引擎先行、模块文件后写——启用失败中止时调用方模块侧未动。
+// （go get）+ engines.go 注册块（锚前插入；块文本固定逐字写入，逐字性锚点见
+// enable_test.go 的 fixture 比对）+ go mod tidy + 配置段追加，并在仓根
+// .mooth-engines.toml 登记使用该引擎的模块——模块退役时据此拆除无人使用的
+// 接线。独立于 newmod：本包管模板仓平台文件（engines.go/config），非模块树。
+// 引擎先行、模块文件后写——启用失败中止时调用方模块侧未动。
 package engineenable
 
 // EnginesRelPath 引擎注册文件在模板仓内的相对路径（cmd wiring 读 cwd 下此文件
@@ -28,8 +30,8 @@ var Drivers = map[string]Driver{
 	"rabbitmq": {"github.com/gomooth/mq-rabbit", "v0.9.3"},
 }
 
-// engineImports 引擎 → import 行（别名对齐模板 A2 收敛前 engines.go：mqkafka/
-// mqhttpsqs/mqrabbit；插入按 gomooth/mq 家族路径序落位——mq < mq-httpsqs <
+// engineImports 引擎 → import 行（别名 mqkafka/mqhttpsqs/mqrabbit；插入按
+// gomooth/mq 家族路径序落位——mq < mq-httpsqs <
 // mq-kafka < mq-redis < mq-rabbit）。
 var engineImports = map[string]string{
 	"kafka":    "\tmqkafka \"github.com/gomooth/mq-kafka\"",
@@ -37,10 +39,9 @@ var engineImports = map[string]string{
 	"rabbitmq": "\tmqrabbit \"github.com/gomooth/mq-rabbit\"",
 }
 
-// 六个注册块——逐字复制 qst A2 收敛前 engines.go（参照：qst 仓 workspace 文件
-// .superpowers/sdd/2026-11-28-mq-redis-default-scaffold-cmds/engine-blocks-pre-A2.go.txt），
+// 六个注册块——固定文本逐字写入（逐字性锚点见 enable_test.go 的 fixture 比对），
 // config.Current() 闭包形态不变；固定文本不模板化（六块即终态形态），引擎升级时
-// 以 qst 仓现行文本同步。缩进逐字保留（块基线 1 tab，锚行同层）。
+// 以模板仓现行文本同步。缩进逐字保留（块基线 1 tab，锚行同层）。
 const (
 	consumeBlockKafka = `	mqhelper.RegisterEngine("kafka", func() (mq.IConsumeServer, error) {
 		return mqkafka.NewEngine(mqkafka.EngineConfig{
@@ -104,9 +105,9 @@ var (
 	}
 )
 
-// configConsumeSections/configProduceSections 各引擎 TOML 段——文本源 qst 收敛前
-// config.example.toml（38fef4c）的 [consumer.<engine>]/[producer.<engine>] 段，
-// 注释风格对齐（段内无注释、键对齐、4 空格缩进随 [consumer]/[producer] 子段）；
+// configConsumeSections/configProduceSections 各引擎 TOML 段——注释风格对齐
+// 模板仓 config.example.toml（段内无注释、键对齐、4 空格缩进随
+// [consumer]/[producer] 子段）；
 // consumer.rabbitmq 原例未列，按 producer.rabbitmq 同形补齐（字段对齐
 // consumerConfig.RabbitMQ 的 url/exchange）。
 var (

@@ -80,7 +80,7 @@ func DisableTo(out io.Writer, repoRoot, engine string) error {
 	data, err := os.ReadFile(enginesPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return fmt.Errorf("非模板仓根（cwd 须为 qst 根）：找不到 %s", EnginesRelPath)
+			return fmt.Errorf("非模板仓根（cwd 须为模板仓根）：找不到 %s", EnginesRelPath)
 		}
 		return fmt.Errorf("读 %s 失败: %w", EnginesRelPath, err)
 	}

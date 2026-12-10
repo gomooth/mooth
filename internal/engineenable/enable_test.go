@@ -16,9 +16,9 @@ import (
 	"time"
 )
 
-// enginesV2Fixture qst 现行 engines.go（A2 终态：redis-only + 消费/生产双锚，
+// enginesV2Fixture 模板仓现行 engines.go（redis-only + 消费/生产双锚，
 // 锚在各自 init 的 redis 块后）——InsertEngineBlocks 的插入目标形态，逐字嵌入。
-// 源：qst internal/server/queuer/engines.go；TestEnginesV2FixtureMatchesTemplate
+// TestEnginesV2FixtureMatchesTemplate
 // 与模板仓活文件 byte 级比对（golden 包同模式：模板仓为兄弟 checkout，不可达跳过）。
 const enginesV2Fixture = `// engines.go 全仓唯一 MQ 驱动 wiring 点：
 // 消费与生产引擎经 mqhelper.RegisterEngine/RegisterProducer 登记，
@@ -67,10 +67,10 @@ func init() {
 }
 `
 
-// enginesPreA2Fixture qst A2 收敛前 engines.go（redis+三引擎、无锚）——六个注册
-// 块的逐字性参照（源：qst 仓 .superpowers/sdd/2026-11-28-mq-redis-default-scaffold-cmds/
-// engine-blocks-pre-A2.go.txt，逐字嵌入）；插块输出按行提取本参照的块文本对照。
-const enginesPreA2Fixture = `// engines.go 全仓唯一 MQ 驱动 wiring 点：
+// enginesNoAnchorFixture 无锚形态的 engines.go（redis+三引擎）——六个注册
+// 块的逐字性参照（逐字嵌入；byte 级比对见 TestNoAnchorFixtureMatchesReference）；
+// 插块输出按行提取本参照的块文本对照。
+const enginesNoAnchorFixture = `// engines.go 全仓唯一 MQ 驱动 wiring 点：
 // 消费与生产引擎经 mqhelper.RegisterEngine/RegisterProducer 登记，
 // queuer 运行器按 [consumer].engine 查表构造（注册表与 job/command/
 // consumer 的 registry 模式同构）。删引擎 = 删对应注册块 + go mod tidy；
@@ -166,7 +166,8 @@ func init() {
 
 // extractRefBlock 从参照文本按行提取注册块：自含 mark 的非注释行起，至其后首个
 // 空行或 init 收尾 `}` 行（不含）——块与块以空行分隔，但各 init 末块直接接 `}`
-// （pre-A2 形态：rabbitmq 为两 init 末块）。提取即块全文，逐字对照用（I1 精神：
+// （无锚形态：rabbitmq 为两 init 末块）。提取即块全文，逐字对照用（行级判断的
+// 既有先例：
 // 行级判断，注释行不误命中）。
 func extractRefBlock(t *testing.T, src, mark string) string {
 	t.Helper()
@@ -215,21 +216,21 @@ func TestEnginesV2FixtureMatchesTemplate(t *testing.T) {
 		t.Skipf("模板仓不可达（%s），跳过 V2 fixture 比对", path)
 	}
 	if string(data) != enginesV2Fixture {
-		t.Errorf("enginesV2Fixture 与 qst 现行 engines.go 不逐字（模板漂移？请同步 fixture）:\n--- 模板 ---\n%s\n--- fixture ---\n%s", data, enginesV2Fixture)
+		t.Errorf("enginesV2Fixture 与模板仓现行 engines.go 不逐字（模板漂移？请同步 fixture）:\n--- 模板 ---\n%s\n--- fixture ---\n%s", data, enginesV2Fixture)
 	}
 }
 
-// TestPreA2FixtureMatchesReference pre-A2 fixture 与参照 1（engine-blocks-pre-A2.go.txt）
-// 的 byte 级比对——六注册块逐字性的锚点对账（workspace 文件，不可达时跳过）。
-func TestPreA2FixtureMatchesReference(t *testing.T) {
+// TestNoAnchorFixtureMatchesReference 无锚 fixture 与模板仓参照文件
+// 的 byte 级比对——六注册块逐字性的锚点对账（模板仓工作区文件，不可达时跳过）。
+func TestNoAnchorFixtureMatchesReference(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "quick-server-template",
 		".superpowers", "sdd", "2026-11-28-mq-redis-default-scaffold-cmds", "engine-blocks-pre-A2.go.txt")
 	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Skipf("参照文件不可达（%s），跳过 pre-A2 fixture 比对", path)
+		t.Skipf("参照文件不可达（%s），跳过无锚 fixture 比对", path)
 	}
-	if string(data) != enginesPreA2Fixture {
-		t.Errorf("enginesPreA2Fixture 与参照 1 不逐字:\n--- 参照 ---\n%s\n--- fixture ---\n%s", data, enginesPreA2Fixture)
+	if string(data) != enginesNoAnchorFixture {
+		t.Errorf("enginesNoAnchorFixture 与参照文件不逐字:\n--- 参照 ---\n%s\n--- fixture ---\n%s", data, enginesNoAnchorFixture)
 	}
 }
 
@@ -581,8 +582,8 @@ func captureStdout(t *testing.T, fn func()) {
 	_, _ = io.Copy(io.Discard, r)
 }
 
-// TestIsEnabled 正反例：基座（redis-only）redis 已接线、其余未接线；收敛前文本
-// 三引擎均已接线。注释行不得误命中（I1）；半接线（仅消费块）按未启用计——
+// TestIsEnabled 正反例：基座（redis-only）redis 已接线、其余未接线；无锚文本
+// 三引擎均已接线。注释行不得误命中；半接线（仅消费块）按未启用计——
 // IsEnabled 要求消费与生产两类注册均在。
 func TestIsEnabled(t *testing.T) {
 	cases := []struct {
@@ -592,9 +593,9 @@ func TestIsEnabled(t *testing.T) {
 		{"V2 基座 redis 已接线", enginesV2Fixture, "redis", true},
 		{"V2 基座 kafka 未接线", enginesV2Fixture, "kafka", false},
 		{"V2 基座 rabbitmq 未接线", enginesV2Fixture, "rabbitmq", false},
-		{"收敛前 kafka 已接线", enginesPreA2Fixture, "kafka", true},
-		{"收敛前 httpsqs 已接线", enginesPreA2Fixture, "httpsqs", true},
-		{"收敛前 rabbitmq 已接线", enginesPreA2Fixture, "rabbitmq", true},
+		{"无锚形态 kafka 已接线", enginesNoAnchorFixture, "kafka", true},
+		{"无锚形态 httpsqs 已接线", enginesNoAnchorFixture, "httpsqs", true},
+		{"无锚形态 rabbitmq 已接线", enginesNoAnchorFixture, "rabbitmq", true},
 	}
 	for _, c := range cases {
 		if got := IsEnabled(c.src, c.engine); got != c.want {
@@ -602,7 +603,7 @@ func TestIsEnabled(t *testing.T) {
 		}
 	}
 
-	// 注释行不计为已接线（I1 先例：全文子串会被注释文本误命中）
+	// 注释行不计为已接线（全文子串会被注释文本误命中）
 	commented := enginesV2Fixture + "// mqhelper.RegisterEngine(\"kafka\", 假块\n// mqhelper.RegisterProducer(\"kafka\", 假块\n"
 	if IsEnabled(commented, "kafka") {
 		t.Errorf("注释行不得计为已接线")
@@ -623,7 +624,7 @@ func TestIsEnabled(t *testing.T) {
 }
 
 // TestInsertEngineBlocks 逐引擎插块：消费块插消费锚前、生产块插生产锚前（块文本与
-// 参照 1 逐字——从参照按行提取对照）；import 行按 gomooth/mq 家族路径序落位；
+// 无锚 fixture 逐字——从 fixture 按行提取对照）；import 行按 gomooth/mq 家族路径序落位；
 // 锚各恰 1 处且仍在块后；redis 注册不受扰；结果 gofmt 通过且稳定。
 func TestInsertEngineBlocks(t *testing.T) {
 	for _, engine := range []string{"kafka", "httpsqs", "rabbitmq"} {
@@ -667,12 +668,12 @@ func TestInsertEngineBlocks(t *testing.T) {
 		if string(formatted) != out {
 			t.Errorf("插入 %s 后应 gofmt 稳定:\n--- 期望 ---\n%s\n--- 实际 ---\n%s", engine, formatted, out)
 		}
-		// 块文本与参照 1 逐字（消费/生产各一）
-		if want := extractRefBlock(t, enginesPreA2Fixture, "mqhelper.RegisterEngine(\""+engine+"\","); !strings.Contains(out, want) {
-			t.Errorf("%s 消费注册块与参照 1 不逐字:\n--- 参照块 ---\n%s\n--- 插入结果 ---\n%s", engine, want, out)
+		// 块文本与无锚 fixture 逐字（消费/生产各一）
+		if want := extractRefBlock(t, enginesNoAnchorFixture, "mqhelper.RegisterEngine(\""+engine+"\","); !strings.Contains(out, want) {
+			t.Errorf("%s 消费注册块与无锚 fixture 不逐字:\n--- 参照块 ---\n%s\n--- 插入结果 ---\n%s", engine, want, out)
 		}
-		if want := extractRefBlock(t, enginesPreA2Fixture, "mqhelper.RegisterProducer(\""+engine+"\","); !strings.Contains(out, want) {
-			t.Errorf("%s 生产注册块与参照 1 不逐字:\n--- 参照块 ---\n%s\n--- 插入结果 ---\n%s", engine, want, out)
+		if want := extractRefBlock(t, enginesNoAnchorFixture, "mqhelper.RegisterProducer(\""+engine+"\","); !strings.Contains(out, want) {
+			t.Errorf("%s 生产注册块与无锚 fixture 不逐字:\n--- 参照块 ---\n%s\n--- 插入结果 ---\n%s", engine, want, out)
 		}
 		// import 家族按路径有序（gofmt 序：mq < mq-httpsqs < mq-kafka < mq-rabbit < mq-redis）
 		paths := importFamilyPaths(t, out)
@@ -687,7 +688,7 @@ func TestInsertEngineBlocks(t *testing.T) {
 	}
 }
 
-// TestInsertEngineBlocksAllEngines 三引擎逐一插入（积累形态）：import 块与收敛前
+// TestInsertEngineBlocksAllEngines 三引擎逐一插入（积累形态）：import 块与全引擎
 // 形态逐字一致（家族齐序）；六注册块全部逐字；注册按插入序积累且锚恒在末位。
 func TestInsertEngineBlocksAllEngines(t *testing.T) {
 	src := enginesV2Fixture
@@ -700,8 +701,8 @@ func TestInsertEngineBlocksAllEngines(t *testing.T) {
 	}
 
 	// import 块收敛为三段制序（importfmt：std/三方/本项目，段内字母序——
-	// 无 std 时即三方段在前、本项目段在后）。注：参照 1 的 import 块本身非
-	// 归一序——mq-redis 排在 mq-rabbit 前（字符串序 rabbit < redis）；带
+	// 无 std 时即三方段在前、本项目段在后）。注：无锚 fixture 的 import 块
+	// 本身非归一序——mq-redis 排在 mq-rabbit 前（字符串序 rabbit < redis）；带
 	// 归一校验（importfmt 排序 import 块），故行序以三段制序为准——逐字性
 	// 锚定在六个注册块与 import 行文本（别名+路径），非参照的 import 行序。
 	wantImportBlock := `import (
@@ -715,16 +716,16 @@ func TestInsertEngineBlocksAllEngines(t *testing.T) {
 	"server-api/internal/mqhelper"
 )`
 	if !strings.Contains(src, wantImportBlock) {
-		t.Errorf("三引擎齐后 import 块应与收敛前形态逐字一致:\n%s", src)
+		t.Errorf("三引擎齐后 import 块与全引擎形态不符:\n%s", src)
 	}
 
-	// 六注册块逐字（参照 1 提取对照）
+	// 六注册块逐字（无锚 fixture 提取对照）
 	for _, engine := range []string{"kafka", "httpsqs", "rabbitmq"} {
-		if want := extractRefBlock(t, enginesPreA2Fixture, "mqhelper.RegisterEngine(\""+engine+"\","); !strings.Contains(src, want) {
-			t.Errorf("%s 消费注册块与参照 1 不逐字", engine)
+		if want := extractRefBlock(t, enginesNoAnchorFixture, "mqhelper.RegisterEngine(\""+engine+"\","); !strings.Contains(src, want) {
+			t.Errorf("%s 消费注册块与无锚 fixture 不逐字", engine)
 		}
-		if want := extractRefBlock(t, enginesPreA2Fixture, "mqhelper.RegisterProducer(\""+engine+"\","); !strings.Contains(src, want) {
-			t.Errorf("%s 生产注册块与参照 1 不逐字", engine)
+		if want := extractRefBlock(t, enginesNoAnchorFixture, "mqhelper.RegisterProducer(\""+engine+"\","); !strings.Contains(src, want) {
+			t.Errorf("%s 生产注册块与无锚 fixture 不逐字", engine)
 		}
 	}
 
@@ -805,8 +806,8 @@ func TestInsertEngineBlocksErrors(t *testing.T) {
 	if _, err := InsertEngineBlocks("engines.go", out, "kafka"); err == nil || !strings.Contains(err.Error(), "已含") {
 		t.Errorf("重复插入应报错（明确不重复），得到: %v", err)
 	}
-	// 收敛前文本（kafka 已在）再插报错
-	if _, err := InsertEngineBlocks("engines.go", enginesPreA2Fixture, "kafka"); err == nil || !strings.Contains(err.Error(), "已含") {
+	// 无锚文本（kafka 已在）再插报错
+	if _, err := InsertEngineBlocks("engines.go", enginesNoAnchorFixture, "kafka"); err == nil || !strings.Contains(err.Error(), "已含") {
 		t.Errorf("已含引擎再插应报错，得到: %v", err)
 	}
 	// 未知引擎
@@ -815,8 +816,8 @@ func TestInsertEngineBlocksErrors(t *testing.T) {
 	}
 }
 
-// TestConfigSections 配置段 golden 断言（源：qst 收敛前 config.example.toml 的
-// [consumer.<engine>]/[producer.<engine>] 段，注释风格对齐——段内无注释、键对齐；
+// TestConfigSections 配置段 golden 断言（注释风格对齐模板仓 config.example.toml
+// 的 [consumer.<engine>]/[producer.<engine>] 段——段内无注释、键对齐；
 // consumer.rabbitmq 原例未列，按 producer.rabbitmq 同形补齐——字段对齐
 // consumerConfig.RabbitMQ 的 URL/Exchange）。
 func TestConfigSections(t *testing.T) {

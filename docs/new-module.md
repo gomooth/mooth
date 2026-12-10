@@ -108,6 +108,8 @@ mooth new-module approval --faces user,admin,job --ecode-start 13
 
 扫描 `modules/*/README.md` 的 `ecode: NNxxx` 声明取下一空段（两位模块序号 11-99）。不猜：
 存在无声明模块、同段重复或号段占满时报错，提示补声明或显式 `--ecode-start`。
+市场模块的六位号段声明不占自建号段、不影响本检查（六位为市场模块码保留，模块声明
+六位段时按跳过处理）。
 
 ## add-face：给既有模块补面
 

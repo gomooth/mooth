@@ -60,6 +60,10 @@ func ResolveSource(opts Options) (string, error) {
 	}
 	args = append(args, remote, dst)
 	cmd := exec.Command("git", args...)
+	// 远端需要鉴权而本机没有凭据时，git 会停下等人输入，命令就此挂住；
+	// 禁用后取不到凭据直接失败（环境变量同名时以最后一个为准，与 upmod
+	// 市场源补取的处理同款）。
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		hint := "检查网络/代理（github 直连不稳时先配代理）——或用 --source 指本地市场仓 clone 路径"
 		if runtime.GOOS == "windows" {

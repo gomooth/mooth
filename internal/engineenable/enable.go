@@ -10,7 +10,7 @@ import (
 	"github.com/gomooth/mooth/internal/anchor"
 )
 
-// 锚点（跨仓契约，A2 定）——与 qst engines.go 现行锚文本逐字；消费锚在首个
+// 锚点（跨仓契约）——与模板仓 engines.go 现行锚文本逐字；消费锚在首个
 // init 的 redis 消费块后、生产锚在次 init 的 redis 生产块后，新引擎注册块一律
 // 插各自锚行之前（块序列向下积累、锚恒为已注册区末行）。
 const (
@@ -19,8 +19,8 @@ const (
 )
 
 // IsEnabled 引擎是否已在 engines.go 接线：消费与生产两类注册（RegisterEngine/
-// RegisterProducer 的 "<engine>" 行级子串）均在。行级判断跳过注释行（I1 先例：
-// 全文子串会被注释文本误命中）；半接线（只含其一）按未启用计——Enable 插块时
+// RegisterProducer 的 "<engine>" 行级子串）均在。行级判断跳过注释行（全文子串
+// 会被注释文本误命中）；半接线（只含其一）按未启用计——Enable 插块时
 // 会明确报错不重复。空引擎恒为未接线。
 func IsEnabled(enginesSrc, engine string) bool {
 	if engine == "" {
@@ -85,7 +85,7 @@ func InsertEngineBlocks(path, src, engine string) (string, error) {
 }
 
 // insertEngineImport 在 import 块的 gomooth/mq 驱动家族中按 import 路径序插入
-// 引擎 import 行（家族序与模板收敛前形态一致）。import 块或家族缺失报错（模板
+// 引擎 import 行（gomooth/mq 家族路径序）。import 块或家族缺失报错（模板
 // 被手改——引导手工补）。
 func insertEngineImport(src, engine string) (string, error) {
 	imp := engineImports[engine]
@@ -146,8 +146,8 @@ func quotedImportPath(line string) (string, bool) {
 }
 
 // ConfigSections 引擎的 TOML 配置段（[consumer.<engine>] 与 [producer.<engine>]，
-// 两段间空行分隔、以换行收尾——可直接作 EOF 追加体）；未知引擎返回空串。文本源
-// qst 收敛前 config.example.toml，注释风格对齐（见 drivers.go 段表注释）。
+// 两段间空行分隔、以换行收尾——可直接作 EOF 追加体）；未知引擎返回空串。注释
+// 风格对齐模板仓 config.example.toml（见 drivers.go 段表注释）。
 func ConfigSections(engine string) string {
 	consume, ok := configConsumeSections[engine]
 	if !ok {
@@ -171,7 +171,7 @@ func ConfigSections(engine string) string {
 //	⑥ 归属登记：仓根 .mooth-engines.toml 记下「引擎 → 模块」，模块退役时据此
 //	   拆除无人使用的接线（Disable 的逆操作与之对应）
 //
-// engines.go 路径不存在报错「非模板仓根（cwd 须为 qst 根）」——先于 ①，避免在
+// engines.go 路径不存在报错「非模板仓根（cwd 须为模板仓根）」——先于 ①，避免在
 // 错误目录执行 go get。引擎先行、模块文件后写：本函数失败即中止，调用方（四命令
 // wiring）模块侧未动。引擎已接线时本函数不适用（插块报「已含」）——调用方先以
 // IsEnabled 判断，已接线只补归属登记（AddOwner）。
@@ -185,7 +185,7 @@ func Enable(repoRoot, engine, ownerModule string) error {
 	}
 	enginesPath := filepath.Join(repoRoot, EnginesRelPath)
 	if _, err := os.Stat(enginesPath); err != nil {
-		return fmt.Errorf("非模板仓根（cwd 须为 qst 根）：找不到 %s", EnginesRelPath)
+		return fmt.Errorf("非模板仓根（cwd 须为模板仓根）：找不到 %s", EnginesRelPath)
 	}
 	// ⓪ 归属文件读不懂就不开始改写：接线启用后却登记不上归属，退役时拆不了
 	if _, err := LoadOwners(repoRoot); err != nil {

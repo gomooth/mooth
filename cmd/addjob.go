@@ -88,8 +88,8 @@ func init() {
 		"cron 调度表达式（如 \"*/10 * * * *\"；非空即可，运行期兜底校验）")
 }
 
-// warnOrphanRegistration 孤儿登记警告（add-job/add-cmd 共用——收敛前两处
-// 逐字重复）：模块已有同名登记、本次跳过插入时，新生成的 Run 函数未被接线，
+// warnOrphanRegistration 孤儿登记警告（add-job/add-cmd 共用——两处
+// 形态一致）：模块已有同名登记、本次跳过插入时，新生成的 Run 函数未被接线，
 // 需人工核验既有登记的 Run 字段（措辞与 docs/module-additions.md 的孤儿路径
 // 说明一致）。
 func warnOrphanRegistration() {

@@ -53,7 +53,8 @@ mooth gen-api --help
 
 所有交互式询问的命令在**非交互环境**（stdin 非 TTY——CI / 脚本 / AI 调用）下缺参会直接
 报错并给出完整可粘贴命令示例，不挂死；`--no-interactive` 全局旗标可显式禁止交互
-（即使终端）。生成命令收尾自动跑 `go build ./...` 自检（产物保留不回滚，失败指路）。
+（即使终端）。生成命令收尾自动依次跑 `go build ./...` 与 `go vet ./...` 自检
+（产物保留不回滚，失败指路）。
 
 ### 版本配套
 
@@ -81,7 +82,7 @@ v0.8.2 起，`regen-manifest` 生成的装配清单使用 `global.RegisterModule
 │   ├── marketmod/   # 市场仓基线同步（元数据/四分类/git 操作/Sync+Check）
 │   ├── genapi/      # API 生成器核心逻辑
 │   ├── genrepo/     # 仓库代码生成器核心逻辑（含 schema 子包）
-│   ├── engineenable/ # 引擎连带启用（go get + engines.go 注册块 + tidy + 配置段）
+│   ├── engineenable/ # 引擎连带启用（go get + engines.go 注册块 + tidy + 配置段；归属登记与退役拆除）
 │   ├── importfmt/   # import 归一（gofmt 超集 + 三段制重排）
 │   ├── anchor/      # 锚点插入原语（newmod/engineenable 共享）
 │   ├── preflight/   # 前置对拍（layout 版本）与编译收尾

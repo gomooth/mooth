@@ -17,7 +17,7 @@ mooth/
 │   ├── upmod/           # 市场模块升级编排（判脏/破坏闸/配置回放/本地修改三方合并）
 │   ├── synthmarket/     # 合成市场仓构建器（e2e 夹具，非生产面）
 │   ├── marketmod/       # 市场仓基线同步（元数据/四分类/git 操作/Sync+Check）
-│   ├── engineenable/    # 引擎连带启用（go get + engines.go 注册块 + tidy + 配置段）
+│   ├── engineenable/    # 引擎连带启用（go get + engines.go 注册块 + tidy + 配置段；归属登记与退役拆除）
 │   ├── importfmt/       # import 归一（gofmt 超集 + 三段制重排）
 │   ├── anchor/          # 锚点插入原语（newmod/engineenable 共享）
 │   ├── preflight/       # 前置对拍（layout 版本）与编译收尾
