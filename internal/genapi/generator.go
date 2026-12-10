@@ -62,6 +62,9 @@ var faceDirs = map[string]string{
 }
 
 // 备份目录：被覆盖文件的原件复制到 <项目根>/.mooth-gen-backup/<YYYYMMDD-HHMMSS>/<原相对路径>。
+// 目录自带内容为 * 的 .gitignore——整个目录不出现在 git status 里，不会被
+// 连同生成结果一并提交，也不挡 upgrade-template 的工作树干净闸（未跟踪项
+// 按未提交改动拒绝升级）。
 const (
 	backupRootDir    = ".mooth-gen-backup"
 	backupTimeLayout = "20060102-150405"
@@ -172,7 +175,7 @@ func GenerateAPIWithReport(info APIInfo) (RunReport, error) {
 		return report, err
 	}
 
-	// A2：面壳自动挂载（幂等；锚缺失/同包名冲突报错指路，产物不回滚；
+	// 面壳自动挂载（幂等；锚缺失/同包名冲突报错指路，产物不回滚；
 	// 默认挂受保护组 protected，--public 显式公开；V4 形态面壳触发升级门禁）
 	if err := mountDomain(projectRoot, info.Module, info.FaceDir, info.Domain, info.Public); err != nil {
 		return report, err
@@ -252,7 +255,7 @@ func prepareInfo(info APIInfo) (APIInfo, error) {
 	if info.Domain == "" {
 		info.Domain = info.Module
 	}
-	// domain 与 module 同为标识符来源（包名/函数名/目录名），同规则校验（C4）
+	// domain 与 module 同为标识符来源（包名/函数名/目录名），同规则校验
 	if err := validateIdentifier("domain", info.Domain); err != nil {
 		return info, err
 	}
@@ -435,6 +438,10 @@ func backupFiles(projectRoot string, rels []string) (string, error) {
 	base := filepath.Join(projectRoot, backupRootDir)
 	if err := os.MkdirAll(base, 0o755); err != nil {
 		return "", fmt.Errorf("创建备份目录失败: %v", err)
+	}
+	// .gitignore 先于备份文件写入：目录里一有内容就不会被 git 列出
+	if err := os.WriteFile(filepath.Join(base, ".gitignore"), []byte("*"), 0o644); err != nil {
+		return "", fmt.Errorf("写备份目录 .gitignore 失败: %v", err)
 	}
 	dir, err := reserveBackupDir(base, time.Now().Format(backupTimeLayout))
 	if err != nil {

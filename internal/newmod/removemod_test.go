@@ -698,3 +698,110 @@ func diffWiring(before, after map[string]string) []string {
 	}
 	return diffs
 }
+
+// writeDeployConfig 落一份部署配置（storage/config/config.toml——接线拆除后
+// 引擎取值核对读取的文件；接线夹具缺省没有它）。
+func writeDeployConfig(t *testing.T, root, src string) {
+	t.Helper()
+	writeGoFile(t, filepath.Join(root, "storage", "config", "config.toml"), src)
+}
+
+// TestRemoveModuleWarnsDeployedEngineSelection 拆线之后部署配置仍选中该引擎：
+// 消费/生产运行器按取值查注册表构造引擎，注册表里已无此引擎即启动失败——
+// 退役报告打警告并指路（改回已接线的引擎或删掉该取值）；取值不是该引擎时
+// 不警告。只提示不改：部署配置原样保留（mooth 不替使用者改部署配置；真跑
+// go mod tidy，需要模块缓存或代理）。
+func TestRemoveModuleWarnsDeployedEngineSelection(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short 模式跳过需要 go mod tidy 的拆除验证")
+	}
+	t.Run("配置仍指向 kafka 时警告并指路", func(t *testing.T) {
+		root, modulesDir := setupEngineProject(t, "kafka")
+		if err := engineenable.AddOwner(root, "kafka", "x"); err != nil {
+			t.Fatal(err)
+		}
+		// 使用者把部署取值切到 kafka 让消费者跑起来（启用只接线，不切引擎——这一步归使用者）
+		writeDeployConfig(t, root, "[consumer]\nengine = \"kafka\"\n\n[producer]\nengine = \"kafka\"\n\n")
+
+		out, err := runRemove(t, root, modulesDir, "x", false)
+		if err != nil {
+			if networkFailure(err) {
+				t.Skipf("模块代理不可达，跳过: %v", err)
+			}
+			t.Fatalf("退役失败: %v\n%s", err, out)
+		}
+		for _, want := range []string{"仍选中引擎 kafka", "config.toml", "改回已接线的引擎"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("退役报告应警告部署配置取值并指路（含 %q）:\n%s", want, out)
+			}
+		}
+		got, err := os.ReadFile(filepath.Join(root, "storage", "config", "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(got), `engine = "kafka"`) {
+			t.Errorf("部署配置不得被改写:\n%s", got)
+		}
+	})
+
+	t.Run("配置取值不是该引擎时不警告", func(t *testing.T) {
+		root, modulesDir := setupEngineProject(t, "kafka")
+		if err := engineenable.AddOwner(root, "kafka", "x"); err != nil {
+			t.Fatal(err)
+		}
+		writeDeployConfig(t, root, engineProjectConfig)
+
+		out, err := runRemove(t, root, modulesDir, "x", false)
+		if err != nil {
+			if networkFailure(err) {
+				t.Skipf("模块代理不可达，跳过: %v", err)
+			}
+			t.Fatalf("退役失败: %v\n%s", err, out)
+		}
+		if strings.Contains(out, "仍选中引擎") {
+			t.Errorf("部署取值不是被拆引擎时不应警告:\n%s", out)
+		}
+	})
+}
+
+// TestRemoveModuleDryRunWarnsDeployedEngineSelection 预演同样核对部署配置：
+// 退役后不再在注册表里的引擎若仍被部署配置选中，处置清单列出这一项；取值
+// 不是该引擎、部署配置不存在时不列。零写入。
+func TestRemoveModuleDryRunWarnsDeployedEngineSelection(t *testing.T) {
+	t.Run("配置仍指向 kafka 时列入清单", func(t *testing.T) {
+		root, modulesDir := setupEngineProject(t, "kafka")
+		if err := engineenable.AddOwner(root, "kafka", "x"); err != nil {
+			t.Fatal(err)
+		}
+		writeDeployConfig(t, root, "[consumer]\nengine = \"kafka\"\n\n[producer]\nengine = \"redis\"\n\n")
+
+		out, err := runRemove(t, root, modulesDir, "x", true)
+		if err != nil {
+			t.Fatalf("预演不应报错: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "[consumer].engine") || !strings.Contains(out, "仍选中该引擎") {
+			t.Errorf("预演应列出部署配置取值核对项:\n%s", out)
+		}
+		if strings.Contains(out, "[producer].engine") {
+			t.Errorf("producer 取值是 redis，不应列入:\n%s", out)
+		}
+		if _, err := os.Stat(filepath.Join(modulesDir, "x")); err != nil {
+			t.Errorf("预演不得删树: %v", err)
+		}
+	})
+
+	t.Run("部署配置不存在时不列", func(t *testing.T) {
+		root, modulesDir := setupEngineProject(t, "kafka")
+		if err := engineenable.AddOwner(root, "kafka", "x"); err != nil {
+			t.Fatal(err)
+		}
+
+		out, err := runRemove(t, root, modulesDir, "x", true)
+		if err != nil {
+			t.Fatalf("预演不应报错: %v\n%s", err, out)
+		}
+		if strings.Contains(out, "仍选中该引擎") {
+			t.Errorf("无部署配置时不应列出取值核对项:\n%s", out)
+		}
+	})
+}

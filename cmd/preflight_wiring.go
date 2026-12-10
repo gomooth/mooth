@@ -30,7 +30,7 @@ func shouldFinishBuild(dryRun bool) bool {
 	return !dryRun
 }
 
-// reportPreflightWarning 打放行警告到 stderr（spec 甲节：警告不混入 stdout
+// reportPreflightWarning 打放行警告到 stderr（警告不混入 stdout
 // 产物输出——脚本管道 stdout 时警告可见且不污染数据流）。
 func reportPreflightWarning(warning string) {
 	if warning != "" {

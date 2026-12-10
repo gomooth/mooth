@@ -34,7 +34,7 @@ engine = "kafka"
 // 大小写不敏感；doctor 字面比较会把 "Redis" 误报未知引擎）。
 func TestEnginesCheckCaseInsensitive(t *testing.T) {
 	cfg := "[consumer]\nengine = \"Redis\"\n\n[producer]\nengine = \"redis\"\n"
-	st, detail := enginesCheck(cfg, "package x", "module x\n")
+	st, detail := enginesCheck(cfg, nil, "package x", "module x\n")
 	if st != StatusOK {
 		t.Errorf("Redis 大写应归一为 redis 恒已接线（与平台行为一致），实际 %s: %s", st, detail)
 	}

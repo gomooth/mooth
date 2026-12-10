@@ -233,6 +233,15 @@ func TestGenerateAPIForceBacksUp(t *testing.T) {
 	if got := readProjectFile(t, root, serviceFileRel); got != generated {
 		t.Errorf("Force 覆盖后 service.go 应为生成结果，实际:\n%s", got)
 	}
+	// 备份目录自带忽略规则：整个目录不出现在 git status 里——upgrade-template
+	// 的工作树干净闸把未跟踪项当未提交改动，备份目录不得挡住下一次升级（含预演）
+	ignore, err := os.ReadFile(filepath.Join(root, backupRootDir, ".gitignore"))
+	if err != nil {
+		t.Fatalf("Force 覆盖后备份目录应自带 .gitignore: %v", err)
+	}
+	if string(ignore) != "*" {
+		t.Errorf("备份目录 .gitignore 内容应为 *，实际 %q", ignore)
+	}
 
 	secondHandWritten := rewriteService(t, root, "第二版")
 	if err := GenerateAPI(force); err != nil {

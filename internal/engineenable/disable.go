@@ -60,6 +60,9 @@ func Disable(repoRoot, engine string) error {
 //	② 配置段：删除 storage/config/{config.example.toml,config.toml} 里该
 //	   引擎的 [consumer.<engine>]、[producer.<engine>] 段（文件存在才动）
 //	③ go mod tidy（驱动依赖随 import 行移除而移除）
+//	④ 部署配置核对：storage/config/config.toml 的 [consumer].engine /
+//	   [producer].engine 仍选中该引擎时打印警告并指路——只提示不改，部署
+//	   决策归使用者（与启用侧「只接线不切引擎」同一口径）
 //
 // 只拆带标记的注册块。同引擎不带标记的注册块（手工接线或被手改）不动，
 // 此时引擎没有彻底离线，import 行、配置段与依赖也都不动，报告说明保留
@@ -128,7 +131,69 @@ func DisableTo(out io.Writer, repoRoot, engine string) error {
 		return fmt.Errorf("%s 与配置段已改写，但 go mod tidy 失败（请手工执行 go mod tidy 排查；驱动 %s 此时仍在 go.mod）: %w", EnginesRelPath, drv.Pkg, err)
 	}
 	fmt.Fprintln(out, "  - 已执行 go mod tidy（驱动依赖随之移除）")
+
+	// ④ 部署配置核对（只提示不改）：取值仍选中该引擎时，下次启动按取值查
+	// 注册表构造引擎，注册表里已无此引擎即启动失败
+	warnDeployedEngineSelection(out, repoRoot, engine)
 	return nil
+}
+
+// DeployConfigRelPath 部署配置（相对仓根）：[consumer].engine /
+// [producer].engine 引擎取值所在，消费/生产运行器据此构造引擎。示例配置不选
+// 引擎，拆线核对只读这一份。
+const DeployConfigRelPath = "storage/config/config.toml"
+
+// warnDeployedEngineSelection 拆线之后的部署配置核对（只提示不改——部署决策
+// 归使用者，与启用侧「只接线不切引擎」同一口径）：取值仍选中该引擎时打印
+// 警告并指路。部署配置不存在或读不了时跳过（没有可核对的取值）。
+func warnDeployedEngineSelection(out io.Writer, repoRoot, engine string) {
+	data, err := os.ReadFile(filepath.Join(repoRoot, DeployConfigRelPath))
+	if err != nil {
+		return
+	}
+	hits := DeployedEngineSelections(string(data), engine)
+	if len(hits) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "⚠️  部署配置 %s 的 %s 仍选中引擎 %s，而 %s 已没有它的注册块：下次启动会因该引擎未注册而失败，请改回已接线的引擎或删掉该取值（mooth 只接线，不替你改部署配置）\n",
+		DeployConfigRelPath, strings.Join(hits, "、"), engine, EnginesRelPath)
+}
+
+// DeployedEngineSelections 部署配置文本里取值仍选中 engine 的项（形如
+// [consumer].engine，consumer、producer 顺序）。只认 [consumer] / [producer]
+// 段自身的 engine 键——部署决策所在；[consumer.<engine>] 等引擎子表与其它
+// 段不算。没有命中返回空。
+func DeployedEngineSelections(cfgSrc, engine string) []string {
+	// engineInSection 各段自身 engine 键的取值（段头含方括号；段重复时以首个取值为准）
+	engineInSection := map[string]string{}
+	section := ""
+	for _, raw := range strings.Split(cfgSrc, "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "[") {
+			// 段头可带行尾注释（[consumer] # 说明）
+			section = strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
+			continue
+		}
+		if section != "[consumer]" && section != "[producer]" {
+			continue
+		}
+		if _, seen := engineInSection[section]; seen {
+			continue
+		}
+		// 键值行可带行尾注释
+		kv := strings.SplitN(strings.SplitN(line, "#", 2)[0], "=", 2)
+		if len(kv) != 2 || strings.TrimSpace(kv[0]) != "engine" {
+			continue
+		}
+		engineInSection[section] = strings.Trim(strings.TrimSpace(kv[1]), `"'`)
+	}
+	var hits []string
+	for _, side := range []string{"[consumer]", "[producer]"} {
+		if engineInSection[side] == engine {
+			hits = append(hits, side+".engine")
+		}
+	}
+	return hits
 }
 
 // printManualTeardown 报告里的手工步骤：引导语一行，步骤逐条缩进列出。
@@ -454,7 +519,7 @@ func cutLines(src string, nums []int) string {
 
 // configFiles 引擎配置段所在的配置文件（相对仓根）——与追加配置段时的
 // 清单一致。
-var configFiles = []string{"storage/config/config.example.toml", "storage/config/config.toml"}
+var configFiles = []string{"storage/config/config.example.toml", DeployConfigRelPath}
 
 // configRemoval 一个配置文件里删掉的引擎配置段。
 type configRemoval struct {

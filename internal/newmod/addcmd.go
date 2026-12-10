@@ -21,7 +21,7 @@ type AddCmdOptions struct {
 	ModulesDir string // 目标 modules 目录；空串按 DefaultModulesDir
 }
 
-// AddCmd 给既有模块追加一个一次性命令（B6）：产 internal/core/<name_snake>.go
+// AddCmd 给既有模块追加一个一次性命令：产 internal/core/<name_snake>.go
 // 命令体函数（func Run<Pascal>(ctx context.Context, args map[string]string) error
 // 骨架——与 add-job 的 Run 签名差异在多 args 参数，-cmd.args 经 map 透传；自足
 // 仅 import context，文件已存在报错不覆盖）；Register 登记块
@@ -30,8 +30,8 @@ type AddCmdOptions struct {
 // 演示（slog.DebugContext 记 args 后调 core.Run<Pascal>）；模块文件已含
 // Name: "<name>" 登记则跳过插入（幂等——此时返回 skippedRegistration=true，
 // 命令层据此提示「新生成的 Run 函数未被接线，请核验既有登记」，对齐 AddJob
-// 先例）；imports 补齐 core/context/log/slog（闭包引用三包，复用 B3
-// patchModuleFile 机制）。全程 gofmt 校验。
+// 先例）；imports 补齐 core/context/log/slog（闭包引用三包，复用
+// patchModuleFile 补丁机制）。全程 gofmt 校验。
 func AddCmd(opts AddCmdOptions) (skippedRegistration bool, err error) {
 	if err := validateCmdName(opts.Name); err != nil {
 		return false, err
@@ -45,7 +45,7 @@ func AddCmd(opts AddCmdOptions) (skippedRegistration bool, err error) {
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
 		return false, fmt.Errorf("模块 %s 不存在于 %s（先 mooth new-module 创建）", opts.Module, root)
 	}
-	// V3 形态前置拒绝（Task 8 接线）：任何命令体文件/登记落盘之前拦截
+	// V3 形态前置拒绝：任何命令体文件/登记落盘之前拦截
 	if err := EnsureV4Module(root); err != nil {
 		return false, err
 	}

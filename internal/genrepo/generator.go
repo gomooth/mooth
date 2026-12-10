@@ -68,7 +68,7 @@ type TemplateData struct {
 	HasFilter       bool
 	HasCustomTypes  bool
 	Imports         []string
-	StdImports      []string // std 组（模板两组渲染，A1 分组口径；Imports 保留供 dao/cache 旧模板）
+	StdImports      []string // std 组（模板两组渲染的分组口径；Imports 保留供 dao/cache 旧模板）
 	ThirdImports    []string // 第三方组
 	Enums           []EnumData
 	TodoNotes       []string // 文件头提示：gorm 标签表达不了或需要使用者决定的事项，每项一行
@@ -296,7 +296,7 @@ func GenerateRepositoryMultiDB(config MultiDBGeneratorConfig) error {
 		}
 	}
 
-	// A3：迁移自动登记（幂等；锚缺失报错给插入行文本，migrate.go 缺失报错指路）
+	// 迁移自动登记（幂等；锚缺失报错给插入行文本，migrate.go 缺失报错指路）
 	entries := make([]migrationEntry, 0, len(tablesToGenerate))
 	for _, table := range tablesToGenerate {
 		entries = append(entries, migrationEntry{
@@ -430,7 +430,7 @@ func (g *Generator) prepareTemplateData(table schema.Table) TemplateData {
 	// 文件头提示：表达不了的约束、降级的唯一索引、默认值清单等
 	data.TodoNotes = todoNotes(table, data.Fields)
 
-	// std/第三方两组（A1：model/filter 模板分组渲染，goimports 口径）
+	// std/第三方两组（model/filter 模板分组渲染，goimports 口径）
 	data.StdImports, data.ThirdImports = splitImports(data.Imports)
 
 	return data
@@ -879,7 +879,7 @@ func (g *Generator) prepareFilterTemplateData(data TemplateData) TemplateData {
 	// 设置filter文件的导入包
 	filterData.Imports = filterImports
 
-	// std/第三方两组（A1：filter 模板分组渲染）
+	// std/第三方两组（filter 模板分组渲染）
 	filterData.StdImports, filterData.ThirdImports = splitImports(filterImports)
 
 	return filterData

@@ -82,7 +82,7 @@ type renderCtx struct {
 	HTTPFaces   []faceInfo
 }
 
-// Render 渲染整棵 modules/<name>/ 子树（M3；add-face 复用单面渲染，Row 2 裁决）。
+// Render 渲染整棵 modules/<name>/ 子树（add-face 复用单面渲染）。
 // 号段：EcodeStart=0 时自动扫描分配，显式指定时校验未被占用。
 func Render(opts Options) error {
 	dir := opts.ModulesDir
@@ -123,7 +123,7 @@ func Render(opts Options) error {
 		{tmpl: "lang.json.tmpl", rel: "langs/zh-CN.json", lang: "zh-CN"},
 		{tmpl: "lang.json.tmpl", rel: "langs/en-US.json", lang: "en-US"},
 	}
-	// 面增量（Row 2：单面渲染独立成 spec，add-face 复用）
+	// 面增量（单面渲染独立成 spec，add-face 复用）
 	for _, spec := range faceSpecs(ctx) {
 		files = append(files, spec)
 	}
@@ -145,12 +145,12 @@ type fileSpec struct {
 	face *faceInfo // 面模板（face_http/service）渲染时设置
 
 	// skipIfExists 目标文件已存在则跳过渲染（不覆盖）。
-	// topics.go 专用：消息词汇表可能已含手写常量（B3-B6 的追加式生成依赖此守卫）。
+	// topics.go 专用：消息词汇表可能已含手写常量（add-consumer 等追加式生成依赖此守卫）。
 	skipIfExists bool
 }
 
-// faceSpecs 按面生成渲染目标（Row 2：面渲染独立函数）。
-// consumer 面产出两文件（B2 新形态，对齐模板仓 A1）：consumer/<name>.go
+// faceSpecs 按面生成渲染目标（面渲染独立成函数）。
+// consumer 面产出两文件（对齐模板仓现行形态）：consumer/<name>.go
 // 引擎无关处理器 + internal/core/topics.go 消息词汇表（已存在则跳过，不覆盖手写常量）。
 func faceSpecs(ctx renderCtx) []fileSpec {
 	var specs []fileSpec

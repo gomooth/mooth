@@ -453,12 +453,12 @@ func writeEnableFixture(t *testing.T) string {
 // 一致（internal 包间不导出私有原语，测试自持一份），修改时两处同步。
 
 // goModRequireVersion 读 go.mod 里 pkg 的 require 版本：(版本, 是否依赖)。
-// 只有单行 require（「require <pkg> <版本>」）与 require 块（「require (」到
-// 收块的「)」之间）内的行（「\t<pkg> <版本> // indirect」）算依赖行，行尾注释
-// 不计；模块路径按整段比较，同前缀的其他模块不算。replace / exclude / retract
-// 等其它指令的块内行一律不算：块内 replace 行（「\t<pkg> => ../路径」）与
-// exclude 行（「\t<pkg> <版本>」）的首字段同样是模块路径，只按首字段匹配会把
-// 它们误认成依赖行。
+// 只有单行 require（「require <pkg> <版本>」）与 require 块（「require (」或
+// 括号粘连的「require(」开块，到收块的「)」之间）内的行（「\t<pkg> <版本> //
+// indirect」）算依赖行，行尾注释不计；模块路径按整段比较，同前缀的其他模块
+// 不算。replace / exclude / retract 等其它指令的块内行一律不算：块内 replace
+// 行（「\t<pkg> => ../路径」）与 exclude 行（「\t<pkg> <版本>」）的首字段同样
+// 是模块路径，只按首字段匹配会把它们误认成依赖行。
 func goModRequireVersion(goModSrc, pkg string) (string, bool) {
 	// 所在块的指令名（require / replace / exclude …），空串表示不在块内
 	block := ""
@@ -482,11 +482,41 @@ func goModRequireVersion(goModSrc, pkg string) (string, bool) {
 		switch {
 		case len(fields) == 2 && fields[1] == "(": // 「<指令> (」开块
 			block = fields[0]
+		case len(fields) == 1 && strings.HasSuffix(fields[0], "("): // 「<指令>(」括号粘连开块
+			if name := strings.TrimSuffix(fields[0], "("); name != "" {
+				block = name
+			}
 		case fields[0] == "require" && len(fields) >= 3 && fields[1] == pkg:
 			return fields[2], true
 		}
 	}
 	return "", false
+}
+
+// TestGoModRequireVersionGluedBlockOpen 开块括号与指令名粘连（「require(」）
+// 时块照常识别：块内行读出版本；replace( / exclude( 粘连开块的块内行不误认
+// 成依赖行。用例与 preflight 的 TestEnginePinDeltas 同步（函数本体两处逐字
+// 一致，测试也成对维护）。
+func TestGoModRequireVersionGluedBlockOpen(t *testing.T) {
+	pkg := Drivers["kafka"].Pkg
+	cases := []struct {
+		name     string
+		goModSrc string
+		want     string
+		ok       bool
+	}{
+		{"require( 粘连开块", "require(\n\t" + pkg + " v1.2.3 // indirect\n)\n", "v1.2.3", true},
+		{"replace( 粘连开块", "replace(\n\t" + pkg + " => ../mq-kafka\n)\n", "", false},
+		{"exclude( 粘连开块", "exclude(\n\t" + pkg + " v1.2.3\n)\n", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			version, ok := goModRequireVersion(c.goModSrc, pkg)
+			if version != c.want || ok != c.ok {
+				t.Errorf("goModRequireVersion = (%q, %v)，期望 (%q, %v)\ngo.mod:\n%s", version, ok, c.want, c.ok, c.goModSrc)
+			}
+		})
+	}
 }
 
 // driverEngines 钉版表的引擎名，按名升序（遍历顺序稳定）。

@@ -1,6 +1,5 @@
-// Package newmod 实现 mooth new-module / add-face 子命令的参数校验与模块树渲染
-// （实施计划 Task M2-M5）。生成的模块结构与 quick-server-template 的
-// modules/ 目录解剖一致。
+// Package newmod 实现 mooth new-module / add-face 子命令的参数校验与模块树
+// 渲染。生成的模块结构与 quick-server-template 的 modules/ 目录解剖一致。
 package newmod
 
 import (
@@ -41,7 +40,7 @@ const DefaultModulesDir = "modules"
 // ：mooth 与模板同版本配套，漂移由「生成物必须过守护测试」兜底）。
 const TemplateLayoutVersion = "TEMPLATE_LAYOUT_V6"
 
-// Options new-module 命令参数（M2：仅参数层，渲染由 M3 的 Render 消费）。
+// Options new-module 命令参数（仅参数层，渲染由 Render 消费）。
 type Options struct {
 	// Name 模块名：小写字母数字、字母开头、非保留包名（成为包名与目录名）。
 	Name string

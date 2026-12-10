@@ -23,7 +23,7 @@ func TestBuildVerify(t *testing.T) {
 		t.Fatal("broken fixture 应编译红，实际 nil")
 	}
 	msg := err.Error()
-	for _, want := range []string{"产物已生成但未过编译", "go build", "mooth doctor"} {
+	for _, want := range []string{"产物已生成但未过编译", "go build", "mooth doctor", "go vet ./..."} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("报错应含 %q，实际: %s", want, msg)
 		}
@@ -50,7 +50,7 @@ func TestBuildVerifyHermetic(t *testing.T) {
 		t.Fatalf("mini 应编译绿: %v", err)
 	}
 	if _, err := os.Stat(bin); err == nil {
-		t.Error("BuildVerify 在受检目录留下了编译产物（应 hermetic -o 临时目录）")
+		t.Error("BuildVerify 在受检目录留下了编译产物（本次构建新产生的可执行文件应被清掉）")
 	}
 	// 目录文件集恒定：恰为 fixture 源文件（无新增产物）
 	entries, _ := os.ReadDir(dir)

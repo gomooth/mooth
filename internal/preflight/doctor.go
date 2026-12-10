@@ -81,7 +81,7 @@ func RunDoctor(repoRoot string) Report {
 	// ① 模板仓识别：engines.go 存在 + go.mod module 名（engineenable 判据沿用）
 	enginesPath := filepath.Join(repoRoot, engineenable.EnginesRelPath)
 	_, statErr := os.Stat(enginesPath)
-	if statErr != nil || readGoModModule(filepath.Join(repoRoot, "go.mod")) != qstModule {
+	if statErr != nil || modulePath(filepath.Join(repoRoot, "go.mod")) != qstModule {
 		rep.add("repo", StatusFail, "非模板仓根（找不到 internal/server/queuer/engines.go 或 go.mod module 名非 "+qstModule+"）——doctor 须在 quick-server-template 根目录执行")
 		for _, n := range []string{"layout", "config", "engines", "build"} {
 			rep.add(n, StatusSkip, "依赖模板仓识别")
@@ -116,7 +116,7 @@ func RunDoctor(repoRoot string) Report {
 		st, detail := configCheck(string(cfgSrc))
 		rep.add("config", st, detail)
 	}
-	st, detail := enginesCheck(string(cfgSrc), string(enginesSrc), string(goModSrc))
+	st, detail := enginesCheck(string(cfgSrc), cfgErr, string(enginesSrc), string(goModSrc))
 	rep.add("engines", st, detail)
 
 	// ⑤ 编译（复用乙原语，真跑）
@@ -150,31 +150,66 @@ func configCheck(cfg string) (Status, string) {
 // enginesCheck 引擎接线一致性，结论由三部分组成，项级状态取其中最严重的
 // 一个（各部分结论按序写进 detail；JSON 消费者看整体状态足够决策）：
 //
-//   - 有配置时的接线核对（configuredEngineWiring）。
-//   - 配置缺失时只核对依赖行（registeredEngineDeps），不跳过：引擎值无从
-//     查起按 warn 计，但 engines.go 已注册引擎的 go.mod 依赖行不依赖配置，
-//     跳过会让编译即红的缺口在补上配置之前无人发现。
+//   - 有配置时的接线核对（configuredEngineWiring）+ 配置未引用引擎的依赖行
+//     核对（registeredEngineDeps）。
+//   - 配置缺失 / 读取失败 / 存在但为空时只核对依赖行（registeredEngineDeps），
+//     不跳过：引擎值无从查起按 warn 计，但 engines.go 已注册引擎的 go.mod
+//     依赖行不依赖配置，跳过会让编译即红的缺口在补上配置之前无人发现。
+//     文案按 cfgErr 区分成「文件不存在 / 读取失败 / 存在但无引擎段」。
 //   - 驱动钉版（两种情况都查，enginePinDeltas）：go.mod 里的引擎驱动版本与
 //     mooth 钉版不一致时提示。只告警不判失败——已接线的驱动照常可用，差异
 //     只说明它与同一版本 mooth 下次连带启用会写入的版本不同。
-func enginesCheck(cfg, enginesSrc, goModSrc string) (Status, string) {
+func enginesCheck(cfg string, cfgErr error, enginesSrc, goModSrc string) (Status, string) {
 	var (
 		parts  []string
 		status Status
 	)
-	if cfg == "" {
-		depStatus, depParts := registeredEngineDeps(enginesSrc, goModSrc)
+	switch {
+	case cfgErr != nil && os.IsNotExist(cfgErr):
+		depStatus, depParts := registeredEngineDeps(enginesSrc, goModSrc, nil)
 		status = atLeastWarn(depStatus) // 配置缺失至少告警；缺依赖的失败保持
-		parts = append(parts, "配置缺失，仅检查依赖行")
+		parts = append(parts, "配置文件不存在，仅检查依赖行")
 		parts = append(parts, depParts...)
-	} else {
+	case cfgErr != nil:
+		depStatus, depParts := registeredEngineDeps(enginesSrc, goModSrc, nil)
+		status = atLeastWarn(depStatus)
+		parts = append(parts, "读取 config.toml 失败（"+cfgErr.Error()+"），仅检查依赖行")
+		parts = append(parts, depParts...)
+	case cfg == "":
+		depStatus, depParts := registeredEngineDeps(enginesSrc, goModSrc, nil)
+		status = atLeastWarn(depStatus)
+		parts = append(parts, "配置存在但无引擎段（文件为空），仅检查依赖行")
+		parts = append(parts, depParts...)
+	default:
 		status, parts = configuredEngineWiring(cfg, enginesSrc, goModSrc)
+		// 配置未引用的已注册引擎不在接线核对范围内，依赖行照常核对：注册了
+		// 没依赖编译即红。只报缺口（齐备的结论接线部分已给）；配置已引用的
+		// 引擎接线核对已覆盖，跳过以免同缺口报两遍。
+		if depStatus, depParts := registeredEngineDeps(enginesSrc, goModSrc, configReferencedEngines(cfg)); depStatus == StatusFail {
+			status = StatusFail
+			parts = append(parts, depParts...)
+		}
 	}
 	if deltas := enginePinDeltas(goModSrc); len(deltas) > 0 {
 		status = atLeastWarn(status)
 		parts = append(parts, "引擎驱动版本与 mooth 钉版不一致（提示不报错，升级驱动时按 mooth 钉版对齐）: "+strings.Join(deltas, "、"))
 	}
 	return status, strings.Join(parts, "；")
+}
+
+// configReferencedEngines 配置里引用的非 redis 引擎名（消费与生产两侧，小写
+// 归一后）：这些引擎的 go.mod 依赖行由接线核对（engineWiringGaps）覆盖，
+// registeredEngineDeps 跳过它们，同一缺口不报两遍。
+func configReferencedEngines(cfg string) map[string]bool {
+	consumer, _ := readEngineValue(cfg, "consumer")
+	producer, _ := readEngineValue(cfg, "producer")
+	exclude := map[string]bool{}
+	for _, engine := range []string{strings.ToLower(consumer), strings.ToLower(producer)} {
+		if engine != "" && engine != "redis" {
+			exclude[engine] = true
+		}
+	}
+	return exclude
 }
 
 // atLeastWarn 状态为 ok 时升为 warn；warn 与 fail 原样返回（只升不降）。
@@ -247,13 +282,17 @@ func redisWord(engine string) string {
 	return engine
 }
 
-// registeredEngineDeps 配置缺失时的依赖行核对：engines.go 有注册行（消费或
+// registeredEngineDeps 已注册引擎的依赖行核对：engines.go 有注册行（消费或
 // 生产任一）的引擎，go.mod 须有对应的驱动依赖——注册了却没有依赖，编译即
-// 红，判失败并点名；没有缺口时给出核对结论。缺省引擎 redis 不在核对范围
-// （模板恒已接线，不在钉版表内）。
-func registeredEngineDeps(enginesSrc, goModSrc string) (Status, []string) {
+// 红，判失败并点名；没有缺口时给出核对结论。exclude 里的引擎跳过（配置已
+// 引用、接线核对已覆盖的引擎，避免同缺口报两遍）。缺省引擎 redis 不在核对
+// 范围（模板恒已接线，不在钉版表内）。
+func registeredEngineDeps(enginesSrc, goModSrc string, exclude map[string]bool) (Status, []string) {
 	var wired, missing []string
 	for _, engine := range driverEngines() {
+		if exclude[engine] {
+			continue
+		}
 		if !engineRegistered(enginesSrc, engine) {
 			continue
 		}
@@ -307,12 +346,12 @@ func driverEngines() []string {
 }
 
 // goModRequireVersion 读 go.mod 里 pkg 的 require 版本：(版本, 是否依赖)。
-// 只有单行 require（「require <pkg> <版本>」）与 require 块（「require (」到
-// 收块的「)」之间）内的行（「\t<pkg> <版本> // indirect」）算依赖行，行尾注释
-// 不计；模块路径按整段比较，同前缀的其他模块不算。replace / exclude / retract
-// 等其它指令的块内行一律不算：块内 replace 行（「\t<pkg> => ../路径」）与
-// exclude 行（「\t<pkg> <版本>」）的首字段同样是模块路径，只按首字段匹配会把
-// 它们误认成依赖行。
+// 只有单行 require（「require <pkg> <版本>」）与 require 块（「require (」或
+// 括号粘连的「require(」开块，到收块的「)」之间）内的行（「\t<pkg> <版本> //
+// indirect」）算依赖行，行尾注释不计；模块路径按整段比较，同前缀的其他模块
+// 不算。replace / exclude / retract 等其它指令的块内行一律不算：块内 replace
+// 行（「\t<pkg> => ../路径」）与 exclude 行（「\t<pkg> <版本>」）的首字段同样
+// 是模块路径，只按首字段匹配会把它们误认成依赖行。
 func goModRequireVersion(goModSrc, pkg string) (string, bool) {
 	// 所在块的指令名（require / replace / exclude …），空串表示不在块内
 	block := ""
@@ -336,6 +375,10 @@ func goModRequireVersion(goModSrc, pkg string) (string, bool) {
 		switch {
 		case len(fields) == 2 && fields[1] == "(": // 「<指令> (」开块
 			block = fields[0]
+		case len(fields) == 1 && strings.HasSuffix(fields[0], "("): // 「<指令>(」括号粘连开块
+			if name := strings.TrimSuffix(fields[0], "("); name != "" {
+				block = name
+			}
 		case fields[0] == "require" && len(fields) >= 3 && fields[1] == pkg:
 			return fields[2], true
 		}
@@ -374,19 +417,4 @@ func containsLineMark(src, mark string) bool {
 		}
 	}
 	return false
-}
-
-// readGoModModule 读 go.mod 的 module 行值（无 module 行返回空串）。
-func readGoModModule(path string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "module ") {
-			return strings.TrimSpace(strings.TrimPrefix(trimmed, "module "))
-		}
-	}
-	return ""
 }

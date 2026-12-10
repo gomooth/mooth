@@ -22,14 +22,14 @@ type AddJobOptions struct {
 	ModulesDir string // 目标 modules 目录；空串按 DefaultModulesDir
 }
 
-// AddJob 给既有模块追加一个定时任务（B5）：产 internal/core/<name_snake>.go
+// AddJob 给既有模块追加一个定时任务：产 internal/core/<name_snake>.go
 // 任务函数（func Run<Pascal>(ctx context.Context) error 骨架，自足仅 import
 // context，措辞对齐 module.go.tmpl 的 job 演示 core.RunX 委托风格；文件已存在
 // 报错不覆盖）；Register 登记块（registry.RegisterJob{Name, Spec, Run:
 // core.Run<Pascal>}）插任务分 kind 锚前（insertBeforeAnchor 回退链），模块文件
 // 已含 Name: "<name>" 登记则跳过插入（幂等——此时返回 skippedRegistration=true，
 // 命令层据此提示「新生成的 Run 函数未被接线，请核验既有登记」）；imports 只补
-// core（登记块唯一引用，复用 B3 patchModuleFile 机制）。全程 gofmt 校验。
+// core（登记块唯一引用，复用 patchModuleFile 补丁机制）。全程 gofmt 校验。
 func AddJob(opts AddJobOptions) (skippedRegistration bool, err error) {
 	if err := validateJobName(opts.Name); err != nil {
 		return false, err
@@ -46,7 +46,7 @@ func AddJob(opts AddJobOptions) (skippedRegistration bool, err error) {
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
 		return false, fmt.Errorf("模块 %s 不存在于 %s（先 mooth new-module 创建）", opts.Module, root)
 	}
-	// V3 形态前置拒绝（Task 8 接线）：任何任务文件/登记落盘之前拦截
+	// V3 形态前置拒绝：任何任务文件/登记落盘之前拦截
 	if err := EnsureV4Module(root); err != nil {
 		return false, err
 	}

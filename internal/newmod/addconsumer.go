@@ -16,7 +16,7 @@ type AddConsumerOptions struct {
 	ModulesDir string // 目标 modules 目录；空串按 DefaultModulesDir
 }
 
-// AddConsumer 给既有模块追加一个消费者（topic 级，B3）：产 consumer/<snake>.go
+// AddConsumer 给既有模块追加一个消费者（topic 级）：产 consumer/<snake>.go
 // 引擎无关处理器（consumer_topic.go.tmpl，已存在报错不覆盖）；词汇表 topics.go
 // 不存在时新建（只含本 topic 的常量），已存在则把本 topic 的常量锚前追加
 // （幂等）；Register 登记块
@@ -42,7 +42,7 @@ func AddConsumer(opts AddConsumerOptions) error {
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
 		return fmt.Errorf("模块 %s 不存在于 %s（先 mooth new-module 创建）", opts.Module, root)
 	}
-	// V3 形态前置拒绝（Task 8 接线）：任何处理器/常量/登记落盘之前拦截
+	// V3 形态前置拒绝：任何处理器/常量/登记落盘之前拦截
 	if err := EnsureV4Module(root); err != nil {
 		return err
 	}

@@ -16,7 +16,7 @@ import (
 // 在此组合」——新域调用插在锚注释块之后，先例见 docs/gen-api.md 挂载示例）。
 const faceShellAnchor = "// NOTE: 域 Register 在此组合"
 
-// mountDomain A2：gen-api 域产物落盘后自动挂载面壳——import 追加与 Register
+// mountDomain gen-api 域产物落盘后自动挂载面壳——import 追加与 Register
 // 调用插入，改写后经 imports.Process 规范化（goimports 口径，与 make fmt/CI gate
 // 同构）。幂等：已挂载跳过（覆盖场景重跑安全）；锚缺失 / 同包名冲突报错指路，
 // 绝不猜——与 ecode 号段分配同一哲学。
@@ -101,7 +101,7 @@ func mountDomain(projectRoot, module, faceDir, domain string, public bool) error
 	mounted = removeGroupPlaceholder(mounted, target)
 
 	// goimports 规范化：合并 import decl、分组排序——改写的是用户可能手改过的
-	// 既有文件，形态无法靠模板保证，goimports 是该场景唯一正则（A2 范围）
+	// 既有文件，形态无法靠模板保证，goimports 是该场景唯一正则
 	processed, err := importfmt.Process(shellPath, []byte(mounted))
 	if err != nil {
 		return fmt.Errorf("面壳 %s 改写后规范化失败（校验拒写，未落盘）: %w", shellPath, err)

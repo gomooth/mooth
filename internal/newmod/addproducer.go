@@ -10,7 +10,7 @@ import (
 )
 
 // anchorProducer producer.go 的发送函数追加锚（producer.go.tmpl 生成；新发送
-// 函数插在锚行之前，GC 逐字）。锚点几何为跨仓契约（A1 已定）：锚在 imports 块
+// 函数插在锚行之前，GC 逐字）。锚点几何为跨仓契约：锚在 imports 块
 // 之后、函数之前——qst example 的 producer.go 同布局，生成物经锚前插入自然
 // 向下积累（锚恒为已生成函数区的末行）。
 const anchorProducer = "// NOTE: 新发送函数加在此处之前"
@@ -19,18 +19,18 @@ const anchorProducer = "// NOTE: 新发送函数加在此处之前"
 type AddProducerOptions struct {
 	Module     string // 目标模块名（须已存在）
 	Topic      string // 生产 topic：charset [a-z0-9._-]（如 demo.events）
-	Engine     string // 引擎：redis（缺省）/kafka/httpsqs/rabbitmq——仅校验合法性，引擎连带启用 B7 接管
+	Engine     string // 引擎：redis（缺省）/kafka/httpsqs/rabbitmq——仅校验合法性，未接线时由命令层连带启用接线
 	ModulesDir string // 目标 modules 目录；空串按 DefaultModulesDir
 }
 
-// AddProducer 给既有模块追加一个生产者发送函数（topic 级，B4）：产 internal/core/producer.go
+// AddProducer 给既有模块追加一个生产者发送函数（topic 级）：产 internal/core/producer.go
 // 薄发送函数（producer.go.tmpl 建骨架含 producer 锚，已存在跳过建；func Publish<Pascal>
 // 锚前追加，已存在跳过——幂等）；词汇表 topics.go 不存在时新建（只含本 topic 的常量），
 // 已存在则把本 topic 的常量锚前追加（幂等复用）。**不改 Register**——生产端无登记，引擎选择归
-// [producer] 配置（生成物引擎无关）。engine 仅归一校验（redis 缺省），不做引擎连带
-// 启用（B7 接管）。全程 gofmt 校验。
+// [producer] 配置（生成物引擎无关）。engine 仅归一校验（redis 缺省），不做
+// 引擎连带启用（未接线时由命令层连带启用接线）。全程 gofmt 校验。
 func AddProducer(opts AddProducerOptions) error {
-	// engine 仅校验（生成物引擎无关——mqhelper 经 [producer] 配置决定；连带启用 B7 接管）
+	// engine 仅校验（生成物引擎无关——mqhelper 经 [producer] 配置决定；未接线时由命令层连带启用接线）
 	if _, err := ResolveEngine(opts.Engine); err != nil {
 		return err
 	}
@@ -46,7 +46,7 @@ func AddProducer(opts AddProducerOptions) error {
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
 		return fmt.Errorf("模块 %s 不存在于 %s（先 mooth new-module 创建）", opts.Module, root)
 	}
-	// V3 形态前置拒绝（Task 8 接线）：任何词汇表/发送函数落盘之前拦截
+	// V3 形态前置拒绝：任何词汇表/发送函数落盘之前拦截
 	if err := EnsureV4Module(root); err != nil {
 		return err
 	}

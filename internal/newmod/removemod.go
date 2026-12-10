@@ -214,6 +214,8 @@ func otherOwners(modules []string, module string) []string {
 // describeEnginePlan 预演的引擎接线清单：模块登记过的引擎逐个写明退役后的
 // 处置（按 engines.go 的现状：带标记的注册块拆得掉，不带标记的拆不掉，定位
 // 不到注册块的接线异常），另列已接线但没有归属记录、不会自动拆除的引擎。
+// 退役后不再在注册表里的引擎，部署配置仍选中它时列出取值核对项——接线拆除
+// 后下次启动会因引擎未注册而失败。
 func describeEnginePlan(out io.Writer, rootDir, module string, owned []string, owners engineenable.Owners, unowned []string) {
 	if len(owned) == 0 && len(unowned) == 0 {
 		fmt.Fprintf(out, "🔗 引擎接线: 模块 %s 未登记引擎归属，接线不受影响\n", module)
@@ -225,7 +227,11 @@ func describeEnginePlan(out io.Writer, rootDir, module string, owned []string, o
 			fmt.Fprintf(out, "  - %s: 仍被模块 %s 使用，接线保留\n", engine, strings.Join(others, "、"))
 			continue
 		}
-		fmt.Fprintf(out, "  - %s: %s\n", engine, describeTeardown(rootDir, engine))
+		desc, unwired := describeTeardown(rootDir, engine)
+		fmt.Fprintf(out, "  - %s: %s\n", engine, desc)
+		if unwired {
+			warnDeployedSelection(out, rootDir, engine)
+		}
 	}
 	for _, engine := range unowned {
 		fmt.Fprintf(out, "  - %s: 已接线但没有归属记录（手工接线或旧版 mooth 留下），不会自动拆除\n", engine)
@@ -233,21 +239,40 @@ func describeEnginePlan(out io.Writer, rootDir, module string, owned []string, o
 }
 
 // describeTeardown 退役模块是引擎最后一个使用方时，接线实际会怎么处置
-// （预演清单的一行）。拆除前校验通不过的引擎如实写成接线异常——实际执行
-// 会在删除模块之前报错，不会走到拆除。
-func describeTeardown(rootDir, engine string) string {
+// （预演清单的一行）。第二个返回值：拆除后引擎是否不在注册表里——部署配置
+// 仍选中它的引擎，预演据此列出取值核对项。拆除前校验通不过的引擎如实写成
+// 接线异常——实际执行会在删除模块之前报错，不会走到拆除。
+func describeTeardown(rootDir, engine string) (desc string, unwired bool) {
 	marked, unmarked, err := engineTeardownState(rootDir, engine)
 	switch {
 	case err != nil:
-		return fmt.Sprintf("接线异常，实际执行会在删除前报错（%v）", err)
+		return fmt.Sprintf("接线异常，实际执行会在删除前报错（%v）", err), false
 	case marked > 0:
+		// 部分注册块不带标记（unmarked > 0）时引擎没有彻底离线，注册表里仍有它
 		return fmt.Sprintf("模块退役后没有模块使用它，将拆除接线（%s 的注册块与 import 行、两份配置文件的引擎段、go mod tidy）",
-			engineenable.EnginesRelPath)
+			engineenable.EnginesRelPath), unmarked == 0
 	case unmarked > 0:
-		return "注册块不带 mooth 标记（手工接线或旧版 mooth 留下），不会自动拆除"
+		return "注册块不带 mooth 标记（手工接线或旧版 mooth 留下），不会自动拆除", false
 	default:
-		return "接线已不在（engines.go 没有它的注册块），只清理遗留的配置段与驱动依赖"
+		return "接线已不在（engines.go 没有它的注册块），只清理遗留的配置段与驱动依赖", true
 	}
+}
+
+// warnDeployedSelection 预演对退役后不再在注册表里的引擎核对部署配置：
+// storage/config/config.toml 的取值仍选中它时列入清单（接线拆除后下次启动
+// 会因引擎未注册而失败）。只提示不改，与拆除侧同一口径；部署配置不存在或
+// 读不了时跳过。
+func warnDeployedSelection(out io.Writer, rootDir, engine string) {
+	data, err := os.ReadFile(filepath.Join(rootDir, filepath.FromSlash(engineenable.DeployConfigRelPath)))
+	if err != nil {
+		return
+	}
+	hits := engineenable.DeployedEngineSelections(string(data), engine)
+	if len(hits) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "    ⚠️  部署配置 %s 的 %s 仍选中该引擎，接线拆除后下次启动会因引擎未注册而失败；请改回已接线的引擎或删掉该取值\n",
+		engineenable.DeployConfigRelPath, strings.Join(hits, "、"))
 }
 
 // checkEngineTeardown 拆除引擎接线之前的定位校验，在删除模块之前执行：退役后

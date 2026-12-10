@@ -10,14 +10,14 @@ import (
 	"github.com/gomooth/mooth/internal/importfmt"
 )
 
-// migrationEntry 迁移登记项（A3：gen-repo 表循环收集，循环后统一登记进
+// migrationEntry 迁移登记项（gen-repo 表循环收集，循环后统一登记进
 // modules/<m>/migrate.go 的 tables map——表注释来自 DDL COMMENT）。
 type migrationEntry struct {
 	StructName   string
 	TableComment string
 }
 
-// registerMigrations A3：gen-repo 五件套落盘后自动登记迁移——model import 解注释
+// registerMigrations gen-repo 五件套落盘后自动登记迁移——model import 解注释
 // （首个表）+ tables 锚前批量追加模型行。幂等：同 StructName 跳过（--overwrite
 // 二跑安全）；锚缺失报错给出应插入的行文本（复制即用），绝不猜；migrate.go 缺失
 // （非 new-module 产物）报错指路。路径相对项目根（与 GenerateRepositoryMultiDB

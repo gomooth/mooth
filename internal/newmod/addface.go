@@ -11,7 +11,7 @@ import (
 )
 
 // 分 kind 登记锚点（module.go.tmpl 生成；对应 kind 的新登记插在锚行之前，GC 逐字）。
-// B3-B6 的增量插入（add-consumer/add-job/add-cmd 等）共用这套锚与 insertBeforeAnchor。
+// add-consumer/add-job/add-cmd 等增量插入共用这套锚与 insertBeforeAnchor。
 const (
 	anchorFace     = "// NOTE: 新面登记加在此处之前"
 	anchorJob      = "// NOTE: 新任务登记加在此处之前"
@@ -29,7 +29,7 @@ type AddFaceOptions struct {
 	ModulesDir string // 目标 modules 目录；空串按 DefaultModulesDir
 }
 
-// AddFace 给既有模块补面（M5）：渲染该面的文件（面壳 + 能力包，复用 M3 面渲染），
+// AddFace 给既有模块补面：渲染该面的文件（面壳 + 能力包，复用 Render 的单面渲染），
 // 在模块装配文件（module.go，旧形态 <name>.go）的 Register 内按分 kind NOTE 锚点追加登记（回退链兼容旧单锚，
 // 既有手改内容不重排），同步重生成模块清单。模块不存在 / 面已存在 / 非法面名 → error。
 func AddFace(opts AddFaceOptions) error {
@@ -45,7 +45,7 @@ func AddFace(opts AddFaceOptions) error {
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
 		return fmt.Errorf("模块 %s 不存在于 %s（先 mooth new-module 创建）", opts.Module, root)
 	}
-	// V3 形态前置拒绝（Task 8 接线）：任何面文件渲染/登记补丁之前拦截
+	// V3 形态前置拒绝：任何面文件渲染/登记补丁之前拦截
 	if err := EnsureV4Module(root); err != nil {
 		return err
 	}
@@ -59,7 +59,7 @@ func AddFace(opts AddFaceOptions) error {
 		}
 	}
 
-	// 1. 渲染面文件（复用 M3 面渲染：faceSpecs 只含新面）
+	// 1. 渲染面文件（复用 Render 的面渲染：faceSpecs 只含新面）
 	ctx := renderCtx{
 		Name:        opts.Module,
 		Title:       toTitle(opts.Module),
@@ -76,7 +76,7 @@ func AddFace(opts AddFaceOptions) error {
 		}
 	}
 
-	// 1.5 topics 词汇表回接（B3）：consumer 面的 topics.go 已存在（手写/前序追加）但缺
+	// 1.5 topics 词汇表回接：consumer 面的 topics.go 已存在（手写/前序追加）但缺
 	// 模块演示常量 Topic<Title> 时，经 AppendTopicConst 锚前追加——闭合「已存在缺常量
 	// → 登记红引用」的边界路径（不覆盖语义不变：手写内容原样保留；常量已在则跳过）。
 	if opts.Face == FaceConsumer {
@@ -128,7 +128,7 @@ func faceDirName(face Face) string {
 
 // patchModuleRegister 在模块装配文件（moduleFile 定位）追加面登记：import 块尾插 import、
 // 分 kind 锚行前插登记块（回退链见 insertBeforeAnchor）。
-// 改写后经 gofmt 校验（语法破坏即报错，不落盘）。B3 起通用补丁引擎沉淀于
+// 改写后经 gofmt 校验（语法破坏即报错，不落盘）。通用补丁引擎沉淀于
 // patchModuleFile（addfeature.go，与 add-consumer 等增量命令共用）。
 func patchModuleRegister(root string, ctx renderCtx, face Face) error {
 	mf, err := moduleFile(root, ctx.Name)
@@ -238,7 +238,7 @@ func blockRegisterMark(face Face, ctx renderCtx) string {
 }
 
 // hasImportLine 行级 import 判断：非注释、trim 后恰为带引号的 import 路径
-// （I1：全文子串会被注释里的路径误命中，导致真实 import 追加被跳过）。
+// （全文子串会被注释里的路径误命中，导致真实 import 追加被跳过）。
 func hasImportLine(src, imp string) bool {
 	for _, line := range strings.Split(src, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -284,7 +284,7 @@ func appendImport(src, imp string) (string, error) {
 // add* 入口经 EnsureV4Module 前置拒绝 V3，回退链不与其共存（旧字面匹配已删）。
 var registerMethodAnchorRe = regexp.MustCompile(`(?m)^func \(\w+ \*?module\) Register\(\) \{`)
 
-// insertBeforeAnchor 在登记锚行前插入块（B2 起分 kind 锚）。回退链：
+// insertBeforeAnchor 在登记锚行前插入块（分 kind 锚）。回退链：
 // 首命中的 kind 锚行前 → 旧单锚行前 → V4 Register 方法（module 接收者）声明行后；
 // 都无则报错。锚查找与插入几何经 internal/anchor 共享原语（engineenable 同源，
 // 防语义分叉）。
