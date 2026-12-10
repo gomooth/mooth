@@ -238,14 +238,14 @@ func prevalidateAdd(module, topic, engine, kafkaGroup string) error {
 // 据此拆除无人使用的接线。已接线（别的模块连带启用过，或手工接线）只补登记，
 // 不重复接线。
 // engines.go 读不到（非模板仓根）时 redis 照常放行（前置短路）、非 redis 报错引导
-// 回 qst 仓根执行。引擎先行、模块文件后写：此处失败即中止，模块侧未动。
+// 回模板仓根执行。引擎先行、模块文件后写：此处失败即中止，模块侧未动。
 func ensureEngineEnabled(engine, module string) error {
 	if engine == "" || engine == "redis" {
 		return nil // redis 为缺省引擎，模板已接线
 	}
 	src, err := os.ReadFile(engineenable.EnginesRelPath)
 	if err != nil {
-		return fmt.Errorf("当前目录读不到 %s（非模板仓根）: %w\n非 redis 引擎的连带启用须在 qst 仓根目录执行（mooth 不跨目录改模板仓）",
+		return fmt.Errorf("当前目录读不到 %s（非模板仓根）: %w\n非 redis 引擎的连带启用须在模板仓根目录执行（mooth 不跨目录改模板仓）",
 			engineenable.EnginesRelPath, err)
 	}
 	if engineenable.IsEnabled(string(src), engine) {

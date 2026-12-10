@@ -166,9 +166,7 @@ func init() {
 
 // extractRefBlock 从参照文本按行提取注册块：自含 mark 的非注释行起，至其后首个
 // 空行或 init 收尾 `}` 行（不含）——块与块以空行分隔，但各 init 末块直接接 `}`
-// （无锚形态：rabbitmq 为两 init 末块）。提取即块全文，逐字对照用（行级判断的
-// 既有先例：
-// 行级判断，注释行不误命中）。
+// （无锚形态：rabbitmq 为两 init 末块）。提取即块全文，逐字对照用。
 func extractRefBlock(t *testing.T, src, mark string) string {
 	t.Helper()
 	var (
