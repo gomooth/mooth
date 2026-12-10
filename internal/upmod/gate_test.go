@@ -400,3 +400,16 @@ func TestParseGormKeywordsFollowsGorm(t *testing.T) {
 		t.Fatalf("值里的 \\; 应转义不切开: %v %v", kws, ok)
 	}
 }
+
+// TestGormKeyIndexSkipsQuotedValues 其他键引号值内部的「gorm:」文字不算 gorm 键
+// （如 json:"see gorm:docs"）：该字段此前解析不出 gorm 段、任何差异走不可解析
+// 兜底报破坏（保守方向）——现在正确取到真 gorm 键。
+func TestGormKeyIndexSkipsQuotedValues(t *testing.T) {
+	val, ok := gormTagValue(`json:"see gorm:docs" gorm:"column:code;not null"`)
+	if !ok || val != "column:code;not null" {
+		t.Fatalf("gorm 段应越过引号值内的 gorm: 文字取到真键, 实得 (%q, %v)", val, ok)
+	}
+	if val, ok := gormTagValue(`json:"gorm:like"`); !ok || val != "" {
+		t.Fatalf("无 gorm 键的标签应返回无 gorm 段, 实得 (%q, %v)", val, ok)
+	}
+}

@@ -351,6 +351,9 @@ func TestE2EUpgradeBreakingGateLegacyBaseline(t *testing.T) {
 	if !strings.Contains(out.String(), "非破坏性变更") || !strings.Contains(out.String(), "Remark") {
 		t.Errorf("报告应含非破坏性变更段（Thing.Remark 新增）:\n%s", out.String())
 	}
+	if !strings.Contains(out.String(), "装时快照已按新格式写回") {
+		t.Errorf("旧格式基线升级应提示快照已写回:\n%s", out.String())
+	}
 	raw, err := os.ReadFile(filepath.Join(moduleRoot, addmod.BaselineFile))
 	if err != nil {
 		t.Fatal(err)
@@ -810,4 +813,70 @@ func TestE2EUpgradeSiblingUntouched(t *testing.T) {
 	if out, err := exec.Command("go", "build", "./...").CombinedOutput(); err != nil {
 		t.Fatalf("升级后编译失败: %v\n%s", err, out)
 	}
+}
+
+// TestE2EUpgradeMergeMixedDirtyShapes --merge 对两类混合形态的处理：已提交
+// 修改与未提交修改并存、暂存区已有内容——判脏看工作树实况、合并照常进行，
+// 在途改动不被冲掉、升级产物与使用者的暂存区互不相扰。
+func TestE2EUpgradeMergeMixedDirtyShapes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short 模式跳过 E2E")
+	}
+
+	t.Run("已提交与未提交修改并存", func(t *testing.T) {
+		app, market, cache := e2eMergeApp(t)
+		thing := filepath.Join(app, "modules", "rbac", "internal", "model", "thing.go")
+		if err := os.WriteFile(thing, []byte(e2eLocalThing(t)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		e2eCommit(t, app, "local change")
+		moduleGo := filepath.Join(app, "modules", "rbac", "module.go")
+		if err := os.WriteFile(moduleGo, []byte(synthmarket.ModuleGo+"\n// 在途改动\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		opts := e2eOpts(app, market, cache, "v2.0.0")
+		opts.Merge = true
+		if err := Upgrade(opts); err != nil {
+			t.Fatalf("并存形态的 merge 升级失败: %v", err)
+		}
+		got, _ := os.ReadFile(thing)
+		if !strings.Contains(string(got), "本地改动") || !strings.Contains(string(got), "Remark string") {
+			t.Fatalf("已提交修改应与新版变更合并:\n%s", got)
+		}
+		modGot, _ := os.ReadFile(moduleGo)
+		if !strings.Contains(string(modGot), "在途改动") {
+			t.Fatalf("未提交的在途改动不应被升级冲掉:\n%s", modGot)
+		}
+	})
+
+	t.Run("暂存区已有内容", func(t *testing.T) {
+		app, market, cache := e2eMergeApp(t)
+		thing := filepath.Join(app, "modules", "rbac", "internal", "model", "thing.go")
+		if err := os.WriteFile(thing, []byte(e2eLocalThing(t)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		e2eCommit(t, app, "local change")
+		moduleGo := filepath.Join(app, "modules", "rbac", "module.go")
+		if err := os.WriteFile(moduleGo, []byte(synthmarket.ModuleGo+"\n// 已暂存的在途改动\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		e2eGitOut(t, app, "add", "modules/rbac/module.go")
+
+		opts := e2eOpts(app, market, cache, "v2.0.0")
+		opts.Merge = true
+		if err := Upgrade(opts); err != nil {
+			t.Fatalf("暂存区有内容的 merge 升级失败: %v", err)
+		}
+		modGot, _ := os.ReadFile(moduleGo)
+		if !strings.Contains(string(modGot), "已暂存的在途改动") {
+			t.Fatalf("暂存的在途改动不应被升级冲掉:\n%s", modGot)
+		}
+		if staged := e2eGitOut(t, app, "diff", "--cached", "--name-only"); staged == "" {
+			t.Fatal("升级不得清空使用者的暂存区")
+		}
+		if staged := e2eGitOut(t, app, "diff", "--cached", "--name-only", "--", "modules/rbac/internal/model/thing.go"); strings.Contains(staged, "thing.go") {
+			t.Fatalf("升级产物不应进使用者的暂存区:\n%s", staged)
+		}
+	})
 }

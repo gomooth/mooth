@@ -336,13 +336,20 @@ func executeUpgrade(out io.Writer, opts Options, moduleRoot, srcDir, remote, mod
 }
 
 // noteKeptBackup 备份目录保留下来时提示它的位置。目录里写入内容为 * 的 .gitignore：
-// 备份不出现在 git status 里，不会被连同升级结果一并提交。
+// 备份不出现在 git status 里，不会被连同升级结果一并提交。备份是模块整树
+// rename——模块自带根级 .gitignore 已在备份根时跳过写入，覆盖会毁掉它
+// 自带的忽略规则（此时目录内容是否被 git 忽略以模块自己的规则为准）。
 func noteKeptBackup(out io.Writer, backupDir string) {
-	if err := os.WriteFile(filepath.Join(backupDir, ".gitignore"), []byte("*\n"), 0o644); err != nil {
-		fmt.Fprintf(out, "ℹ️  升级前的工作区备份在 %s（含未提交的修改；不要提交这个目录，确认不再需要后可删除）\n", backupDir)
+	gitignore := filepath.Join(backupDir, ".gitignore")
+	if _, err := os.Stat(gitignore); err != nil {
+		if err := os.WriteFile(gitignore, []byte("*\n"), 0o644); err != nil {
+			fmt.Fprintf(out, "ℹ️  升级前的工作区备份在 %s（含未提交的修改；不要提交这个目录，确认不再需要后可删除）\n", backupDir)
+			return
+		}
+		fmt.Fprintf(out, "ℹ️  升级前的工作区备份在 %s（含未提交的修改；该目录不会出现在 git status 里，确认不再需要后可删除）\n", backupDir)
 		return
 	}
-	fmt.Fprintf(out, "ℹ️  升级前的工作区备份在 %s（含未提交的修改；该目录不会出现在 git status 里，确认不再需要后可删除）\n", backupDir)
+	fmt.Fprintf(out, "ℹ️  升级前的工作区备份在 %s（含未提交的修改；模块自带的 .gitignore 随备份保留，目录内容是否被 git 忽略以它为准；不要提交这个目录，确认不再需要后可删除）\n", backupDir)
 }
 
 // dirtyRefusal 有本地修改而未加旗标时的拒绝报文：改动清单 + 上游差异概要 + 按

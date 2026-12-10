@@ -346,20 +346,24 @@ func gormTagValue(tag string) (val string, ok bool) {
 	return "", false // 缺收尾引号（坏标签）
 }
 
-// gormKeyIndex gorm 键所在下标（键位形态：串首或紧跟空格——gorm:docs 这类
-// 出现在其他键值文本里的不算）。
+// gormKeyIndex gorm 键所在下标（键位形态：串首或紧跟空格，且不在引号值里
+// ——gorm:docs 出现在其他键值文本里、json:"see gorm:docs" 这类引号值内部的
+// 文字都不算）。
 func gormKeyIndex(tag string) int {
-	for i := 0; ; {
-		j := strings.Index(tag[i:], "gorm:")
-		if j < 0 {
-			return -1
+	inQuote := false
+	for i := 0; i < len(tag); i++ {
+		if tag[i] == '"' && (i == 0 || tag[i-1] != '\\') {
+			inQuote = !inQuote
+			continue
 		}
-		i += j
-		if i == 0 || tag[i-1] == ' ' {
+		if inQuote {
+			continue
+		}
+		if strings.HasPrefix(tag[i:], "gorm:") && (i == 0 || tag[i-1] == ' ') {
 			return i
 		}
-		i += len("gorm:")
 	}
+	return -1
 }
 
 // splitGormSetting 按 gorm 规则切分设置串：`;` 分隔，段尾反斜杠与下一段用

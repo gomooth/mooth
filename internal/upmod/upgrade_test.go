@@ -366,3 +366,36 @@ func TestUpgradeInvalidName(t *testing.T) {
 		t.Fatal("非法模块名应拒绝")
 	}
 }
+
+// TestNoteKeptBackupKeepsModuleGitignore 备份是模块整树 rename：模块自带的
+// 根级 .gitignore 已在备份根时，保留提示的忽略规则写入跳过——覆盖成 * 会
+// 毁掉模块自带的忽略规则。
+func TestNoteKeptBackupKeepsModuleGitignore(t *testing.T) {
+	backupDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(backupDir, ".gitignore"), []byte("build/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	noteKeptBackup(io.Discard, backupDir)
+	got, err := os.ReadFile(filepath.Join(backupDir, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "build/\n" {
+		t.Errorf("模块自带的 .gitignore 不应被覆盖，实际 %q", got)
+	}
+}
+
+// TestNoteKeptBackupWritesGitignore 没有自带 .gitignore 的模块：保留提示
+// 写入内容为 * 的 .gitignore（备份不出现在 git status 里）。
+func TestNoteKeptBackupWritesGitignore(t *testing.T) {
+	backupDir := t.TempDir()
+	noteKeptBackup(io.Discard, backupDir)
+	got, err := os.ReadFile(filepath.Join(backupDir, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "*\n" {
+		t.Errorf("应写入内容为 * 的 .gitignore，实际 %q", got)
+	}
+}
