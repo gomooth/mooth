@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gomooth/mooth/internal/tmplup"
+	"github.com/gomooth/mooth/internal/upmod"
 	"github.com/spf13/cobra"
 )
 
@@ -148,5 +149,12 @@ func TestUpgradeExitCode(t *testing.T) {
 	}
 	if got := upgradeExitCode(errors.New("boom")); got != 1 {
 		t.Errorf("其余失败退出码应为 1，实际 %d", got)
+	}
+	// 模块升级同口径：冲突 2、其余 1（脚本据此分辨两种结局，两条命令一致）
+	if got := moduleUpgradeExitCode(upmod.ErrMergeConflicts); got != 2 {
+		t.Errorf("模块升级合并冲突退出码应为 2，实际 %d", got)
+	}
+	if got := moduleUpgradeExitCode(errors.New("boom")); got != 1 {
+		t.Errorf("模块升级其余失败退出码应为 1，实际 %d", got)
 	}
 }

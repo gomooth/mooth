@@ -29,14 +29,15 @@ var upgradeModuleCmd = &cobra.Command{
   判脏（零网络，本地哈希对拍）→ 破坏性模型变更闸（旧有新无/字段类型或
   tag 变化即拒绝）→ 特征闸与三方依赖检测复跑 → 备份旧树 → remove+install
   原子串联 → 配置段用户值回放 →（--merge：把本地修改合并回新版）→ 编译
-  自检；任一步失败恢复升级前状态。
+  自检；任一步失败恢复升级前状态（退出码 1）。
 
 本地修改的出路（工具永不静默动你的修改）：
   --merge   逐文件三方合并，保留本地修改：以装时内容为基准，把你的修改合到
             新版上，已提交与未提交的修改同样处理。有冲突时冲突标记留在工作区，
-            用你自己的 git 解决——此时模块已是新版，命令以非零退出码结束并
-            列出这些文件；没有冲突标记但需要人工处理的情形（非文本文件、
-            新版与你新增/删除的文件相抵等）同样以非零退出码结束并逐个说明
+            用你自己的 git 解决——此时模块已是新版，命令以退出码 2 结束（与
+            模板升级的冲突退出码同口径）并列出这些文件；没有冲突标记但需要
+            人工处理的情形（非文本文件、新版与你新增/删除的文件相抵等）同样
+            以退出码 2 结束并逐个说明
   --force   显式放弃本地修改（已提交形态可事后 cherry-pick 捞回）
   revert    恢复装时形态后重跑升级
 
@@ -64,13 +65,14 @@ rbac:sync-permissions）→ 建议提交一次获得新基线。
 
 		if err := upmod.Upgrade(upgradeModuleOptions(args[0])); err != nil {
 			// 合并冲突不是「升级失败」：模块已是新版，冲突留给使用者解决。错误里
-			// 带着需要人工处理的文件清单，原样打印；照样以非零退出码结束
+			// 带着需要人工处理的文件清单，原样打印；以退出码 2 结束（与模板升级
+			// 同口径），其余失败 1
 			if errors.Is(err, upmod.ErrMergeConflicts) {
 				fmt.Printf("❌ %v\n", err)
 			} else {
 				fmt.Printf("❌ 模块升级失败: %v\n", err)
 			}
-			os.Exit(1)
+			os.Exit(moduleUpgradeExitCode(err))
 		}
 	},
 }
@@ -93,9 +95,19 @@ func upgradeModuleOptions(name string) upmod.Options {
 func init() {
 	upgradeModuleCmd.Flags().StringVar(&upgradeModuleVersion, "version", "", "远端 tag 取版（如 v0.5.0；缺省=默认分支 HEAD）")
 	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleForce, "force", false, "显式放弃本地修改（破坏性——已提交形态可 cherry-pick 捞回）")
-	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleMerge, "merge", false, "逐文件三方合并保留本地修改（冲突标记留在工作区；没有冲突标记的人工处理情形同样以非零退出码结束；与 --force 互斥）")
+	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleMerge, "merge", false, "逐文件三方合并保留本地修改（冲突标记留在工作区；没有冲突标记的人工处理情形同样以退出码 2 结束；与 --force 互斥）")
 	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleDryRun, "dry-run", false, "预演：只输出变更摘要，不写入")
 	upgradeModuleCmd.Flags().StringVar(&upgradeModuleRemote, "remote", "", "市场仓远端地址（缺省=装时记录源，再缺省 github.com/gomooth/modules）")
 	upgradeModuleCmd.Flags().StringVar(&upgradeModuleSource, "source", "", "本地市场仓 clone 路径（优先级最高——离线/开发态逃生门）")
 	rootCmd.AddCommand(upgradeModuleCmd)
+}
+
+// moduleUpgradeExitCode 模块升级命令的退出码：合并冲突 2（新版已落盘、冲突
+// 待人工处理），其余失败 1（已恢复升级前状态）——与模板升级同口径，脚本可
+// 据此分辨两种结局。
+func moduleUpgradeExitCode(err error) int {
+	if errors.Is(err, upmod.ErrMergeConflicts) {
+		return 2
+	}
+	return 1
 }

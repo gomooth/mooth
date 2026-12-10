@@ -194,8 +194,9 @@ func TestRepogenModelSpecialColumnImports(t *testing.T) {
 	}
 }
 
-// TestRepogenCacheUsesRealAPIs --cache 产物必须引用真实 API（C1：
-// global.Cache/dbcache.ICache 不存在，须为 StringCacheManager + dbcache.New）。
+// TestRepogenCacheUsesRealAPIs --cache 产物必须引用真实 API（曾误生成
+// global.Cache/dbcache.ICache——这两个标识符不存在，真身是
+// StringCacheManager + dbcache.New）。
 func TestRepogenCacheUsesRealAPIs(t *testing.T) {
 	src := generateCache(t)
 	for _, bad := range []string{"global.Cache()", "dbcache.ICache"} {

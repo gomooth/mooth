@@ -313,8 +313,8 @@ func TestAddConsumerInvalidTopic(t *testing.T) {
 	}
 }
 
-// TestAddConsumerHandlerExists 处理器文件已存在必须拒绝不覆盖（Review Focus #1
-// 同精神），且拒绝发生在任何落盘之前（topics.go 零改动）。
+// TestAddConsumerHandlerExists 处理器文件已存在必须拒绝不覆盖，
+// 且拒绝发生在任何落盘之前（topics.go 零改动）。
 func TestAddConsumerHandlerExists(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {

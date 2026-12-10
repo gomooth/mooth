@@ -32,7 +32,7 @@ func TestParseFaces(t *testing.T) {
 				if !strings.Contains(err.Error(), tt.wantErr) {
 					t.Errorf("错误信息应含 %q，实际: %v", tt.wantErr, err)
 				}
-				// 非法面名的错误必须列出全部合法值（Review Focus #4）
+				// 非法面名的错误必须列出全部合法值
 				if tt.name == "非法面名列出合法值" {
 					for _, v := range []string{"user", "admin", "openapi", "job", "consumer"} {
 						if !strings.Contains(err.Error(), v) {
@@ -98,7 +98,7 @@ func TestValidateFaces(t *testing.T) {
 	}
 }
 
-// TestValidateModuleExists 重名模块必须拒绝（不覆盖，Review Focus #1）。
+// TestValidateModuleExists 重名模块必须拒绝（不覆盖）。
 func TestValidateModuleExists(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "order"), 0o755); err != nil {

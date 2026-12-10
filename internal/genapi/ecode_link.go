@@ -207,6 +207,11 @@ func insertAfterLastCodeDecl(src, block string) (string, bool) {
 	for at < len(lines) && isIndentedLine(lines[at]) {
 		at++
 	}
+	// 顶层拆行声明：续行跳过后还有顶格的收尾括号，也要跨过——否则新码插进
+	// 调用内部，importfmt 校验拒写时域文件已部分落盘。
+	if at < len(lines) && strings.TrimSpace(lines[at]) == ")" {
+		at++
+	}
 	return strings.Join(insertBlockAt(lines, at, block), "\n"), true
 }
 

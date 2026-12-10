@@ -14,7 +14,7 @@ var goldenFixture = filepath.Join("..", "..", "testdata", "golden", "modules")
 
 // TestRegenManifestGolden fixture（account+example）重生成的清单必须与 golden modules.go
 // 逐字节一致（V4 切片+循环装配：server-api import 块 + 空行 + fwmod 行 + var all 切片，
-// Row 3 裁决：shared 尾段固定保留，模块 Module 行按扫描字母序重生成）。
+// shared 尾段固定保留，模块 Module 行按扫描字母序重生成）。
 func TestRegenManifestGolden(t *testing.T) {
 	dir := t.TempDir()
 	if err := copyTree(goldenFixture, dir); err != nil {
@@ -42,7 +42,7 @@ func TestRegenManifestGolden(t *testing.T) {
 	}
 }
 
-// TestRegenManifestTracksModules 增删模块目录后清单必须跟上（Review Focus #3：
+// TestRegenManifestTracksModules 增删模块目录后清单必须跟上（
 // 重生成后清单比目录少一个 var Module = 漏扫；删除模块残留 = 未整文件重写）。
 func TestRegenManifestTracksModules(t *testing.T) {
 	dir := t.TempDir()

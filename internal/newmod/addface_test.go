@@ -33,7 +33,7 @@ func TestAddFaceModuleMissing(t *testing.T) {
 	}
 }
 
-// TestAddFaceFaceExists 面已存在（文件已生成）必须拒绝（Review Focus #1 同精神：不覆盖）。
+// TestAddFaceFaceExists 面已存在（文件已生成）必须拒绝（不覆盖）。
 func TestAddFaceFaceExists(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -299,7 +299,7 @@ func TestAddFaceJobRequiresCore(t *testing.T) {
 	}
 }
 
-// TestInsertBeforeAnchor 插入回退链（Review Focus #2：锚缺失走回退链）：
+// TestInsertBeforeAnchor 插入回退链（锚缺失走回退链）：
 // 首命中 kind 锚行前 → 旧单锚行前 → V4 Register 方法（module 接收者）声明行后 →
 // 都无报错。V3 包级 `func Register() {` 形态不再回退命中（EnsureV4Module 前置
 // 拒绝后不共存）。注释化的锚（`// // NOTE: ...`）不得误命中（I1 同精神，行级
@@ -420,7 +420,7 @@ func TestAddFaceConsumerTopicsNotOverwritten(t *testing.T) {
 }
 
 // TestAddFaceRerunNotDuplicated 二次补同面必须被拒（幂等：不重复插入登记，
-// Review Focus #1 同精神）：consumer 面看目录、job 面看 Register 登记痕迹。
+// 不覆盖）：consumer 面看目录、job 面看 Register 登记痕迹。
 func TestAddFaceRerunNotDuplicated(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {

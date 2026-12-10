@@ -21,7 +21,7 @@ func upgradeModuleCmdOf(t *testing.T) *cobra.Command {
 }
 
 // TestUpgradeModuleHelpDescribesMerge 命令说明与 --merge 旗标说明按现行行为描述：
-// 逐文件三方合并保留本地修改，有冲突时命令以非零退出码结束；不再有 stash 的说法。
+// 逐文件三方合并保留本地修改，有冲突时命令以退出码 2 结束；不再有 stash 的说法。
 // 合并的基准（装时内容）有两个来源——项目的 git 历史、市场源的已装版本——带着本地
 // 修改连续使用 --merge 是支持的，说明里不再把提交当成找到基准的前提。
 func TestUpgradeModuleHelpDescribesMerge(t *testing.T) {
@@ -38,8 +38,8 @@ func TestUpgradeModuleHelpDescribesMerge(t *testing.T) {
 			t.Errorf("%s应说明 --merge 是三方合并:\n%s", name, text)
 		}
 	}
-	if !strings.Contains(cmd.Long, "非零退出码") {
-		t.Errorf("命令说明应写明有冲突时以非零退出码结束:\n%s", cmd.Long)
+	if !strings.Contains(cmd.Long, "退出码 2") {
+		t.Errorf("命令说明应写明有冲突时以退出码 2 结束:\n%s", cmd.Long)
 	}
 
 	base := helpParagraph(cmd.Long, "--merge 的基准")

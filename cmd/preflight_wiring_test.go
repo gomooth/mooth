@@ -17,7 +17,7 @@ import (
 
 // TestRunPreflightRejectsWithoutTouchingRepo 升级方向硬报错时当前目录零改动
 // （接线契约：前置对拍先于一切写盘——版本不匹配时模板仓一个字节
-// 都不能动。Review Focus #3 的 cmd 层锚）。
+// 都不能动——本测试是该契约在 cmd 层的锚）。
 func TestRunPreflightRejectsWithoutTouchingRepo(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".mooth-layout"), []byte("TEMPLATE_LAYOUT_V7\n"), 0o644); err != nil {
@@ -155,7 +155,7 @@ func TestFinishBuildAfterPartialWrite(t *testing.T) {
 }
 
 // TestShouldFinishBuild remove-module --dry-run 不写盘、无验证对象——
-// 收尾编译跳过（Review Focus #7）。
+// 收尾编译跳过。
 func TestShouldFinishBuild(t *testing.T) {
 	if shouldFinishBuild(true) {
 		t.Error("dry-run 不应跑收尾编译（未写盘）")

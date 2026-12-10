@@ -78,7 +78,7 @@ func ParseFaces(s string) ([]Face, error) {
 	return faces, nil
 }
 
-// Validate 校验参数：模块名规则、面集合、重名目录（不覆盖，Review Focus #1）、号段范围。
+// Validate 校验参数：模块名规则、面集合、重名目录（不覆盖）、号段范围。
 func (o Options) Validate() error {
 	if err := validateName(o.Name); err != nil {
 		return err

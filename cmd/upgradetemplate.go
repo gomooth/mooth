@@ -48,8 +48,9 @@ var upgradeTemplateCmd = &cobra.Command{
   --merge           走 git 三方合并：报告写出「合并 N，其中冲突 M」与冲突
                     文件清单。有冲突时冲突标记留在文件里（非文本文件不
                     合并、保留本地版）、基线照常推进、命令以退出码 2 结束
-                    （非冲突失败为 1，已恢复升级前状态）——解决冲突后提交
-                    即可，下次升级不会再提示这些文件
+                    （其余失败为 1：多数已恢复升级前状态；例外是写基线记录
+                    失败——升级写入已完成、未回滚，按报错与落盘报告处置）
+                    ——解决冲突后提交即可，下次升级不会再提示这些文件
   --force           改用上游版，放弃这些文件的本地修改（已提交形态可事后
                     cherry-pick 捞回）
   默认              跳过并在报告中列明
@@ -98,16 +99,20 @@ var upgradeTemplateCmd = &cobra.Command{
 			Verify:         verifyAfterUpgrade,
 		}); err != nil {
 			// 合并冲突不是「升级失败」：合并结果已落盘、基线已推进。清单在
-			// 报告段与落盘报告里，错误只带一句结论；退出码 2 与真失败（1，
-			// 已恢复升级前状态）区分，脚本可据此分辨两种结局
-			fmt.Printf("❌ %v\n", err)
+			// 报告段与落盘报告里，错误只带一句结论；退出码 2 与其余失败（1）
+			// 区分，脚本可据此分辨两种结局
+			if errors.Is(err, tmplup.ErrMergeConflicts) {
+				fmt.Printf("❌ %v\n", err)
+			} else {
+				fmt.Printf("❌ 模板升级失败: %v\n", err)
+			}
 			os.Exit(upgradeExitCode(err))
 		}
 	},
 }
 
 // upgradeExitCode 升级命令的退出码：合并冲突 2（结果已落盘待人工处理），
-// 其余失败 1（已恢复升级前状态）。
+// 其余失败 1（多数已恢复升级前状态；写基线记录失败时升级写入已完成、未回滚）。
 func upgradeExitCode(err error) int {
 	if errors.Is(err, tmplup.ErrMergeConflicts) {
 		return 2

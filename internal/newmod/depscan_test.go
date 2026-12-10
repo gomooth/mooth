@@ -58,7 +58,7 @@ func TestScanModuleRefsSubpackage(t *testing.T) {
 }
 
 // TestScanModuleRefsPrefixNotConfused examplemod 不是 example 的引用——
-// 前缀相同但非同包（无 / 边界）不得命中（Review Focus #3）。
+// 前缀相同但非同包（无 / 边界）不得命中。
 func TestScanModuleRefsPrefixNotConfused(t *testing.T) {
 	root := t.TempDir()
 	writeGoFile(t, filepath.Join(root, "modules", "example", "module.go"), v4StubSrc("example"))
@@ -74,7 +74,7 @@ func TestScanModuleRefsPrefixNotConfused(t *testing.T) {
 }
 
 // TestScanModuleRefsIgnoresStringsAndComments 字符串字面量与注释里的模块
-// 路径不是 import 声明, 不得误报（Review Focus #4, 模板仓 guard_test 实测场景）。
+// 路径不是 import 声明, 不得误报（模板仓 guard_test 实测场景）。
 func TestScanModuleRefsIgnoresStringsAndComments(t *testing.T) {
 	root := t.TempDir()
 	writeGoFile(t, filepath.Join(root, "modules", "example", "module.go"), v4StubSrc("example"))

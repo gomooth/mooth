@@ -72,7 +72,7 @@ func TestInsertLangEntriesIdempotent(t *testing.T) {
 }
 
 // TestInsertLangEntriesMessyJson 手写乱序键 + 4 空格缩进 + 无末尾换行：
-// 插入后归一为字典序、2 空格缩进、末尾换行，既有词条语义不丢（Review Focus #2）。
+// 插入后归一为字典序、2 空格缩进、末尾换行，既有词条语义不丢。
 func TestInsertLangEntriesMessyJson(t *testing.T) {
 	dir := t.TempDir()
 	messy := "{\n    \"600003\": \"第三条\",\n    \"600001\": \"第一条\"\n}"

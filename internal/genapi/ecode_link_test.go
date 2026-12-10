@@ -666,3 +666,29 @@ func TestInsertAfterLastCodeDeclAcceptsSplitCall(t *testing.T) {
 		t.Errorf("新码应落在整条拆行声明之后:\n--- 实际 ---\n%s\n--- 期望 ---\n%s", got, want)
 	}
 }
+
+// TestInsertAfterLastCodeDeclAcceptsTopLevelSplitCall 顶层拆行声明（行尾开括号、
+// 参数换行、收尾括号顶格）也应被整条跨过：新码插在顶格收尾括号之后，而不是
+// 调用内部（否则 importfmt 校验拒写、域文件已部分落盘）。
+func TestInsertAfterLastCodeDeclAcceptsTopLevelSplitCall(t *testing.T) {
+	src := "var BNotFound = xcode.NewWithHTTPStatus(\n" +
+		"\t700001,\n" +
+		"\thttp.StatusBadRequest,\n" +
+		"\t\"甲\",\n" +
+		")\n" +
+		"\nvar b = 1\n"
+	block := "var CNotFound = xcode.NewWithMessage(700002, \"乙\")"
+
+	got, ok := insertAfterLastCodeDecl(src, block)
+	if !ok {
+		t.Fatal("顶层拆行书写的构造调用应能定位插入位置")
+	}
+	want := "var BNotFound = xcode.NewWithHTTPStatus(\n" +
+		"\t700001,\n" +
+		"\thttp.StatusBadRequest,\n" +
+		"\t\"甲\",\n" +
+		")\n\n" + block + "\n\nvar b = 1\n"
+	if got != want {
+		t.Errorf("新码应落在顶层拆行声明（含顶格收尾括号）之后:\n--- 实际 ---\n%s\n--- 期望 ---\n%s", got, want)
+	}
+}

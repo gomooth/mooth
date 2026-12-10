@@ -123,7 +123,7 @@ func TestClassifyStillProtectsOverlayAndUnknownModule(t *testing.T) {
 }
 
 func TestClassifyOverlayProtected(t *testing.T) {
-	// Review Focus 1：overlay 清单丢失（空数组）+ 市场树含 rbac——
+	// overlay 清单丢失（空数组）+ 市场树含 rbac——
 	// 悲剧路径必须被违例拦死，Deletions 绝不含 modules/ 路径
 	meta := &MarketMeta{Overlay: []string{}}
 	market := []string{"go.mod", "main.go", "modules/rbac/module.go"}
@@ -156,7 +156,7 @@ func TestClassifyOverlayProtected(t *testing.T) {
 }
 
 func TestClassifyMetaSelfExempt(t *testing.T) {
-	// Review Focus 2：.mooth-market 是 mooth 元数据，绝不入删除集
+	// .mooth-market 是 mooth 元数据，绝不入删除集
 	meta := &MarketMeta{Overlay: []string{"modules/rbac"}}
 	market := []string{"go.mod", metaFile, "modules/rbac/module.go"}
 	clone := []string{"go.mod"}

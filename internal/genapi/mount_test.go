@@ -408,7 +408,7 @@ func TestMountV5ShellGate(t *testing.T) {
 	}
 }
 
-// TestMountV4ShellMountedSkip（Review Focus #2）：V4 时期已手工挂载的域重跑
+// TestMountV4ShellMountedSkip：V4 时期已手工挂载的域重跑
 // → 幂等跳过（已挂载检测先行——不触发门禁、不升级，用户既定形态不动）。
 func TestMountV4ShellMountedSkip(t *testing.T) {
 	mountedShell := strings.Replace(v4Shell, "// user.Register(router)", "\tproduct.Register(router)", 1)
@@ -462,7 +462,7 @@ func TestMountPublicFlag(t *testing.T) {
 	}
 }
 
-// TestMountV4ShellPublicGate 门禁 uniform（Review Focus #1）：V4 面壳 +
+// TestMountV4ShellPublicGate 门禁 uniform：V4 面壳 +
 // --public 同样触发门禁（门禁是面壳形态检测，与旗标无关）。
 func TestMountV4ShellPublicGate(t *testing.T) {
 	setupMountProject(t, v4Shell)

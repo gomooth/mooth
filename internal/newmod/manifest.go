@@ -35,7 +35,7 @@ func v3Error(moduleName string) error {
 // RegenManifest 扫描 modulesDir 下带 var Module 标记（V4 形态）的模块，整文件重写
 // modules/modules.go：import 布局 = server-api 块（internal/global + 各模块字母序 +
 // sharedlang）+ 空行 + fwmod 行；var all 切片按模块字母序 + Register/Release 循环 +
-// shared 平台级命令固定尾段（Row 3 裁决：尾段写死于模板，与模板仓清单形态一致）。
+// shared 平台级命令固定尾段（尾段写死于模板——生成器不重排不删改，与模板仓清单形态一致）。
 // 扫描到 V3 形态（有 Register 函数无 var Module）硬报错，绝不静默降级。
 // 输出经 gofmt。
 func RegenManifest(modulesDir string) error {

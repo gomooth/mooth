@@ -51,8 +51,8 @@ func seedEcodeAndLangs(t *testing.T, root, module string) {
 	}
 }
 
-// TestGenerateAPITargetsModuleLayout apigen 输出必须全部落在新模块结构内（Review Focus #5：
-// 旧 internal/app/... 路径不得残留）——controller/request/response/service 落域子目录
+// TestGenerateAPITargetsModuleLayout apigen 输出必须全部落在新模块结构内
+// （旧 internal/app/... 路径不得残留）——controller/request/response/service 落域子目录
 // 与能力包子目录，route 落域包 router.go（域内聚布局，TEMPLATE_LAYOUT_V3）。
 // ecode/langs 联动断言（域 NotFound 码 + 词条自动登记）。
 func TestGenerateAPITargetsModuleLayout(t *testing.T) {
@@ -103,7 +103,7 @@ func TestGenerateAPITargetsModuleLayout(t *testing.T) {
 			t.Errorf("apigen 应生成 %s: %v", rel, err)
 		}
 	}
-	// 旧结构路径不得出现（Review Focus #5；含 V2 面包分组文件形态）
+	// 旧结构路径不得出现（含 V2 面包分组文件形态）
 	for _, old := range []string{
 		filepath.Join("internal", "app"),
 		filepath.Join("repository"),
@@ -220,7 +220,7 @@ func TestGenerateAPITargetsModuleLayout(t *testing.T) {
 }
 
 // TestGenerateAPIEcodeLinkIdempotent 同域重跑（含端点集合变化——去掉 detail）
-// 联动零重复追加、码号不漂移（Review Focus #3：无条件追加裁定下幂等语义最简）。
+// 联动零重复追加、码号不漂移（无条件追加语义下幂等最简）。
 func TestGenerateAPIEcodeLinkIdempotent(t *testing.T) {
 	root := t.TempDir()
 	wd, err := os.Getwd()

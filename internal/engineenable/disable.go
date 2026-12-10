@@ -128,6 +128,10 @@ func DisableTo(out io.Writer, repoRoot, engine string) error {
 
 	// ③ tidy
 	if err := runGo(repoRoot, "mod", "tidy"); err != nil {
+		// engines.go 与配置段在 tidy 之前已改写——tidy 失败的返回路径同样要
+		// 做部署配置核对，否则部署配置仍选中该引擎时使用者收不到「下次启动
+		// 会失败」的警告
+		warnDeployedEngineSelection(out, repoRoot, engine)
 		return fmt.Errorf("%s 与配置段已改写，但 go mod tidy 失败（请手工执行 go mod tidy 排查；驱动 %s 此时仍在 go.mod）: %w", EnginesRelPath, drv.Pkg, err)
 	}
 	fmt.Fprintln(out, "  - 已执行 go mod tidy（驱动依赖随之移除）")

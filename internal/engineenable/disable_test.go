@@ -99,6 +99,37 @@ func TestDisableWarnsDeployedEngineSelection(t *testing.T) {
 			t.Errorf("无部署配置时不应警告:\n%s", report.String())
 		}
 	})
+
+	// go mod tidy 失败的返回路径同样要做部署配置核对：engines.go 与配置段
+	// 在 tidy 之前已改写，此时部署配置仍选中该引擎却收不到警告，使用者无从
+	// 得知下次启动会因引擎未注册而失败。
+	t.Run("tidy 失败时也警告部署配置取值", func(t *testing.T) {
+		dir := writeEnableFixture(t)
+		example := readFixtureFile(t, filepath.Join(dir, "storage", "config", "config.example.toml"))
+		writeFixtureFile(t, filepath.Join(dir, "storage", "config", "config.toml"), example)
+		var err error
+		captureStdout(t, func() { err = Enable(dir, "kafka", "demo") })
+		if err != nil {
+			if networkFailure(err) {
+				t.Skipf("模块代理不可达，跳过: %v", err)
+			}
+			t.Fatalf("启用 kafka 失败: %v", err)
+		}
+		deployed := strings.ReplaceAll(readFixtureFile(t, filepath.Join(dir, "storage", "config", "config.toml")), `engine = "redis"`, `engine = "kafka"`)
+		writeFixtureFile(t, filepath.Join(dir, "storage", "config", "config.toml"), deployed)
+		// 伪造 tidy 失败：go.mod 语法破坏（拆线在 tidy 之前已完成改写）
+		writeFixtureFile(t, filepath.Join(dir, "go.mod"), "module demo\n\nrequire (\n")
+
+		var report bytes.Buffer
+		if err := DisableTo(&report, dir, "kafka"); err == nil {
+			t.Fatalf("go.mod 语法破坏时 tidy 应失败:\n%s", report.String())
+		} else if !strings.Contains(err.Error(), "go mod tidy 失败") {
+			t.Fatalf("报错应是 tidy 失败，got: %v", err)
+		}
+		if !strings.Contains(report.String(), "仍选中引擎 kafka") {
+			t.Errorf("tidy 失败返回前也应警告部署配置仍选中该引擎:\n%s", report.String())
+		}
+	})
 }
 
 // TestDeployedEngineSelections 部署配置取值核对的纯逻辑：只认 [consumer] /

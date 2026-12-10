@@ -42,7 +42,8 @@ func runRemove(t *testing.T, root, modulesDir, name string, dryRun bool) (string
 }
 
 // TestRemoveModuleInvalidName 非法名（路径穿越/大写/空）在 validateName 防线
-// 被拒, 绝不拼进 os.RemoveAll 的路径（Review Focus #1）。
+// 被拒, 绝不拼进 os.RemoveAll 的路径（模块名直接参与文件系统路径拼接，路径
+// 穿越是删除类命令的第一风险）。
 func TestRemoveModuleInvalidName(t *testing.T) {
 	root, modulesDir := setupRemoveFixture(t)
 	for _, name := range []string{"../x", "Account", ""} {
@@ -72,7 +73,7 @@ func TestRemoveModuleNotExist(t *testing.T) {
 }
 
 // TestRemoveModuleCaseExact 目录名与请求名大小写不一致（macOS os.Stat 会
-// 误判存在的真实场景）→ ReadDir 精确名匹配报不存在, 不删错树（Review Focus #2）。
+// 误判存在的真实场景）→ ReadDir 精确名匹配报不存在, 不删错树。
 func TestRemoveModuleCaseExact(t *testing.T) {
 	root, modulesDir := setupRemoveFixture(t)
 	if err := os.Rename(filepath.Join(modulesDir, "example"), filepath.Join(modulesDir, "Example")); err != nil {
@@ -177,7 +178,7 @@ func TestRemoveModuleDryRun(t *testing.T) {
 }
 
 // TestRemoveModuleRegenFails rm 成功、清单重生成失败（剩余目录含 V3）→
-// 如实报半途态并指路 mooth regen-manifest, 不报成功（Review Focus #5）。
+// 如实报半途态并指路 mooth regen-manifest, 不报成功。
 func TestRemoveModuleRegenFails(t *testing.T) {
 	root, modulesDir := setupRemoveFixture(t)
 	writeGoFile(t, filepath.Join(modulesDir, "pay", "pay.go"), "package pay\n\nfunc Register() {}\n")
@@ -810,36 +811,77 @@ func TestRemoveModuleDryRunWarnsDeployedEngineSelection(t *testing.T) {
 // 绕过 mooth 删除的残留）不算「仍被使用」：最后一个真实使用方退役时接线
 // 照常拆除，报告提示残登记可手工清理。
 func TestRemoveModuleStaleOwnerIgnored(t *testing.T) {
-	root, modulesDir := setupEngineProject(t, "kafka")
-	if err := engineenable.AddOwner(root, "kafka", "x"); err != nil {
-		t.Fatal(err)
+	if testing.Short() {
+		t.Skip("short 模式跳过需要 go mod tidy 的拆除验证")
 	}
-	if err := engineenable.AddOwner(root, "kafka", "ghost"); err != nil {
-		t.Fatal(err)
-	}
-
-	out, err := runRemove(t, root, modulesDir, "x", false)
-	if err != nil {
-		t.Fatalf("退役失败: %v\n%s", err, out)
-	}
-
-	enginesSrc, rerr := os.ReadFile(filepath.Join(root, engineenable.EnginesRelPath))
-	if rerr != nil {
-		t.Fatal(rerr)
-	}
-	if strings.Contains(string(enginesSrc), `mqhelper.RegisterEngine("kafka"`) {
-		t.Errorf("残登记不算仍被使用，kafka 注册块应被拆除:\n%s", enginesSrc)
-	}
-	cfgData, rerr := os.ReadFile(filepath.Join(root, "storage", "config", "config.example.toml"))
-	if rerr != nil {
-		t.Fatal(rerr)
-	}
-	if strings.Contains(string(cfgData), "[consumer.kafka]") {
-		t.Errorf("kafka 配置段应随拆除移除:\n%s", cfgData)
-	}
-	for _, want := range []string{"ghost", "已不存在模块的登记"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("退役报告应提示残登记 %q:\n%s", want, out)
+	t.Run("残登记不算仍被使用，照常拆除", func(t *testing.T) {
+		root, modulesDir := setupEngineProject(t, "kafka")
+		if err := engineenable.AddOwner(root, "kafka", "x"); err != nil {
+			t.Fatal(err)
 		}
-	}
+		if err := engineenable.AddOwner(root, "kafka", "ghost"); err != nil {
+			t.Fatal(err)
+		}
+
+		out, err := runRemove(t, root, modulesDir, "x", false)
+		if err != nil {
+			if networkFailure(err) {
+				t.Skipf("模块代理不可达，跳过: %v", err)
+			}
+			t.Fatalf("退役失败: %v\n%s", err, out)
+		}
+
+		enginesSrc, rerr := os.ReadFile(filepath.Join(root, engineenable.EnginesRelPath))
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if strings.Contains(string(enginesSrc), `mqhelper.RegisterEngine("kafka"`) {
+			t.Errorf("残登记不算仍被使用，kafka 注册块应被拆除:\n%s", enginesSrc)
+		}
+		cfgData, rerr := os.ReadFile(filepath.Join(root, "storage", "config", "config.example.toml"))
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if strings.Contains(string(cfgData), "[consumer.kafka]") {
+			t.Errorf("kafka 配置段应随拆除移除:\n%s", cfgData)
+		}
+		for _, want := range []string{"ghost", "已不存在模块的登记"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("退役报告应提示残登记 %q:\n%s", want, out)
+			}
+		}
+	})
+
+	// 残登记不得绕过删除前校验：残登记加接线异常时，删除前校验应报错、模块树
+	// 原样保留——否则实际执行删了模块树和清单才在拆线时报错（半成品状态）。
+	t.Run("残登记加接线异常在删除前报错", func(t *testing.T) {
+		root, modulesDir := setupEngineProject(t, "kafka")
+		if err := engineenable.AddOwner(root, "kafka", "x"); err != nil {
+			t.Fatal(err)
+		}
+		if err := engineenable.AddOwner(root, "kafka", "ghost"); err != nil {
+			t.Fatal(err)
+		}
+		// 伪造接线异常：游离的标记注释独占一行、下方不是注册块（文件被手改的形态）
+		enginesPath := filepath.Join(root, engineenable.EnginesRelPath)
+		enginesSrc, rerr := os.ReadFile(enginesPath)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if err := os.WriteFile(enginesPath,
+			[]byte(string(enginesSrc)+"\n// mooth:engine kafka\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		out, err := runRemove(t, root, modulesDir, "x", false)
+		if err == nil {
+			t.Fatalf("残登记加接线异常应在删除前报错，却成功了:\n%s", out)
+		}
+		if !strings.Contains(err.Error(), "接线异常，未删除模块") {
+			t.Errorf("报错应是删除前校验的接线异常，got: %v", err)
+		}
+		if _, serr := os.Stat(filepath.Join(modulesDir, "x")); serr != nil {
+			t.Errorf("校验失败时模块树不应被删除: %v", serr)
+		}
+	})
 }

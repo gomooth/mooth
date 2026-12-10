@@ -306,7 +306,9 @@ func warnDeployedSelection(out io.Writer, rootDir, engine string) {
 // 的半成品。
 func checkEngineTeardown(rootDir, module string, owned []string, owners engineenable.Owners) error {
 	for _, engine := range owned {
-		if len(otherOwners(owners[engine], module)) > 0 {
+		// 与预演同口径：残登记（模块目录已不在）不算「仍被使用」——否则残登记
+		// 加接线异常时校验被跳过，实际执行删了模块树才在拆线时报错（半成品）。
+		if live, _ := liveOwners(rootDir, otherOwners(owners[engine], module)); len(live) > 0 {
 			continue // 仍有模块使用，接线保留，不拆
 		}
 		if _, _, err := engineTeardownState(rootDir, engine); err != nil {

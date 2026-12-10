@@ -144,7 +144,7 @@ func TestDoctorEngineWiringGap(t *testing.T) {
 
 // TestDoctorEngineEmptySemantics consumer engine 空 = ok（运行时归一 redis，
 // 与平台行为一致）；producer engine 空 = skip（懒构造：不产消息的项目合法
-// 不配）（Review Focus #5）。
+// 不配）。
 func TestDoctorEngineEmptySemantics(t *testing.T) {
 	dir := copyFixture(t)
 	cfg := filepath.Join(dir, "storage", "config", "config.toml")
@@ -529,7 +529,7 @@ func TestDoctorNotQstRoot(t *testing.T) {
 }
 
 // TestDoctorLayoutDrift 模板 V7 > mooth V6：layout fail 且 detail 含可粘贴
-// 重装指令全串（Review Focus #6 的 doctor 侧锚）。
+// 重装指令全串。
 func TestDoctorLayoutDrift(t *testing.T) {
 	dir := copyFixture(t)
 	if err := os.WriteFile(filepath.Join(dir, markFile), []byte("TEMPLATE_LAYOUT_V7\n"), 0o644); err != nil {
@@ -542,8 +542,7 @@ func TestDoctorLayoutDrift(t *testing.T) {
 	}
 }
 
-// TestDoctorJSONSchema --json 消费契约：字段名与 status 枚举稳定（AI 消费，
-// Review Focus #4）。
+// TestDoctorJSONSchema --json 消费契约：字段名与 status 枚举稳定（AI 消费）。
 func TestDoctorJSONSchema(t *testing.T) {
 	rep := RunDoctor(copyFixture(t))
 	data, err := json.Marshal(rep)

@@ -118,7 +118,7 @@ func TestRenderFaceComposition(t *testing.T) {
 	}
 }
 
-// TestRenderRefusesExisting 目标目录已存在必须拒绝（Review Focus #1 不覆盖）。
+// TestRenderRefusesExisting 目标目录已存在必须拒绝（不覆盖）。
 func TestRenderRefusesExisting(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "modules", "demo"), 0o755); err != nil {

@@ -459,7 +459,8 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 
 	// --merge：判脏文件 git 三方合并就地写盘（用户行与上游行并存，冲突
 	// 留标记）；决策翻为 ActMerged——Apply 不再覆盖合并结果。
-	// 无 base 的撞名文件（Q6）合并不了，降级为跳过+报告（不中断整批）。
+	// 无 base 的撞名文件（本地与上游都新增、没有共同祖先基线）合并不了，
+	// 降级为跳过+报告（不中断整批）。
 	rc := reportContext{bootstrap: bootstrap, dirty: dirtyFiles}
 	if opts.Merge {
 		rc.merging = true
@@ -553,8 +554,8 @@ func dirtyWorktreeHint(bootstrap bool) string {
 }
 
 // errMergeConflicts 冲突随错误返回。清单已在报告段列出（终端与落盘报告同一
-// 份），错误只保留一句结论——命令层按错误前缀识别冲突、给独立退出码，文件
-// 清单不再重复一遍。
+// 份），错误只保留一句结论——命令层经 errors.Is（ErrMergeConflicts）识别冲突、
+// 给独立退出码，文件清单不再重复一遍。
 func errMergeConflicts(conflicts []mergeConflict, ref string) error {
 	return fmt.Errorf("%w: %d 个文件需要人工处理（清单见上方报告段与落盘报告；基线已推进到 %s，解决后再提交）",
 		ErrMergeConflicts, len(conflicts), ref)
@@ -816,7 +817,7 @@ func writeReport(w io.Writer, cls Classification, res ApplyResult, rc reportCont
 			fmt.Fprintf(w, "  %s\n", d)
 		}
 	}
-	// 新模板模块按动作分组：Q8 接收 / Q4 跳过（不复活）
+	// 新模板模块按动作分组列出：接收进 modules/ / 跳过（不复活）
 	if n := len(cls.NewTemplateModules); n > 0 {
 		var received, skipped []string
 		skipSet := map[string]bool{}
