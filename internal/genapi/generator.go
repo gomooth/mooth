@@ -35,8 +35,10 @@ type APIInfo struct {
 	Force        bool            // --force：用生成结果覆盖内容不同的文件（覆盖前原文件先备份到 .mooth-gen-backup/）
 	DryRun       bool            // --dry-run：只列出将要写入与将会冲突的文件，不写入任何文件或目录
 	// ConfirmOverwrite 未加 Force 时逐文件询问是否覆盖（交互形态由命令层注入）：
-	// 返回 true 表示同意覆盖该文件（同样先备份）；nil 表示不询问，遇到内容不同的文件直接报错。
-	ConfirmOverwrite func(path string) bool
+	// 返回 true 表示同意覆盖该文件（同样先备份）；返回错误表示确认被中止
+	// （如 Ctrl+C）——生成立即结束、不再询问后续文件，此前同意的文件也不写盘
+	// （确认阶段先于任何写盘）；nil 表示不询问，遇到内容不同的文件直接报错。
+	ConfirmOverwrite func(path string) (bool, error)
 }
 
 // FilePlan 单个目标文件的比对结果（PlanFiles 产物，零写盘）：目标不存在或内容
@@ -105,7 +107,7 @@ func GenerateAPIWithReport(info APIInfo) (RunReport, error) {
 	fmt.Printf("支持的端点: %v\n", getEndpointNames(info.Endpoints))
 
 	if info.DryRun {
-		reportDryRun(plans, info.Force)
+		reportDryRun(plans, info)
 		return report, nil
 	}
 
@@ -328,7 +330,13 @@ func confirmOverwrites(plans []FilePlan, info APIInfo) (approved map[string]bool
 		return approved, nil, divergedFilesError(diverged)
 	}
 	for _, p := range diverged {
-		if info.ConfirmOverwrite(p.Path) {
+		yes, err := info.ConfirmOverwrite(p.Path)
+		if err != nil {
+			// 确认被中止（如 Ctrl+C）：立即结束，不再询问后续文件；此时任何
+			// 文件都尚未写盘（确认先于备份与写入），此前同意的也不写入
+			return nil, nil, err
+		}
+		if yes {
 			approved[p.Path] = true
 		} else {
 			declined = append(declined, p)
@@ -349,8 +357,10 @@ func unconfirmedFilesError(declined []FilePlan) error {
 		len(declined), listItems(pathsOf(declined)))
 }
 
-// reportDryRun 预演报告：将要写入与将会冲突的两类清单（不写盘）。
-func reportDryRun(plans []FilePlan, force bool) {
+// reportDryRun 预演报告：将要写入与将会冲突的两类清单（不写盘）。带 --public
+// 时提示挂载联动不执行、其生效规则在正式生成时才确定，避免预演输出被当成
+// 挂载结论。
+func reportDryRun(plans []FilePlan, info APIInfo) {
 	var toWrite, conflicts []string
 	for _, p := range plans {
 		switch {
@@ -362,7 +372,7 @@ func reportDryRun(plans []FilePlan, force bool) {
 	}
 	fmt.Println("--dry-run 预演：不写入任何文件")
 	fmt.Print(listLines("将要写入的文件（尚不存在）：", toWrite))
-	if force {
+	if info.Force {
 		fmt.Print(listLines("将覆盖的文件（已存在且内容与生成结果不同，覆盖前原文件备份到 "+backupRootDir+"/）：", conflicts))
 	} else {
 		fmt.Print(listLines("将会冲突的文件（已存在且内容与生成结果不同）：", conflicts))
@@ -374,6 +384,9 @@ func reportDryRun(plans []FilePlan, force bool) {
 		fmt.Println("所有文件均与生成结果一致，正式生成不会改动任何文件")
 	}
 	fmt.Println("错误码、词条与面壳挂载三项联动在预演中不执行（正式生成时幂等补齐，不覆盖既有内容）")
+	if info.Public {
+		fmt.Println("--public 的挂载改动属面壳联动，预演中不执行：域已挂载则 --public 未生效（重跑不改挂公开组），未挂载才在正式生成时挂公开组")
+	}
 }
 
 // listLines 清单输出：标题行 + 缩进的条目行（「  - 」起行），空清单给「（无）」。

@@ -30,10 +30,16 @@ var cmdExamples = map[string]string{
 	"add-module":   "mooth add-module rbac --source /path/to/modules-clone",
 }
 
+// interactiveEnv 当前是否允许交互式询问：未设 --no-interactive 且 stdin 是
+// TTY（guardInteractive 与 gen-api 逐文件覆盖确认共用同一判定，不各写一遍）。
+func interactiveEnv() bool {
+	return !noInteractive && term.IsTerminal(os.Stdin.Fd())
+}
+
 // guardInteractive 交互前置守卫：TTY 且未设旗标 → nil（进 huh 正常交互）；
 // 否则返回 error（调用方打 ❌ 退出——文案含缺失参数与完整命令示例）。
 func guardInteractive(missing string, example string) error {
-	if !noInteractive && term.IsTerminal(os.Stdin.Fd()) {
+	if interactiveEnv() {
 		return nil
 	}
 	return fmt.Errorf("非交互环境（stdin 非 TTY 或 --no-interactive）不进入交互式询问；缺少参数: %s。请显式传参，例如:\n  %s", missing, example)

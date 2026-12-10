@@ -610,3 +610,59 @@ var DemoInternalError = xcode.NewWithMessage(700001, "demo 模块内部错误")
 		})
 	}
 }
+
+// TestInsertAfterLastCodeDeclVarBlockCloseUnindented var 块收尾括号须无缩进才
+// 算块尾：块内最后一条码之后还有跨行调用（其收尾括号有缩进）时，新码不得
+// 插进调用里——旧启发式把任何 trim 后为「)」的行都当块收尾。
+func TestInsertAfterLastCodeDeclVarBlockCloseUnindented(t *testing.T) {
+	src := "var (\n" +
+		"\ta = xcode.NewWithMessage(700001, \"甲\")\n" +
+		"\tb = wrap(\n" +
+		"\t\t\"参数\",\n" +
+		"\t)\n" +
+		")\n" +
+		"\nvar c = 1\n"
+	block := "var dNotFound = xcode.NewWithMessage(700002, \"乙\")"
+
+	got, ok := insertAfterLastCodeDecl(src, block)
+	if !ok {
+		t.Fatal("应找到插入位置")
+	}
+	want := "var (\n" +
+		"\ta = xcode.NewWithMessage(700001, \"甲\")\n" +
+		"\tb = wrap(\n" +
+		"\t\t\"参数\",\n" +
+		"\t)\n" +
+		")\n\n" + block + "\n\nvar c = 1\n"
+	if got != want {
+		t.Errorf("新码应落在无缩进的块尾括号之后:\n--- 实际 ---\n%s\n--- 期望 ---\n%s", got, want)
+	}
+}
+
+// TestInsertAfterLastCodeDeclAcceptsSplitCall 行尾开括号、码号在下行的拆行
+// 构造调用也算码声明行：插入位置落在整条声明（var 块）之后，而不是找不到
+// 位置退回 NOTE 锚形态。
+func TestInsertAfterLastCodeDeclAcceptsSplitCall(t *testing.T) {
+	src := "var (\n" +
+		"\taNotFound = xcode.NewWithMessage(\n" +
+		"\t\t700001,\n" +
+		"\t\t\"甲\",\n" +
+		"\t)\n" +
+		")\n" +
+		"\nvar b = 1\n"
+	block := "var cNotFound = xcode.NewWithMessage(700002, \"乙\")"
+
+	got, ok := insertAfterLastCodeDecl(src, block)
+	if !ok {
+		t.Fatal("拆行书写的构造调用（行尾开括号形态）应能定位插入位置")
+	}
+	want := "var (\n" +
+		"\taNotFound = xcode.NewWithMessage(\n" +
+		"\t\t700001,\n" +
+		"\t\t\"甲\",\n" +
+		"\t)\n" +
+		")\n\n" + block + "\n\nvar b = 1\n"
+	if got != want {
+		t.Errorf("新码应落在整条拆行声明之后:\n--- 实际 ---\n%s\n--- 期望 ---\n%s", got, want)
+	}
+}

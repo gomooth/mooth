@@ -1,6 +1,8 @@
 package genapi
 
 import (
+	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -123,6 +125,7 @@ func readBackup(t *testing.T, root, subdir, rel string) string {
 }
 
 // captureGenStdout 在 fn 执行期间捕获标准输出（逐文件清单与预演报告要断言）。
+// 读端先行排空管道：fn 的输出超过管道缓冲（64KB）时「先写完再读」会双向卡死。
 func captureGenStdout(t *testing.T, fn func()) string {
 	t.Helper()
 	saved := os.Stdout
@@ -136,13 +139,16 @@ func captureGenStdout(t *testing.T, fn func()) string {
 		_ = r.Close()
 		_ = w.Close()
 	}()
+	var buf bytes.Buffer
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(&buf, r)
+	}()
 	fn()
 	_ = w.Close()
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(out)
+	<-done
+	return buf.String()
 }
 
 // TestGenerateAPIRefusesDivergedFile 生成后手改 service.go 再重跑：未加覆盖确认
@@ -335,9 +341,9 @@ func TestGenerateAPIConfirmOverwritePerFile(t *testing.T) {
 		root, serviceGenerated, serviceHandWritten, routerHandWritten := prepare(t)
 		info := genInfo()
 		var asked []string
-		info.ConfirmOverwrite = func(rel string) bool {
+		info.ConfirmOverwrite = func(rel string) (bool, error) {
 			asked = append(asked, rel)
-			return rel == serviceFileRel
+			return rel == serviceFileRel, nil
 		}
 		err := GenerateAPI(info)
 		if err == nil {
@@ -370,7 +376,7 @@ func TestGenerateAPIConfirmOverwritePerFile(t *testing.T) {
 	t.Run("全部同意", func(t *testing.T) {
 		root, _, serviceHandWritten, routerHandWritten := prepare(t)
 		info := genInfo()
-		info.ConfirmOverwrite = func(string) bool { return true }
+		info.ConfirmOverwrite = func(string) (bool, error) { return true, nil }
 		if err := GenerateAPI(info); err != nil {
 			t.Fatalf("全部同意覆盖时应成功，实际: %v", err)
 		}
@@ -414,9 +420,9 @@ func TestGenerateAPIConfirmAllDeclinedWritesNothing(t *testing.T) {
 
 	info := genInfo()
 	var asked []string
-	info.ConfirmOverwrite = func(rel string) bool {
+	info.ConfirmOverwrite = func(rel string) (bool, error) {
 		asked = append(asked, rel)
-		return false
+		return false, nil
 	}
 	err := GenerateAPI(info)
 	if err == nil {
@@ -430,6 +436,68 @@ func TestGenerateAPIConfirmAllDeclinedWritesNothing(t *testing.T) {
 	}
 	if after := readTree(t, root); !reflect.DeepEqual(after, before) {
 		t.Errorf("全部拒绝时不得写盘，目录树前后不一致:\n--- 前 ---\n%v\n--- 后 ---\n%v", keys(before), keys(after))
+	}
+}
+
+// TestGenerateAPIConfirmAbortStopsEverything 逐文件确认被用户中止（如 Ctrl+C）：
+// 生成立即结束、不再询问后续文件，此前同意的文件也不写盘（与缺参询问的立即
+// 退出一致）——确认阶段先于备份与写入，中止发生在任何写盘之前。
+func TestGenerateAPIConfirmAbortStopsEverything(t *testing.T) {
+	root := setupOverwriteProject(t)
+	if err := GenerateAPI(genInfo()); err != nil {
+		t.Fatalf("首次生成失败: %v", err)
+	}
+	handWritten := rewriteService(t, root, "服务")
+	rewriteRouter(t, root, "路由")
+	before := readTree(t, root)
+
+	info := genInfo()
+	var asked []string
+	abortErr := errors.New("user aborted")
+	info.ConfirmOverwrite = func(rel string) (bool, error) {
+		asked = append(asked, rel)
+		if rel == serviceFileRel {
+			return true, nil // 第一个文件同意，其后中止
+		}
+		return false, abortErr
+	}
+	err := GenerateAPI(info)
+	if !errors.Is(err, abortErr) {
+		t.Fatalf("中止错误应向上传播，实际: %v", err)
+	}
+	if len(asked) != 2 {
+		t.Errorf("中止后不再询问后续文件，实际询问: %v", asked)
+	}
+	if got := readProjectFile(t, root, serviceFileRel); got != handWritten {
+		t.Errorf("中止后此前同意的文件也不写盘，service.go 应保持手写内容:\n%s", got)
+	}
+	if after := readTree(t, root); !reflect.DeepEqual(after, before) {
+		t.Errorf("中止时不得写盘，目录树前后不一致:\n--- 前 ---\n%v\n--- 后 ---\n%v", keys(before), keys(after))
+	}
+}
+
+// TestGenerateAPIDryRunPublicHint 预演不执行面壳挂载联动，--public 是否生效
+// 无从谈起：预演输出写明挂载联动不执行与 --public 届时的生效规则，避免
+// 使用者把预演输出当挂载结论。
+func TestGenerateAPIDryRunPublicHint(t *testing.T) {
+	root := setupOverwriteProject(t)
+	if err := GenerateAPI(genInfo()); err != nil {
+		t.Fatalf("首次生成失败: %v", err)
+	}
+	before := readTree(t, root)
+	pub := genInfo()
+	pub.Public = true
+	pub.DryRun = true
+	var err error
+	out := captureGenStdout(t, func() { err = GenerateAPI(pub) })
+	if err != nil {
+		t.Fatalf("预演应成功，实际: %v", err)
+	}
+	if after := readTree(t, root); !reflect.DeepEqual(after, before) {
+		t.Errorf("预演不得写盘，目录树前后不一致:\n--- 前 ---\n%v\n--- 后 ---\n%v", keys(before), keys(after))
+	}
+	if !strings.Contains(out, "--public") || !strings.Contains(out, "未生效") {
+		t.Errorf("预演输出应写明挂载联动不执行与 --public 的生效规则，实际输出:\n%s", out)
 	}
 }
 

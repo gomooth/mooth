@@ -17,6 +17,10 @@ import (
 // NewWithHTTPStatus 首参即码——account vars.go 先例；非字面量（变量间接）不匹配）。
 var ecodeNewCodeRe = regexp.MustCompile(`(?:NewWithMessage|NewWithHTTPStatus)\(\s*(\d+)`)
 
+// ecodeSplitCallLineRe 拆行书写的构造调用行：行尾是开括号、码号在下一行
+// （var 块内的多行声明）。只用于插入定位；码号提取仍按同行字面量。
+var ecodeSplitCallLineRe = regexp.MustCompile(`(?:NewWithMessage|NewWithHTTPStatus)\(\s*$`)
+
 // ecodeNoteAnchor ecode.go 的 NOTE 锚（newmod ecode.go.tmpl 产物自带；模块业务
 // 错误码区的标记——缺失即视为文件结构不明，不自动追加）。
 const ecodeNoteAnchor = "// NOTE: 模块业务错误码"
@@ -177,14 +181,14 @@ var %sNotFound = xcode.NewWithMessage(%d, "记录不存在")
 
 // insertAfterLastCodeDecl 在 src 最后一条字面量错误码声明之后插入 block（新码
 // 落在码表末尾，文件内码号自上而下按分配顺序递增）。声明跨多行时整条跨过：
-// var 块内的条目到收尾括号为止，顶层声明跨过换行续写的行。src 没有字面量
-// 错误码时返回 ok=false。
+// var 块内的条目到收尾括号为止（收尾括号须无缩进——块内跨行调用的收尾括号
+// 有缩进，不得当作块尾），顶层声明跨过换行续写的行。src 没有字面量错误码时
+// 返回 ok=false。
 func insertAfterLastCodeDecl(src, block string) (string, bool) {
 	lines := strings.Split(src, "\n")
 	last := -1
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && !strings.HasPrefix(trimmed, "//") && ecodeNewCodeRe.MatchString(line) {
+		if isCodeDeclLine(line) {
 			last = i
 		}
 	}
@@ -193,7 +197,7 @@ func insertAfterLastCodeDecl(src, block string) (string, bool) {
 	}
 	at := last + 1
 	if isIndentedLine(lines[last]) {
-		for at < len(lines) && strings.TrimSpace(lines[at]) != ")" {
+		for at < len(lines) && (isIndentedLine(lines[at]) || strings.TrimSpace(lines[at]) != ")") {
 			at++
 		}
 		if at < len(lines) {
@@ -204,6 +208,14 @@ func insertAfterLastCodeDecl(src, block string) (string, bool) {
 		at++
 	}
 	return strings.Join(insertBlockAt(lines, at, block), "\n"), true
+}
+
+// isCodeDeclLine 是否为码声明行（插入定位用）：非注释行内出现字面量码号的
+// 构造调用，或行尾开括号、码号在下行的拆行形态。
+func isCodeDeclLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return trimmed != "" && !strings.HasPrefix(trimmed, "//") &&
+		(ecodeNewCodeRe.MatchString(line) || ecodeSplitCallLineRe.MatchString(line))
 }
 
 // isIndentedLine 行首为空白（var 块内的条目、换行续写的行）。

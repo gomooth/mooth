@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"charm.land/huh/v2"
-	"github.com/charmbracelet/x/term"
 	"github.com/gomooth/mooth/internal/genapi"
 	"github.com/spf13/cobra"
 )
@@ -221,11 +220,11 @@ func finishBuildAfterPartialWrite(report genapi.RunReport, dryRun bool) error {
 // overwriteConfirm 内容不同的已有文件的逐个覆盖确认（交互形态）：TTY 且未加
 // --no-interactive 时返回询问函数，同意覆盖的文件先备份再覆盖；非交互环境返回
 // nil，内容不同的文件直接报错拒绝（缺 --force 即拒绝）。
-func overwriteConfirm() func(string) bool {
-	if noInteractive || !term.IsTerminal(os.Stdin.Fd()) {
+func overwriteConfirm() func(string) (bool, error) {
+	if !interactiveEnv() {
 		return nil
 	}
-	return func(path string) bool {
+	return func(path string) (bool, error) {
 		yes := false
 		err := huh.NewForm(huh.NewGroup(
 			huh.NewConfirm().
@@ -236,10 +235,12 @@ func overwriteConfirm() func(string) bool {
 				Value(&yes),
 		)).Run()
 		if err != nil {
-			// 询问中断（如 Ctrl+C）按不覆盖处理
-			return false
+			// 表单被中止（Ctrl+C 的 huh.ErrUserAborted 等）或出错：整次生成
+			// 立即结束，不再询问后续文件、不再写盘（与缺参询问的立即退出
+			// 一致；确认阶段先于任何写盘，此前同意的文件也尚未写入）
+			return false, fmt.Errorf("覆盖确认中止，本次生成未写入任何文件: %w", err)
 		}
-		return yes
+		return yes, nil
 	}
 }
 
