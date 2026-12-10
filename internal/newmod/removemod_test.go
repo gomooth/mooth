@@ -805,3 +805,41 @@ func TestRemoveModuleDryRunWarnsDeployedEngineSelection(t *testing.T) {
 		}
 	})
 }
+
+// TestRemoveModuleStaleOwnerIgnored 归属表里的残登记（模块目录已不存在——
+// 绕过 mooth 删除的残留）不算「仍被使用」：最后一个真实使用方退役时接线
+// 照常拆除，报告提示残登记可手工清理。
+func TestRemoveModuleStaleOwnerIgnored(t *testing.T) {
+	root, modulesDir := setupEngineProject(t, "kafka")
+	if err := engineenable.AddOwner(root, "kafka", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := engineenable.AddOwner(root, "kafka", "ghost"); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runRemove(t, root, modulesDir, "x", false)
+	if err != nil {
+		t.Fatalf("退役失败: %v\n%s", err, out)
+	}
+
+	enginesSrc, rerr := os.ReadFile(filepath.Join(root, engineenable.EnginesRelPath))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if strings.Contains(string(enginesSrc), `mqhelper.RegisterEngine("kafka"`) {
+		t.Errorf("残登记不算仍被使用，kafka 注册块应被拆除:\n%s", enginesSrc)
+	}
+	cfgData, rerr := os.ReadFile(filepath.Join(root, "storage", "config", "config.example.toml"))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if strings.Contains(string(cfgData), "[consumer.kafka]") {
+		t.Errorf("kafka 配置段应随拆除移除:\n%s", cfgData)
+	}
+	for _, want := range []string{"ghost", "已不存在模块的登记"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("退役报告应提示残登记 %q:\n%s", want, out)
+		}
+	}
+}

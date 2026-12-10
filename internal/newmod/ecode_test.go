@@ -118,6 +118,65 @@ func TestScanEcodeRangeIgnoresMarketSegment(t *testing.T) {
 	}
 }
 
+// TestScanEcodeRangeMixedMarket 自建段与市场段并存（自建 11-14 加市场 101xxx）：
+// 市场段不挤占自建段，下一空段按自建序列取 15——两类号段互不干扰的混合场景。
+func TestScanEcodeRangeMixedMarket(t *testing.T) {
+	dir := t.TempDir()
+	for seg := 11; seg <= 14; seg++ {
+		writeModule(t, dir, fmt.Sprintf("mod%02d", seg), fmt.Sprintf("ecode: %dxxx", seg))
+	}
+	writeModule(t, dir, "rbac", "# rbac 模块\n\necode: 101xxx\n\n说明文字。")
+
+	seg, err := ScanEcodeRange(dir)
+	if err != nil {
+		t.Fatalf("自建段与市场段并存不应致扫描失败: %v", err)
+	}
+	if seg != 15 {
+		t.Errorf("市场段不占自建序列，下一空段应 15，实际 %d", seg)
+	}
+}
+
+// TestScanEcodeRangeMarketDuplicate 两个市场模块声明同一市场段与自建段双声明
+// 同性质（号段必须全仓唯一）：静默放行会让撞码在运行期才暴露，硬错误报出。
+func TestScanEcodeRangeMarketDuplicate(t *testing.T) {
+	dir := t.TempDir()
+	writeModule(t, dir, "rbac", "ecode: 101xxx")
+	writeModule(t, dir, "notify", "ecode: 101xxx")
+
+	_, err := ScanEcodeRange(dir)
+	if err == nil {
+		t.Fatal("两个市场模块声明同一市场段应报错（号段必须全仓唯一）")
+	}
+	if !strings.Contains(err.Error(), "101xxx") || !strings.Contains(err.Error(), "rbac") || !strings.Contains(err.Error(), "notify") {
+		t.Errorf("错误应点名冲突段与两个模块，实际: %v", err)
+	}
+}
+
+// TestDeclaredSegmentOwner genapi 连带创建的跨模块段唯一性对拍入口：
+// 自建段占用返回占用者、空段返回空串；目录里有市场模块时不报错（市场号段
+// 不占自建段）——此前市场段声明按越域报错，连带创建在装有市场模块的项目里
+// 全部失败；本用例锁定放宽后的行为。
+func TestDeclaredSegmentOwner(t *testing.T) {
+	dir := t.TempDir()
+	writeModule(t, dir, "example", "ecode: 11xxx")
+	writeModule(t, dir, "rbac", "# rbac 模块\n\necode: 101xxx\n\n说明文字。")
+
+	owner, err := DeclaredSegmentOwner(dir, 11)
+	if err != nil {
+		t.Fatalf("自建段占用查询失败: %v", err)
+	}
+	if owner != "example" {
+		t.Errorf("11 段占用者应 example，实际 %q", owner)
+	}
+
+	if owner, err = DeclaredSegmentOwner(dir, 12); err != nil {
+		t.Fatalf("空段查询失败: %v", err)
+	}
+	if owner != "" {
+		t.Errorf("未占用段的占用者应空串，实际 %q", owner)
+	}
+}
+
 // TestCheckEcodeSegmentWithMarketModule 显式指定号段时，目录下的市场模块声明
 // 同样不构成占用、不致检查失败（显式入口与自动扫描同一号段纪律）。
 func TestCheckEcodeSegmentWithMarketModule(t *testing.T) {

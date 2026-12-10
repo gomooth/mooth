@@ -176,7 +176,7 @@ func removeModule(opts RemoveOptions, disable func(out io.Writer, repoRoot, engi
 	fmt.Fprintf(out, "✅ 模块树已删除: %s\n", filepath.ToSlash(moduleDir))
 
 	if err := RegenManifest(modulesDir); err != nil {
-		return fmt.Errorf("模块 %s 树已删除, 但清单重生成失败: %w; 执行 mooth regen-manifest 修复清单（引擎接线未处理，归属登记 %s 仍含该模块）",
+		return fmt.Errorf("模块 %s 树已删除, 但清单重生成失败: %w; 执行 mooth regen-manifest 修复清单（引擎接线未处理，归属登记 %s 仍含该模块；regen-manifest 也失败时，手工从 modules/modules.go 删除该模块的注册行）",
 			opts.Name, err, engineenable.OwnersFile)
 	}
 
@@ -211,6 +211,28 @@ func otherOwners(modules []string, module string) []string {
 	return slices.DeleteFunc(slices.Clone(modules), func(m string) bool { return m == module })
 }
 
+// liveOwners 把使用方清单按「模块目录是否还在盘上」分两半：绕过 mooth 删除的
+// 模块会在归属表里留下残登记——目录已不在的登记不算「仍被使用」（接线该拆
+// 就拆），调用方对 gone 部分单独提示（手工清理或重装获得一致归属）。
+func liveOwners(rootDir string, modules []string) (live, gone []string) {
+	for _, m := range modules {
+		if _, err := os.Stat(filepath.Join(rootDir, "modules", m)); err == nil {
+			live = append(live, m)
+		} else {
+			gone = append(gone, m)
+		}
+	}
+	return live, gone
+}
+
+// warnStaleOwners 归属表里有已不存在模块的登记时提示（接线处置与残留并存）。
+func warnStaleOwners(out io.Writer, gone []string) {
+	if len(gone) > 0 {
+		fmt.Fprintf(out, "⚠️  归属表里仍有已不存在模块的登记: %s（绕过 mooth 删除的残留——它们不算「仍被使用」，可手工从 %s 清理）\n",
+			strings.Join(gone, "、"), engineenable.OwnersFile)
+	}
+}
+
 // describeEnginePlan 预演的引擎接线清单：模块登记过的引擎逐个写明退役后的
 // 处置（按 engines.go 的现状：带标记的注册块拆得掉，不带标记的拆不掉，定位
 // 不到注册块的接线异常），另列已接线但没有归属记录、不会自动拆除的引擎。
@@ -223,8 +245,10 @@ func describeEnginePlan(out io.Writer, rootDir, module string, owned []string, o
 	}
 	fmt.Fprintln(out, "🔗 引擎接线:")
 	for _, engine := range owned {
-		if others := otherOwners(owners[engine], module); len(others) > 0 {
-			fmt.Fprintf(out, "  - %s: 仍被模块 %s 使用，接线保留\n", engine, strings.Join(others, "、"))
+		live, gone := liveOwners(rootDir, otherOwners(owners[engine], module))
+		warnStaleOwners(out, gone)
+		if len(live) > 0 {
+			fmt.Fprintf(out, "  - %s: 仍被模块 %s 使用，接线保留\n", engine, strings.Join(live, "、"))
 			continue
 		}
 		desc, unwired := describeTeardown(rootDir, engine)
@@ -249,8 +273,8 @@ func describeTeardown(rootDir, engine string) (desc string, unwired bool) {
 		return fmt.Sprintf("接线异常，实际执行会在删除前报错（%v）", err), false
 	case marked > 0:
 		// 部分注册块不带标记（unmarked > 0）时引擎没有彻底离线，注册表里仍有它
-		return fmt.Sprintf("模块退役后没有模块使用它，将拆除接线（%s 的注册块与 import 行、两份配置文件的引擎段、go mod tidy）",
-			engineenable.EnginesRelPath), unmarked == 0
+		return fmt.Sprintf("模块退役后没有模块使用它，将拆除接线（%s 的 %d 个带标记注册块及其 import 行、两份配置文件的 [consumer.%s]/[producer.%s] 段、go mod tidy）",
+			engineenable.EnginesRelPath, marked, engine, engine), unmarked == 0
 	case unmarked > 0:
 		return "注册块不带 mooth 标记（手工接线或旧版 mooth 留下），不会自动拆除", false
 	default:
@@ -335,8 +359,10 @@ func retireEngines(out io.Writer, rootDir, module string, owned []string, owners
 			printManualTeardown(out, engine, "如已无人使用请手工拆除")
 			continue
 		}
-		if remaining > 0 {
-			fmt.Fprintf(out, "🔗 引擎 %s 接线保留（仍被模块 %s 使用）\n", engine, strings.Join(otherOwners(owners[engine], module), "、"))
+		live, gone := liveOwners(rootDir, otherOwners(owners[engine], module))
+		warnStaleOwners(out, gone)
+		if remaining > 0 && len(live) > 0 {
+			fmt.Fprintf(out, "🔗 引擎 %s 接线保留（仍被模块 %s 使用）\n", engine, strings.Join(live, "、"))
 			continue
 		}
 		if err := disable(out, rootDir, engine); err != nil {
@@ -346,9 +372,16 @@ func retireEngines(out io.Writer, rootDir, module string, owned []string, owners
 			causes = append(causes, err)
 		}
 	}
-	for _, engine := range unowned {
-		fmt.Fprintf(out, "⚠️  引擎 %s 已接线但没有归属记录（手工接线或旧版 mooth 留下），未拆除\n", engine)
-		printManualTeardown(out, engine, "如已无人使用请手工拆除")
+	// 无归属的已接线引擎：每引擎一行列出（不逐引擎重复三步手工说明——
+	// 旧模板形态三个引擎都在时，报告会被同一段步骤拉长三倍），步骤按
+	// <引擎> 占位列一次。
+	if len(unowned) > 0 {
+		fmt.Fprintf(out, "⚠️  %d 个引擎已接线但没有归属记录（手工接线或旧版 mooth 留下），不会自动拆除: %s\n",
+			len(unowned), strings.Join(unowned, "、"))
+		fmt.Fprintf(out, "   如已无人使用请逐引擎手工拆除（<引擎> 代入各引擎名）:\n")
+		for i, step := range genericManualTeardownSteps() {
+			fmt.Fprintf(out, "   %d. %s\n", i+1, step)
+		}
 	}
 	switch len(failed) {
 	case 0:
@@ -369,6 +402,16 @@ func printManualTeardown(out io.Writer, engine, lead string) {
 	fmt.Fprintf(out, "   %s:\n", lead)
 	for i, step := range engineenable.ManualTeardownSteps(engine) {
 		fmt.Fprintf(out, "   %d. %s\n", i+1, step)
+	}
+}
+
+// genericManualTeardownSteps 多个无归属引擎共用一份手工步骤（<引擎> 为占位，
+// 逐个代入）——内容与 engineenable.ManualTeardownSteps 逐条对应。
+func genericManualTeardownSteps() []string {
+	return []string{
+		"删除 " + engineenable.EnginesRelPath + " 中各引擎的消费与生产两个注册块及其 import 行",
+		"删除 storage/config/config.example.toml 与 storage/config/config.toml 中的 [consumer.<引擎>] 与 [producer.<引擎>] 段",
+		"执行 go mod tidy",
 	}
 }
 

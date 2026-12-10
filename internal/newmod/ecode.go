@@ -111,7 +111,8 @@ func DeclaredSegmentOwner(modulesDir string, seg int) (string, error) {
 
 // declaredSegments 收集各模块声明的号段：返回占用表、占用者表与缺少声明的
 // 模块名列表。声明重复（同段两模块）视为硬错误（号段冲突）。市场模块的六位
-// 号段声明不占自建号段，不进占用表与占用者表。
+// 号段声明不占自建号段，不进占用表与占用者表，但市场段内的同段双声明同报
+// 硬错误——号段全仓唯一的纪律不因段域而异，静默放行会让撞码在运行期才暴露。
 func declaredSegments(modulesDir string) (map[int]bool, map[int]string, []string, error) {
 	entries, err := os.ReadDir(modulesDir)
 	if err != nil {
@@ -120,6 +121,7 @@ func declaredSegments(modulesDir string) (map[int]bool, map[int]string, []string
 
 	taken := map[int]bool{}
 	owner := map[int]string{}
+	marketOwner := map[string]string{} // 市场号段声明串（如 101xxx）的占用者（同段双声明同报硬错误）
 	var missing []string
 	for _, e := range entries {
 		if !e.IsDir() {
@@ -139,6 +141,10 @@ func declaredSegments(modulesDir string) (map[int]bool, map[int]string, []string
 			// 用户去补一条本就存在的声明。
 			if loose := ecodeLooseLineRe.FindStringSubmatch(string(readme)); loose != nil {
 				if isMarketSegment(loose[1]) {
+					if prev, ok := marketOwner[loose[1]]; ok {
+						return nil, nil, nil, fmt.Errorf("模块 %s 与 %s 声明了同一 ecode 号段 %sxxx（号段必须全仓唯一）", prev, name, loose[1])
+					}
+					marketOwner[loose[1]] = name
 					continue
 				}
 				return nil, nil, nil, fmt.Errorf("模块 %s 声明段 %sxxx 越可分配区间（11-99；10 段属族平台码），请迁移该模块号段或用 --ecode-start 显式指定", name, loose[1])
