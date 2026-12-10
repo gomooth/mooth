@@ -97,15 +97,11 @@ func Classify(marketTracked, cloneTracked []string, meta *MarketMeta) (plan Sync
 
 // upstreamModuleDirs 克隆跟踪集里仍存在的出厂模块目录名——modules/<名>/
 // 下至少一个跟踪文件（git 跟踪集以文件为单位，目录存在即有文件在册）。
+// 路径解析复用 moduleDirOf，两处不各写一遍。
 func upstreamModuleDirs(cloneTracked []string) map[string]bool {
 	dirs := make(map[string]bool)
 	for _, p := range cloneTracked {
-		rest, ok := strings.CutPrefix(p, "modules/")
-		if !ok {
-			continue
-		}
-		name, file, ok := strings.Cut(rest, "/")
-		if ok && file != "" {
+		if name, ok := moduleDirOf(p); ok {
 			dirs[name] = true
 		}
 	}
