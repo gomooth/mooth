@@ -3,6 +3,7 @@ package addmod
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -80,6 +81,51 @@ func TestCheckFeatures(t *testing.T) {
 func TestModuleMarkFileSuffix(t *testing.T) {
 	if ModuleMarkFile != ".mooth-module.toml" {
 		t.Fatalf("ModuleMarkFile = %q, want .mooth-module.toml", ModuleMarkFile)
+	}
+}
+
+// TestLoadModuleMetaVersionAndStrict 版本键与严格未知键：声明含 version 键
+// 读出版本串；不含为空串；拼错键（versoin）直接报错且信息点名该键。
+func TestLoadModuleMetaVersionAndStrict(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, ModuleMarkFile), []byte(`
+name = "rbac"
+version = "0.2.0"
+requires = ["internal/registry/registry.go:RegisterAdminRoleCheck"]
+`), 0o644)
+	meta, err := LoadModuleMeta(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Version != "0.2.0" {
+		t.Errorf("Version = %q, want 0.2.0", meta.Version)
+	}
+
+	// 不含 version 键：空串
+	dir = t.TempDir()
+	os.WriteFile(filepath.Join(dir, ModuleMarkFile), []byte(`
+name = "rbac"
+`), 0o644)
+	meta, err = LoadModuleMeta(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Version != "" {
+		t.Errorf("Version = %q, want 空串", meta.Version)
+	}
+
+	// 未知键：报错且信息点名
+	dir = t.TempDir()
+	os.WriteFile(filepath.Join(dir, ModuleMarkFile), []byte(`
+name = "rbac"
+versoin = "0.2.0"
+`), 0o644)
+	_, err = LoadModuleMeta(dir)
+	if err == nil {
+		t.Fatal("未知键应报错")
+	}
+	if !strings.Contains(err.Error(), "versoin") {
+		t.Errorf("错误信息应点名未知键 versoin: %v", err)
 	}
 }
 

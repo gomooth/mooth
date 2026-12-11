@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
 // ModuleMarkFile 市场侧模块声明标记（结构化元数据带格式后缀——家族命名
@@ -14,8 +16,9 @@ const ModuleMarkFile = ".mooth-module.toml"
 // ModuleMeta 模块安装前置声明（modules/<name>/ModuleMarkFile——市场模块
 // 声明对目标模板仓的能力依赖，安装器据此对拍拒绝不兼容基线）。
 type ModuleMeta struct {
-	Name     string
-	Requires []string // 「相对路径:特征串」——目标仓源码须含的特征锚
+	Name     string   `toml:"name"`
+	Version  string   `toml:"version"`  // 最近一次发布的版本（不带 v；从未发布为空串）
+	Requires []string `toml:"requires"` // 「相对路径:特征串」——目标仓源码须含的特征锚
 }
 
 // LoadModuleMeta 读模块元数据（无文件返回 nil 非错误——无声明不设闸）。
@@ -30,53 +33,23 @@ func LoadModuleMeta(moduleRoot string) (*ModuleMeta, error) {
 	return parseModuleMeta(string(data))
 }
 
-// parseModuleMeta 极简 TOML 子集解析（name 字符串+requires 字符串数组）。
+// parseModuleMeta 标准 TOML 解析（BurntSushi——与 parseMarketMeta、
+// LoadIndex 同库同口径）。严格未知键：拼错的键（如 versoin）直接报错
+// 而非静默忽略——这份声明守护安装前置对拍与版本号读取，宁可严报。
 func parseModuleMeta(src string) (*ModuleMeta, error) {
-	meta := &ModuleMeta{}
-	inArray := false
-	for _, raw := range strings.Split(src, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if inArray {
-			if strings.HasPrefix(line, "]") {
-				inArray = false
-				continue
-			}
-			// 数组项：以引号包裹
-			inner := strings.Trim(line, ",")
-			inner = strings.Trim(strings.TrimSpace(inner), `"`)
-			if inner != "" {
-				meta.Requires = append(meta.Requires, inner)
-			}
-			continue
-		}
-		switch {
-		case strings.HasPrefix(line, "name"):
-			meta.Name = strings.Trim(strings.SplitN(line, "=", 2)[1], ` "`)
-		case strings.HasPrefix(line, "requires"):
-			rest := strings.TrimSpace(strings.SplitN(line, "=", 2)[1])
-			if strings.HasPrefix(rest, "[") {
-				inArray = true
-				rest = strings.TrimPrefix(rest, "[")
-				if strings.HasSuffix(rest, "]") {
-					rest = strings.TrimSuffix(rest, "]")
-					inArray = false
-				}
-				rest = strings.Trim(rest, ",")
-				if item := strings.Trim(strings.TrimSpace(rest), `"`); item != "" {
-					meta.Requires = append(meta.Requires, item)
-				}
-			} else {
-				// 单值形态
-				if item := strings.Trim(rest, `"`); item != "" {
-					meta.Requires = append(meta.Requires, item)
-				}
-			}
-		}
+	var meta ModuleMeta
+	md, err := toml.Decode(src, &meta)
+	if err != nil {
+		return nil, fmt.Errorf("模块声明解析失败: %w", err)
 	}
-	return meta, nil
+	if unknown := md.Undecoded(); len(unknown) > 0 {
+		keys := make([]string, 0, len(unknown))
+		for _, k := range unknown {
+			keys = append(keys, k.String())
+		}
+		return nil, fmt.Errorf("模块声明含未知键 %s（修正键名或升级 mooth）", strings.Join(keys, ", "))
+	}
+	return &meta, nil
 }
 
 // CheckFeatures 特征对拍闸：逐条「路径:特征串」读目标仓文件（剥 // 注释
