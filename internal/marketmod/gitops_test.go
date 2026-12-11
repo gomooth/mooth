@@ -186,6 +186,124 @@ func TestGitOpsErrorPaths(t *testing.T) {
 	}
 }
 
+func TestTagAnnotated(t *testing.T) {
+	origin, _, sha2 := buildOrigin(t)
+
+	if err := TagAnnotated(origin, "v1.0.0", "发版 v1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	// 附注 tag 的对象类型应为 "tag"（轻量 tag 是 "commit"）
+	if typ := strings.TrimSpace(execGit(t, origin, "cat-file", "-t", "v1.0.0")); typ != "tag" {
+		t.Errorf("附注 tag 对象类型应为 tag: %q", typ)
+	}
+	if target := strings.TrimSpace(execGit(t, origin, "rev-parse", "v1.0.0^{commit}")); target != sha2 {
+		t.Errorf("tag 应指向 sha2: %s", target)
+	}
+	if msg := strings.TrimSpace(execGit(t, origin, "tag", "-l", "--format=%(contents)", "v1.0.0")); msg != "发版 v1.0.0" {
+		t.Errorf("tag 消息读回错: %q", msg)
+	}
+
+	// 重复打同名 tag 应报错
+	if err := TagAnnotated(origin, "v1.0.0", "again"); err == nil {
+		t.Fatal("重复打 tag 应报错")
+	}
+}
+
+func TestPathChanged(t *testing.T) {
+	origin, _, _ := buildOrigin(t)
+	dst := cloneOf(t, origin)
+
+	// 基线：tag 后子树无变更
+	execGit(t, dst, "tag", "-a", "v1", "-m", "v1")
+	changed, err := PathChanged(dst, "v1", "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed {
+		t.Error("tag 后子树应无变更")
+	}
+
+	// 提交一笔改子树内文件 → true
+	if err := os.WriteFile(filepath.Join(dst, "b", "keep.txt"), []byte("k2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	execGit(t, dst, "add", "-A")
+	execGit(t, dst, "commit", "-q", "-m", "touch subtree")
+	if changed, err = PathChanged(dst, "v1", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if !changed {
+		t.Error("子树有新提交应判变")
+	}
+
+	// 子树变更后重打 tag，再提交一笔只改子树之外 → false
+	//（diff 是快照对比：基线 ref 必须取子树变更之后）
+	execGit(t, dst, "tag", "-a", "v2", "-m", "v2")
+	if err := os.WriteFile(filepath.Join(dst, "a.txt"), []byte("v9"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	execGit(t, dst, "add", "-A")
+	execGit(t, dst, "commit", "-q", "-m", "touch outside")
+	if changed, err = PathChanged(dst, "v2", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if changed {
+		t.Error("子树外提交不应判变")
+	}
+
+	// ref 不可达应报错而非 panic
+	if _, err := PathChanged(dst, "no-such-ref", "b"); err == nil {
+		t.Fatal("不可达 ref 应报错")
+	}
+}
+
+func TestCountCommits(t *testing.T) {
+	origin, _, _ := buildOrigin(t)
+	dst := cloneOf(t, origin)
+
+	execGit(t, dst, "tag", "-a", "v1", "-m", "v1")
+
+	// 一笔只改子树外（不计）+ 一笔改子树（计）+ 一笔只改子树外（不计）
+	if err := os.WriteFile(filepath.Join(dst, "a.txt"), []byte("v3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	execGit(t, dst, "add", "-A")
+	execGit(t, dst, "commit", "-q", "-m", "outside 1")
+
+	if err := os.WriteFile(filepath.Join(dst, "b", "keep.txt"), []byte("k2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	execGit(t, dst, "add", "-A")
+	execGit(t, dst, "commit", "-q", "-m", "inside")
+
+	if err := os.WriteFile(filepath.Join(dst, "a.txt"), []byte("v4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	execGit(t, dst, "add", "-A")
+	execGit(t, dst, "commit", "-q", "-m", "outside 2")
+
+	n, err := CountCommits(dst, "v1", "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("子树提交数应=1（跳过子树外提交）: %d", n)
+	}
+
+	// 全子树对照：tag 起 HEAD 共 3 笔
+	if n, err = CountCommits(dst, "v1", "."); err != nil {
+		t.Fatal(err)
+	}
+	if n != 3 {
+		t.Errorf("整仓提交数应=3: %d", n)
+	}
+
+	// ref 不可达应报错
+	if _, err := CountCommits(dst, "no-such-ref", "b"); err == nil {
+		t.Fatal("不可达 ref 应报错")
+	}
+}
+
 func TestCloneUpstreamWithRef(t *testing.T) {
 	origin, _, sha2 := buildOrigin(t)
 	execGit(t, origin, "tag", "stable", sha2)

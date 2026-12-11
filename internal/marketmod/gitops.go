@@ -99,6 +99,41 @@ func ChangedFiles(cloneDir, fromSHA, toSHA string) ([]string, error) {
 	return files, nil
 }
 
+// TagAnnotated 在 repoRoot 打附注 tag（git tag -a -m）。
+func TagAnnotated(repoRoot, tag, msg string) error {
+	_, err := runGit(repoRoot, "tag", "-a", tag, "-m", msg)
+	return err
+}
+
+// PathChanged 子树 path 自 ref 到 HEAD 是否有变更。
+// git diff --quiet 的退出码语义：0=无差异、1=有差异、其它=出错
+// （如 ref 不可达）——runGit 把一切非零当错误，无法区分 1，故此处
+// 自行执行并按三分支判别（同 modver.Unreleased 先例）。
+func PathChanged(repoRoot, ref, path string) (bool, error) {
+	err := exec.Command("git", "-C", repoRoot, "diff", "--quiet", ref, "HEAD", "--", path).Run()
+	if err == nil {
+		return false, nil
+	}
+	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+		return true, nil
+	}
+	return false, fmt.Errorf("比较子树差异失败 %s -- %s: %w", ref, path, err)
+}
+
+// CountCommits 子树 path 自 ref 到 HEAD 的提交数
+// （git rev-list --count <ref>..HEAD -- <path>，只改别处的提交不计入）。
+func CountCommits(repoRoot, ref, path string) (int, error) {
+	out, err := runGit(repoRoot, "rev-list", "--count", ref+"..HEAD", "--", path)
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return 0, fmt.Errorf("提交数解析失败 %q: %w", out, err)
+	}
+	return n, nil
+}
+
 // CommitPaths 提交显式路径的新文件 + 全部跟踪变更：git add <newPaths…>
 // → git add -u → 无变更返回 (false, nil)（空提交跳过）；有变更则提交返回
 // (true, nil)。永不 git add -A——未跟踪散落物（构建产物/本地配置）不入库。
