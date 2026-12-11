@@ -361,8 +361,8 @@ func TestE2EUpgradeBreakingGateLegacyBaseline(t *testing.T) {
 	if !strings.Contains(out.String(), "非破坏性变更") || !strings.Contains(out.String(), "Remark") {
 		t.Errorf("报告应含非破坏性变更段（Thing.Remark 新增）:\n%s", out.String())
 	}
-	if !strings.Contains(out.String(), "装时快照已按新格式写回") {
-		t.Errorf("旧格式基线升级应提示快照已写回:\n%s", out.String())
+	if !strings.Contains(out.String(), "装时基线已按新格式写回（format=3，记录模块版本与取版 ref）") {
+		t.Errorf("旧格式基线升级应提示基线已按新格式写回:\n%s", out.String())
 	}
 	raw, err := os.ReadFile(filepath.Join(moduleRoot, addmod.BaselineFile))
 	if err != nil {

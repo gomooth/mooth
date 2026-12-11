@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gomooth/mooth/internal/addmod"
+	"github.com/gomooth/mooth/internal/modver"
 	"github.com/gomooth/mooth/internal/newmod"
 )
 
@@ -84,7 +85,7 @@ func Upgrade(opts Options) error {
 	if b == nil {
 		return fmt.Errorf("模块 %s 无装时基线（存量安装形态）——remove-module 后 add-module 重装一次获得基线", opts.Name)
 	}
-	if strings.HasPrefix(b.Version, "local:") {
+	if addmod.IsLocalBaseline(b) {
 		return fmt.Errorf("模块 %s 的基线为本地目录形态（%s），无升级基线——remove-module 后改用远端或 git clone 形态源重装", opts.Name, b.Version)
 	}
 
@@ -94,20 +95,46 @@ func Upgrade(opts Options) error {
 		return err
 	}
 
-	// 4. 源组合：CLI 旗标 > 装时记录源 > DefaultRemote；取版解析（缺省
-	// 最新发布版；Temp 目录用完即清）
+	// 4. 源组合：CLI 旗标 > 装时记录源（缓存路径归一回远端）> DefaultRemote；
+	// 缺省取最新发布版（远端版本发现在这里做一次，目标版传给 Resolve）
 	remote, source := opts.Remote, opts.Source
 	if source == "" && remote == "" {
-		remote = b.Source
-		if remote == "" {
+		if remote = addmod.NormalizeSource(b.Source); remote == "" {
+			// 归一失败不静默：私有市场仓存量基线会拿官方版本表比对，提示显式 --remote
+			fmt.Fprintf(out, "⚠️ 模块 %s 的基线源无法归一（缓存已清且非官方市场指纹）——已回退官方市场仓比对；如使用私有市场仓请显式 --remote\n", opts.Name)
 			remote = addmod.DefaultRemote
 		}
 	}
+	want := strings.TrimSpace(opts.Version)
+	latest := ""
+	if source == "" {
+		// 远端形态才做版本发现（缺省取最新发布版）；本地源取当前内容语义，
+		// 版本发现不适用
+		tags, tagsErr := modver.Tags(remote, opts.Name)
+		if tagsErr == nil {
+			latest = modver.Latest(tags)
+		} else if want == "" {
+			return fmt.Errorf("取版本列表失败: %v", tagsErr)
+		}
+		if want == "" && latest == "" {
+			return fmt.Errorf("模块 %s 尚无发布版本（市场仓没有 %s/v* tag）——用 --version HEAD 安装当前主干内容", opts.Name, opts.Name)
+		}
+	}
+	inst := modver.Installed{Name: opts.Name, Version: b.Version, Ref: b.Ref, Format: b.Format}
+
+	// 5. 「已是最新发布版」快速出口（零克隆）：有本地修改而未表态的树先走
+	// 下面的判脏拒绝（要目标树对照上游差异），其余在取版之前直出
+	refuse := !dirty.Clean() && !opts.Force && !opts.Merge
+	if want == "" && latest != "" && !refuse && !modver.IsHead(inst) && b.Ref == modver.Tag(opts.Name, latest) {
+		fmt.Fprintf(out, "✅ 模块 %s 已是最新发布版（%s），无需升级\n", opts.Name, latest)
+		return nil
+	}
+
 	res, err := addmod.Resolve(addmod.Options{
 		Name:     opts.Name,
 		Remote:   remote,
 		Source:   source,
-		Version:  opts.Version,
+		Version:  targetVersionOf(want, latest),
 		CacheDir: opts.CacheDir,
 	})
 	if err != nil {
@@ -119,12 +146,28 @@ func Upgrade(opts Options) error {
 	srcDir := res.Dir
 	targetModuleRoot := filepath.Join(srcDir, "modules", opts.Name)
 
-	// 5. 有本地修改而未加旗标：拒绝——改动清单 + 上游差异概要 + 按 git 状态的出路
-	if !dirty.Clean() && !opts.Force && !opts.Merge {
+	// 6. 有本地修改而未加旗标：拒绝——改动清单 + 上游差异概要 + 按 git 状态的出路
+	if refuse {
 		return fmt.Errorf("%s", dirtyRefusal(opts.Name, moduleRoot, targetModuleRoot, dirty, targetRoot))
 	}
 
-	// 6. 破坏闸：模型（结构体名键）与枚举/错误码/路由三类快照对拍 → 拒绝（宁严勿松）
+	// 7. 文件集哈希（同版判定与未发布内容表态共用，破坏闸之前取齐）
+	targetHashes, err := addmod.TreeHashes(targetModuleRoot)
+	if err != nil {
+		return err
+	}
+
+	// 7.5 未发布内容表态：已装为主干内容、缺省目标恰是它声明过的最新发布版
+	// 而内容又不一致时，缺省取版会覆盖未发布内容——表态后再升
+	if want == "" && modver.IsHead(inst) && latest == b.Version {
+		if dirty.Clean() && sameFileSet(b.Files, targetHashes) {
+			fmt.Fprintf(out, "✅ 模块 %s 已装内容与最新发布版 %s 一致，无需升级\n", opts.Name, latest)
+			return nil
+		}
+		return fmt.Errorf("模块 %s 已装为未发布内容（%s），与最新发布版 %s 内容不一致，缺省取最新发布版会覆盖它——表态取版再升级:\n  - --version HEAD：以装时主干内容为准（重装即恢复）\n  - --version %s：改取最新发布版", opts.Name, b.Version, latest, latest)
+	}
+
+	// 8. 破坏闸：模型（结构体名键）与枚举/错误码/路由三类快照对拍 → 拒绝（宁严勿松）
 	targetModels, targetEnums, targetCodes, targetRoutes, err := addmod.SnapshotModels(targetModuleRoot)
 	if err != nil {
 		return fmt.Errorf("解析目标版快照失败: %w", err)
@@ -140,7 +183,7 @@ func Upgrade(opts Options) error {
 		return fmt.Errorf("目标版本含破坏性变更，无自动升级路径——remove-module 后 add-module 重装并自行迁移数据:\n%s", changeReport(breaking, nonBreaking))
 	}
 
-	// 7. 预检复跑（特征闸+三方依赖——先于任何写盘；Install 内还会再跑同闸）
+	// 9. 预检复跑（特征闸+三方依赖——先于任何写盘；Install 内还会再跑同闸）
 	if meta, err := addmod.LoadModuleMeta(targetModuleRoot); err != nil {
 		return fmt.Errorf("读模块元数据失败: %w", err)
 	} else if meta != nil && len(meta.Requires) > 0 {
@@ -156,17 +199,10 @@ func Upgrade(opts Options) error {
 		return fmt.Errorf("新版本引入了目标仓未声明的依赖——先执行:\n  go get %s", strings.Join(missing, " \n  go get "))
 	}
 
-	// 8. 同版幂等
-	targetHashes, err := addmod.TreeHashes(targetModuleRoot)
-	if err != nil {
-		return err
-	}
+	// 10. 同版幂等（文件集哈希为权威）
 	if dirty.Clean() && sameFileSet(b.Files, targetHashes) {
-		version := opts.Version
-		if version == "" {
-			version = b.Version
-		}
-		fmt.Fprintf(out, "✅ 模块 %s 已是该版本（%s），无需升级\n", opts.Name, version)
+		fmt.Fprintf(out, "✅ 模块 %s 已是该版本（%s），无需升级\n", opts.Name,
+			modver.Display(modver.Installed{Name: opts.Name, Version: res.Version, Ref: res.Ref}))
 		return nil
 	}
 
@@ -176,7 +212,7 @@ func Upgrade(opts Options) error {
 		writeChangeSection(out, fmt.Sprintf("非破坏性变更（%d 项，随升级生效）", len(nonBreaking)), nonBreaking)
 	}
 
-	// 9. 预演：零写盘
+	// 11. 预演：零写盘
 	if opts.DryRun {
 		dryRunReport(out, opts.Name, moduleRoot, targetModuleRoot, targetHashes, configPath, dirty)
 		return nil
@@ -210,7 +246,7 @@ func Upgrade(opts Options) error {
 		}
 	}
 
-	// 10. 干净执行（--force 跳过判脏但闸与检测照跑，上方已过）
+	// 12. 干净执行（--force 跳过判脏但闸与检测照跑，上方已过）
 	if !dirty.Clean() && opts.Force {
 		discarded := append(append(append([]string{}, dirty.Changed...), dirty.Extra...), dirty.Removed...)
 		fmt.Fprintf(out, "⚠️  --force 将丢弃以下本地修改（%d 项）:\n", len(discarded))
@@ -226,7 +262,7 @@ func Upgrade(opts Options) error {
 		return err
 	}
 	if b.Format < addmod.BaselineSnapshotFormat {
-		fmt.Fprintf(out, "ℹ️  装时快照已按新格式写回（format=%d）；枚举、错误码与路由路径三项保护自下一次升级起生效\n", addmod.BaselineSnapshotFormat)
+		fmt.Fprintf(out, "ℹ️  装时基线已按新格式写回（format=%d，记录模块版本与取版 ref）\n", addmod.BaselineSnapshotFormat)
 	}
 	if len(merged.conflicted) > 0 {
 		version := opts.Version
@@ -236,6 +272,15 @@ func Upgrade(opts Options) error {
 		return errMergeConflicts(merged, version)
 	}
 	return nil
+}
+
+// targetVersionOf 取版目标：显式版本优先，缺省取最新发布版（HEAD 形态原样
+// 传递给 Resolve 归一）。
+func targetVersionOf(want, latest string) string {
+	if want != "" {
+		return want
+	}
+	return latest
 }
 
 // executeUpgrade 执行段：捕获配置原文 → 备份旧树 → 剥段 → 装新版 →
@@ -336,7 +381,8 @@ func executeUpgrade(out io.Writer, opts Options, res addmod.Resolved, moduleRoot
 		fmt.Fprintf(out, "🎉 收尾: 处理需要人工处理的文件 → 重启服务（AutoMigrate 补列）→ 跑 %s 自举命令（如 sync-permissions）→ 提交一次获得新基线\n", opts.Name)
 	default:
 		_ = os.RemoveAll(backupDir)
-		fmt.Fprintf(out, "✅ 模块 %s 升级完成\n", opts.Name)
+		fmt.Fprintf(out, "✅ 模块 %s 已升到 %s\n", opts.Name,
+			modver.Display(modver.Installed{Name: opts.Name, Version: res.Version, Ref: res.Ref}))
 		fmt.Fprintf(out, "🎉 收尾: 重启服务（AutoMigrate 补列）→ 跑 %s 自举命令（如 sync-permissions）→ 建议提交一次获得新基线\n", opts.Name)
 	}
 	return nil

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BurntSushi/toml"
 	"github.com/gomooth/mooth/internal/addmod"
 )
 
@@ -401,5 +402,271 @@ func TestNoteKeptBackupWritesGitignore(t *testing.T) {
 	}
 	if string(got) != "*\n" {
 		t.Errorf("应写入内容为 * 的 .gitignore，实际 %q", got)
+	}
+}
+
+// fxRewriteBaseline 把基线改写后原样写回（手工构造形态用）。
+func fxRewriteBaseline(t *testing.T, moduleRoot string, b *addmod.Baseline) {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(moduleRoot, addmod.BaselineFile), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fxCacheFileCount 缓存目录下的文件总数（零克隆断言用）。
+func fxCacheFileCount(t *testing.T, cache string) int {
+	t.Helper()
+	n := 0
+	if err := filepath.Walk(cache, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			n++
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// fxMarketCommitSha 市场仓某 ref 指向的提交 sha。
+func fxMarketCommitSha(t *testing.T, market, ref string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", market, "rev-parse", ref+"^{commit}").Output()
+	if err != nil {
+		t.Fatalf("取 %s 提交失败: %v", ref, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// TestUpgradeDefaultsToLatest 缺省取版：不带 --version 升到最新发布版
+// （0.3.0-broken 预发布不计）。
+func TestUpgradeDefaultsToLatest(t *testing.T) {
+	market, target, cache := buildFxFixture(t)
+	fxInstall(t, market, target, cache, "0.1.0")
+	opts := fxUpgradeOpts(market, target, cache, "")
+	var buf bytes.Buffer
+	opts.Out = &buf
+	if err := Upgrade(opts); err != nil {
+		t.Fatalf("缺省升级失败: %v", err)
+	}
+	b, err := addmod.LoadBaseline(filepath.Join(target, "modules", "rbac"))
+	if err != nil || b == nil {
+		t.Fatalf("装后应有新基线: %v %v", b, err)
+	}
+	if b.Version != "0.2.0" || b.Ref != "rbac/v0.2.0" {
+		t.Fatalf("新基线 Version/Ref = %q/%q, want 0.2.0/rbac/v0.2.0", b.Version, b.Ref)
+	}
+	if got := fxRead(t, filepath.Join(target, "modules", "rbac", "service.go")); got != fxSvcV2 {
+		t.Fatalf("service.go 应为 v2 内容:\n%s", got)
+	}
+}
+
+// TestUpgradeAlreadyLatest 已装即最新发布版：快速出口零克隆（缓存条目不变）。
+func TestUpgradeAlreadyLatest(t *testing.T) {
+	market, target, cache := buildFxFixture(t)
+	fxInstall(t, market, target, cache, "0.2.0")
+	before := fxCacheFileCount(t, cache)
+	opts := fxUpgradeOpts(market, target, cache, "")
+	var buf bytes.Buffer
+	opts.Out = &buf
+	if err := Upgrade(opts); err != nil {
+		t.Fatalf("已最新再升应幂等直出: %v", err)
+	}
+	if !strings.Contains(buf.String(), "已是最新发布版（0.2.0）") {
+		t.Fatalf("输出应含已是最新发布版文案: %q", buf.String())
+	}
+	if after := fxCacheFileCount(t, cache); after != before {
+		t.Fatalf("快速出口应零克隆（缓存条目 %d → %d）", before, after)
+	}
+}
+
+// TestUpgradeLegacyCachePathSource 现存缺陷回归：装时基线的 source 被写成
+// 缓存克隆路径（旧版 mooth 的记录形态）——缓存克隆只含装时 tag，按它取版
+// 永远「已是该版本」；归一回远端后缺省升级必须真正推进到最新发布版。
+func TestUpgradeLegacyCachePathSource(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	market, target, _ := buildFxFixture(t)
+	cache := filepath.Join(os.Getenv("HOME"), ".mooth", "market")
+	fxInstall(t, market, target, cache, "0.1.0")
+	cached := addmod.CachedSource("rbac", market, "0.1.0", cache)
+	if cached == "" {
+		t.Fatal("装后缓存里应有 0.1.0 克隆")
+	}
+	moduleRoot := filepath.Join(target, "modules", "rbac")
+	b, err := addmod.LoadBaseline(moduleRoot)
+	if err != nil || b == nil {
+		t.Fatalf("装后应有基线: %v %v", b, err)
+	}
+	b.Source = cached
+	fxRewriteBaseline(t, moduleRoot, b)
+
+	opts := Options{ // 不带旗标：Remote/Source 均空，走基线来源归一
+		Name: "rbac", CacheDir: cache,
+		ModulesDir: filepath.Join(target, "modules"),
+		ConfigPath: filepath.Join(target, "storage", "config", "config.toml"),
+		Out:        nil,
+	}
+	var buf bytes.Buffer
+	opts.Out = &buf
+	if err := Upgrade(opts); err != nil {
+		t.Fatalf("缓存路径基线的缺省升级应成功: %v", err)
+	}
+	if got := fxRead(t, filepath.Join(moduleRoot, "service.go")); got != fxSvcV2 {
+		t.Fatalf("service.go 应推进到 v2:\n%s", got)
+	}
+	if strings.Contains(buf.String(), "已是该版本") {
+		t.Fatalf("不得误报已是该版本: %q", buf.String())
+	}
+}
+
+// TestUpgradeLegacyBaselineUpgrades format=2 旧格式基线（version 记装时提交
+// sha、无 ref）：缺省升级成功推进，基线按 format=3 写回。
+func TestUpgradeLegacyBaselineUpgrades(t *testing.T) {
+	market, target, cache := buildFxFixture(t)
+	fxInstall(t, market, target, cache, "0.1.0")
+	moduleRoot := filepath.Join(target, "modules", "rbac")
+	b, err := addmod.LoadBaseline(moduleRoot)
+	if err != nil || b == nil {
+		t.Fatalf("装后应有基线: %v %v", b, err)
+	}
+	b.Version = fxMarketCommitSha(t, market, "rbac/v0.1.0")
+	b.Ref = ""
+	b.Format = 2
+	fxRewriteBaseline(t, moduleRoot, b)
+
+	var buf bytes.Buffer
+	opts := fxUpgradeOpts(market, target, cache, "")
+	opts.Out = &buf
+	if err := Upgrade(opts); err != nil {
+		t.Fatalf("旧格式基线缺省升级应成功: %v", err)
+	}
+	nb, err := addmod.LoadBaseline(moduleRoot)
+	if err != nil || nb == nil {
+		t.Fatalf("装后应有新基线: %v %v", nb, err)
+	}
+	if nb.Format != 3 {
+		t.Fatalf("新基线 Format = %d, want 3", nb.Format)
+	}
+	if nb.Version != "0.2.0" || nb.Ref != "rbac/v0.2.0" {
+		t.Fatalf("新基线 Version/Ref = %q/%q, want 0.2.0/rbac/v0.2.0", nb.Version, nb.Ref)
+	}
+	if !strings.Contains(buf.String(), "format=3") {
+		t.Fatalf("输出应含 format=3 写回提示: %q", buf.String())
+	}
+}
+
+// TestUpgradeRejectsMissingModuleVersion 指了市场没有的版本：报错含可用
+// 版本与整仓 tag 退役说明。
+func TestUpgradeRejectsMissingModuleVersion(t *testing.T) {
+	market, target, cache := buildFxFixture(t)
+	fxInstall(t, market, target, cache, "0.1.0")
+	err := Upgrade(fxUpgradeOpts(market, target, cache, "v0.8.0"))
+	if err == nil {
+		t.Fatal("不存在的版本应拒绝")
+	}
+	if !strings.Contains(err.Error(), "可用") || !strings.Contains(err.Error(), "整仓 tag") {
+		t.Fatalf("错误应含可用版本与整仓 tag 说明: %v", err)
+	}
+}
+
+// TestUpgradeHeadInstalledContentDiffers 已装为未发布内容且与最新发布版内容
+// 不一致：缺省升级拒绝并给 --version HEAD / --version 0.2.0 两条表态出路；
+// 显式表态均可升级。
+func TestUpgradeHeadInstalledContentDiffers(t *testing.T) {
+	market, target, cache := buildFxFixture(t)
+	// 市场在 0.2.0 之后追加一笔改 rbac 的提交（恢复 module.go 并改写
+	// service.go，不打 tag——未发布内容）
+	fxWrite(t, market, "modules/rbac/module.go", fxModuleGo)
+	fxWrite(t, market, "modules/rbac/service.go", fxSvcRewritten)
+	fxCommit(t, market, "head work")
+	if err := addmod.Install(addmod.Options{
+		Name: "rbac", Remote: market, Version: "HEAD", CacheDir: cache,
+		ModulesDir: filepath.Join(target, "modules"),
+		ConfigPath: filepath.Join(target, "storage", "config", "config.toml"),
+	}); err != nil {
+		t.Fatalf("HEAD 安装失败: %v", err)
+	}
+
+	err := Upgrade(fxUpgradeOpts(market, target, cache, ""))
+	if err == nil {
+		t.Fatal("未发布内容与最新发布版不一致时缺省升级应拒绝")
+	}
+	if !strings.Contains(err.Error(), "--version HEAD") || !strings.Contains(err.Error(), "--version 0.2.0") {
+		t.Fatalf("报错应含两条表态出路: %v", err)
+	}
+
+	// 显式 --version 0.2.0 可升
+	if err := Upgrade(fxUpgradeOpts(market, target, cache, "0.2.0")); err != nil {
+		t.Fatalf("显式 0.2.0 升级应成功: %v", err)
+	}
+	// 显式 --version HEAD 可升（重新取当前主干内容）
+	if err := Upgrade(fxUpgradeOpts(market, target, cache, "HEAD")); err != nil {
+		t.Fatalf("显式 HEAD 升级应成功: %v", err)
+	}
+	if got := fxRead(t, filepath.Join(target, "modules", "rbac", "service.go")); got != fxSvcRewritten {
+		t.Fatalf("HEAD 升级后 service.go 应为主干内容:\n%s", got)
+	}
+}
+
+// TestUpgradeHeadInstalledContentEqual HEAD 恰为 0.2.0 提交时经 --version HEAD
+// 安装：缺省升级直出「已装内容与最新发布版一致」。
+func TestUpgradeHeadInstalledContentEqual(t *testing.T) {
+	market, target, cache := buildFxFixture(t)
+	// 让默认分支 HEAD 恰为 0.2.0 提交（tag 保留）
+	fxGit(t, market, "reset", "-q", "--hard", "rbac/v0.2.0")
+	if err := addmod.Install(addmod.Options{
+		Name: "rbac", Remote: market, Version: "HEAD", CacheDir: cache,
+		ModulesDir: filepath.Join(target, "modules"),
+		ConfigPath: filepath.Join(target, "storage", "config", "config.toml"),
+	}); err != nil {
+		t.Fatalf("HEAD 安装失败: %v", err)
+	}
+	var buf bytes.Buffer
+	opts := fxUpgradeOpts(market, target, cache, "")
+	opts.Out = &buf
+	if err := Upgrade(opts); err != nil {
+		t.Fatalf("内容一致时缺省升级应直出: %v", err)
+	}
+	if !strings.Contains(buf.String(), "已装内容与最新发布版 0.2.0 一致") {
+		t.Fatalf("输出应含内容一致文案: %q", buf.String())
+	}
+}
+
+// TestMergeRefUnreachableReportsVersion 基线 ref 指向不存在的 tag：--merge
+// 取不到装时内容的报错含「装时内容」与基线版本号。
+func TestMergeRefUnreachableReportsVersion(t *testing.T) {
+	market, target, cache := buildFxFixture(t)
+	fxInstall(t, market, target, cache, "0.1.0")
+	moduleRoot := filepath.Join(target, "modules", "rbac")
+	svc := filepath.Join(moduleRoot, "service.go")
+	if err := os.WriteFile(svc, []byte(fxSvcV1+"\n// 本地改动\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := addmod.LoadBaseline(moduleRoot)
+	if err != nil || b == nil {
+		t.Fatalf("装后应有基线: %v %v", b, err)
+	}
+	b.Ref = "rbac/v9.9.9"
+	fxRewriteBaseline(t, moduleRoot, b)
+	// --merge 需要 git 仓：目标仓建仓提交（本地改动先于提交——历史里没有
+	// 与基线哈希相符的版本，逼出向市场源补取装时内容的路径）
+	fxGit(t, target, "init", "-q")
+	fxCommit(t, target, "init")
+
+	opts := fxUpgradeOpts(market, target, cache, "")
+	opts.Merge = true
+	err = Upgrade(opts)
+	if err == nil {
+		t.Fatal("ref 不可达应拒绝")
+	}
+	if !strings.Contains(err.Error(), "装时内容") || !strings.Contains(err.Error(), "0.1.0") {
+		t.Fatalf("报错应含装时内容与基线版本号: %v", err)
 	}
 }
