@@ -58,6 +58,21 @@ func Latest(versions []string) string {
 	return best
 }
 
+// LatestAll 返回版本列表中的最大值（含预发布——预发布版也是已发布事实），
+// 无合法版本返回空串。
+func LatestAll(versions []string) string {
+	best := ""
+	for _, v := range versions {
+		if !IsValid(v) {
+			continue
+		}
+		if best == "" || Compare(v, best) > 0 {
+			best = v
+		}
+	}
+	return best
+}
+
 // Since 返回版本列表中严格晚于 version 的正式版，按升序排列。
 func Since(versions []string, version string) []string {
 	var stable []string

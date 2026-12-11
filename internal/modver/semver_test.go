@@ -93,3 +93,23 @@ func TestMajorAndPrerelease(t *testing.T) {
 		t.Fatal("IsPrerelease(1.0.0) 期望 false")
 	}
 }
+
+// TestLatestAll 含预发布的全量最大值：预发布版也是已发布事实，取最大值不
+// 排除（发布链「目标须大于全部已有 tag」与声明对拍的基准）。
+func TestLatestAll(t *testing.T) {
+	if got := LatestAll([]string{"0.2.0", "0.3.0-beta.1", "0.1.0"}); got != "0.3.0-beta.1" {
+		t.Fatalf("LatestAll = %q, 期望 0.3.0-beta.1", got)
+	}
+	if got := LatestAll([]string{"1.1.0-beta.1", "1.0.0"}); got != "1.1.0-beta.1" {
+		t.Fatalf("LatestAll = %q, 期望 1.1.0-beta.1", got)
+	}
+	if got := LatestAll([]string{"0.2.0", "0.1.0"}); got != "0.2.0" {
+		t.Fatalf("LatestAll(纯正式) = %q, 期望 0.2.0", got)
+	}
+	if got := LatestAll(nil); got != "" {
+		t.Fatalf("LatestAll(nil) = %q, 期望空串", got)
+	}
+	if got := LatestAll([]string{"not-a-version"}); got != "" {
+		t.Fatalf("LatestAll(非法版本) = %q, 期望空串", got)
+	}
+}
