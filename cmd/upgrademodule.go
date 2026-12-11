@@ -49,9 +49,13 @@ var upgradeModuleCmd = &cobra.Command{
 升级后：重启服务（AutoMigrate 幂等补列）→ 跑模块自举命令（如
 rbac:sync-permissions）→ 建议提交一次获得新基线。
 
+版本与基线：目标版本按「模块版本」指定（--version，如 0.5.0 / rbac/v0.5.0；
+缺省升到该模块最新发布版，--version HEAD 取主干当前内容），判脏与合并都以
+装时基线为基准。
+
 示例:
   mooth upgrade-module rbac
-  mooth upgrade-module rbac --version v0.5.0
+  mooth upgrade-module rbac --version 0.5.0
   mooth upgrade-module rbac --dry-run`,
 	Args: cobra.ExactArgs(1), // 破坏性命令族：参数显式，不进交互模式
 	Run: func(cmd *cobra.Command, args []string) {
@@ -93,7 +97,7 @@ func upgradeModuleOptions(name string) upmod.Options {
 }
 
 func init() {
-	upgradeModuleCmd.Flags().StringVar(&upgradeModuleVersion, "version", "", "远端 tag 取版（如 v0.5.0；缺省=默认分支 HEAD）")
+	upgradeModuleCmd.Flags().StringVar(&upgradeModuleVersion, "version", "", "升级到的模块版本（如 0.5.0 / rbac/v0.5.0；缺省=市场源默认分支 HEAD——装的是未发布内容）")
 	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleForce, "force", false, "显式放弃本地修改（破坏性——已提交形态可 cherry-pick 捞回）")
 	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleMerge, "merge", false, "逐文件三方合并保留本地修改（冲突标记留在工作区；没有冲突标记的人工处理情形同样以退出码 2 结束；与 --force 互斥）")
 	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleDryRun, "dry-run", false, "预演：只输出变更摘要，不写入")

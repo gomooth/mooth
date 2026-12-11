@@ -58,6 +58,40 @@ func TestUpgradeModuleHelpDescribesMerge(t *testing.T) {
 	}
 }
 
+// TestUpgradeModuleHelpDescribesModuleVersion upgrade-module 帮助文案按「模块
+// 版本」新语义描述：不再说「远端 tag 取版」，--version 旗标说明含「模块版本」
+// 与「HEAD」。
+func TestUpgradeModuleHelpDescribesModuleVersion(t *testing.T) {
+	cmd := upgradeModuleCmdOf(t)
+	if strings.Contains(cmd.Long, "远端 tag 取版") {
+		t.Errorf("命令说明不应再说「远端 tag 取版」:\n%s", cmd.Long)
+	}
+	if strings.Contains(cmd.Long, "缺省=市场源默认分支 HEAD") {
+		t.Errorf("命令说明不应再说「缺省=市场源默认分支 HEAD」（实际缺省升最新发布版）:\n%s", cmd.Long)
+	}
+	if !strings.Contains(cmd.Long, "缺省升到该模块最新发布版") {
+		t.Errorf("命令说明应写明缺省升到最新发布版:\n%s", cmd.Long)
+	}
+	if !strings.Contains(cmd.Long, "--version HEAD") {
+		t.Errorf("命令说明应写明 HEAD 取主干当前内容:\n%s", cmd.Long)
+	}
+	if strings.Contains(cmd.Long, "--version v0.5.0") {
+		t.Errorf("示例应用不带 v 前缀的版本写法（--version 0.5.0）:\n%s", cmd.Long)
+	}
+	if !strings.Contains(cmd.Long, "模块版本") {
+		t.Errorf("命令说明应按「模块版本」语义描述:\n%s", cmd.Long)
+	}
+	flag := cmd.Flags().Lookup("version")
+	if flag == nil {
+		t.Fatal("缺旗标 --version")
+	}
+	for _, want := range []string{"模块版本", "HEAD"} {
+		if !strings.Contains(flag.Usage, want) {
+			t.Errorf("--version 旗标说明应含 %q: %s", want, flag.Usage)
+		}
+	}
+}
+
 // helpParagraph 说明文本里以 marker 开头的那一段（到下一个空行为止）；没有这一段
 // 返回空串。
 func helpParagraph(long, marker string) string {

@@ -19,7 +19,7 @@ import (
 // Options 升级参数。
 type Options struct {
 	Name       string // 模块名（modules/ 下目录名）
-	Version    string // 远端 tag 取版（空=默认分支 HEAD——与 add-module 同口径）
+	Version    string // 目标模块版本（空=升到最新发布版；HEAD=主干当前内容）
 	Remote     string // 市场仓远端（显式旗标）
 	Source     string // 本地市场源路径（显式旗标；优先级最高）
 	CacheDir   string // 远端克隆缓存（空=~/.mooth/market；测试注入）

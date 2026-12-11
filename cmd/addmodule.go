@@ -8,8 +8,35 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/gomooth/mooth/internal/addmod"
+	"github.com/gomooth/mooth/internal/modver"
+	"github.com/gomooth/mooth/internal/newmod"
 	"github.com/spf13/cobra"
 )
+
+// addModuleSourceLabel 安装源展示行：远端缺省=默认市场仓；版本缺省=@latest。
+func addModuleSourceLabel(remote, version string) string {
+	r := remote
+	if r == "" {
+		r = "默认市场仓"
+	}
+	v := version
+	if v == "" {
+		v = "latest"
+	}
+	return r + " @" + v
+}
+
+// installedLabel 装后模块的版本标签三形态：nil 基线或 local: 形态=本地源当前
+// 内容；ref 非版本 tag（HEAD/提交）=<版本>+head（未发布内容）；其余=发布版本串。
+func installedLabel(b *addmod.Baseline, name string) string {
+	if b == nil || strings.HasPrefix(b.Version, "local:") {
+		return "本地源当前内容"
+	}
+	if modver.IsHead(modver.Installed{Name: name, Version: b.Version, Ref: b.Ref, Format: b.Format}) {
+		return b.Version + "+head（未发布内容）"
+	}
+	return b.Version
+}
 
 var (
 	addModuleSource  string
@@ -17,7 +44,8 @@ var (
 	addModuleRemote  string
 )
 
-// addModuleCmd 安装成品模块（市场形态：本地源先行，远端/版本后续版本）。
+// addModuleCmd 安装成品模块（缺省取市场源最新发布版；--source 本地源取当前
+// 内容，远端与模块版本同样可用）。
 var addModuleCmd = &cobra.Command{
 	Use:   "add-module <name>",
 	Short: "从市场仓安装成品模块",
@@ -60,14 +88,7 @@ var addModuleCmd = &cobra.Command{
 
 		src := addModuleSource
 		if src == "" {
-			if addModuleVersion != "" {
-				src = addModuleRemote + " @" + addModuleVersion
-			} else {
-				src = addModuleRemote + " @latest"
-				if addModuleRemote == "" {
-					src = "默认市场仓 @latest"
-				}
-			}
+			src = addModuleSourceLabel(addModuleRemote, addModuleVersion)
 		}
 		fmt.Printf("开始安装模块:\n  模块: %s\n  源: %s\n", name, src)
 		if addModuleSource != "" {
@@ -94,48 +115,34 @@ var addModuleCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		fmt.Println("✅ 模块安装完成")
+		// 装后基线取版本标签；读失败按空标签处理——安装本身成功了
+		base, _ := addmod.LoadBaseline(filepath.Join(newmod.DefaultModulesDir, name))
+		fmt.Printf("✅ 模块 %s %s 安装完成\n", name, installedLabel(base, name))
 		fmt.Printf("🎉 收尾: 重启服务 → 跑 %s:sync-permissions 命令 → 管理面配角色\n", name)
 	},
 }
 
-// promptForAddModuleArgs 交互式补参（模块名+源路径，huh 形态沿
-// promptForNewModuleArgs 先例）。
+// promptForAddModuleArgs 交互式补参（只问模块名——默认从市场仓按模块版本装；
+// 本地源走命令行 --source，huh 形态沿 promptForNewModuleArgs 先例）。
 func promptForAddModuleArgs(name *string) error {
-	var fields []huh.Field
-	if *name == "" {
-		fields = append(fields, huh.NewInput().
-			Title("请输入模块名 (如: rbac):").
-			Description("市场仓 modules/ 下的目录名").
-			Value(name).
-			Validate(func(s string) error {
-				if strings.TrimSpace(s) == "" {
-					return fmt.Errorf("模块名不能为空")
-				}
-				return nil
-			}))
-	}
-	if addModuleSource == "" {
-		fields = append(fields, huh.NewInput().
-			Title("请输入市场源路径 (--source):").
-			Description("本地市场仓 clone 的路径（完整模板同构形态）").
-			Value(&addModuleSource).
-			Validate(func(s string) error {
-				if strings.TrimSpace(s) == "" {
-					return fmt.Errorf("源路径不能为空")
-				}
-				return nil
-			}))
-	}
-	if len(fields) == 0 {
+	if *name != "" {
 		return nil
 	}
-	return huh.NewForm(huh.NewGroup(fields...)).Run()
+	return huh.NewForm(huh.NewGroup(huh.NewInput().
+		Title("请输入模块名 (如: rbac):").
+		Description("市场仓 modules/ 下的目录名").
+		Value(name).
+		Validate(func(s string) error {
+			if strings.TrimSpace(s) == "" {
+				return fmt.Errorf("模块名不能为空")
+			}
+			return nil
+		}))).Run()
 }
 
 func init() {
 	addModuleCmd.Flags().StringVar(&addModuleSource, "source", "", "本地市场仓 clone 路径（优先级最高——离线/开发态逃生门）")
-	addModuleCmd.Flags().StringVar(&addModuleVersion, "version", "", "远端 tag 取版（如 v0.4.0；缺省=默认分支 HEAD）")
+	addModuleCmd.Flags().StringVar(&addModuleVersion, "version", "", "按模块版本取版（如 0.4.0 / rbac/v0.4.0；缺省=市场源默认分支 HEAD——装的是未发布内容）")
 	addModuleCmd.Flags().StringVar(&addModuleRemote, "remote", "", "市场仓远端地址（缺省 github.com/gomooth/modules）")
 	rootCmd.AddCommand(addModuleCmd)
 }
