@@ -1,5 +1,6 @@
-// doctor 一键体检：六检查编排——mooth 自身 / 模板仓识别 / layout
-// 对拍（复用甲）/ config 完整性 / 引擎接线一致性 / 编译（复用乙）。只读零写入。
+// doctor 一键体检：七检查编排——mooth 自身 / 模板仓识别 / layout
+// 对拍（复用甲）/ config 完整性 / 引擎接线一致性 / 编译（复用乙）/ 已装市场
+// 模块更新检查。只读零写入。
 // 分级总原则：运行时确定红 = fail；上手未完成 / 运行时可容错 = warn；检查
 // 无对象 = skip（doctor 不越权做配置校验器——启动报错归平台层）。退出码语义
 // （cmd 层落）：有 fail → 1，仅 warn/skip → 0。
@@ -12,7 +13,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gomooth/mooth/internal/addmod"
 	"github.com/gomooth/mooth/internal/engineenable"
+	"github.com/gomooth/mooth/internal/modver"
 	"github.com/gomooth/mooth/internal/newmod"
 )
 
@@ -68,10 +71,19 @@ const qstModule = "server-api"
 // 合法不配——模板仓自身工作 config 就缺此段）。
 var requiredConfigSections = []string{"[server]", "[app]", "[data]", "[consumer]"}
 
-// RunDoctor 在 repoRoot 跑六检查并返回报告（各检查自吞错转 fail/warn，
+// DoctorOptions 体检运行选项：Offline 跳过市场模块的联网更新检查；
+// Inspect 注入已装模块巡检替身（nil 时用 addmod.Inspect——测试不联网）。
+// 巡检替身与 Inspect 同签名：状态列 + 警告行（归一失败等非致命事项）。
+type DoctorOptions struct {
+	Offline bool
+	Inspect func([]addmod.Installed, string) ([]modver.Status, []string)
+}
+
+// RunDoctor 在 repoRoot 跑七检查并返回报告（各检查自吞错转 fail/warn，
 // 顶层无 error）。检查顺序：mooth → repo 识别（失败则下游全 skip）→ layout →
-// config → engines（config 缺失时只核对依赖行与驱动钉版，不跳过）→ build。
-func RunDoctor(repoRoot string) Report {
+// config → engines（config 缺失时只核对依赖行与驱动钉版，不跳过）→ build →
+// modules（已装市场模块更新检查，永不 fail）。
+func RunDoctor(repoRoot string, opts DoctorOptions) Report {
 	rep := Report{Mooth: MoothInfo{
 		ModuleVersion: ResolveModuleVersion(),
 		LayoutVersion: newmod.TemplateLayoutVersion,
@@ -83,7 +95,7 @@ func RunDoctor(repoRoot string) Report {
 	_, statErr := os.Stat(enginesPath)
 	if statErr != nil || modulePath(filepath.Join(repoRoot, "go.mod")) != qstModule {
 		rep.add("repo", StatusFail, "非模板仓根（找不到 internal/server/queuer/engines.go 或 go.mod module 名非 "+qstModule+"）——doctor 须在 quick-server-template 根目录执行")
-		for _, n := range []string{"layout", "config", "engines", "build"} {
+		for _, n := range []string{"layout", "config", "engines", "build", "modules"} {
 			rep.add(n, StatusSkip, "依赖模板仓识别")
 		}
 		return rep
@@ -125,7 +137,78 @@ func RunDoctor(repoRoot string) Report {
 	} else {
 		rep.add("build", StatusOK, buildStep+" 与 "+vetStep+" 均通过")
 	}
+
+	// ⑥ 已装市场模块更新检查（doctor 在模板仓根执行，modules 目录即 repoRoot/modules）
+	st, detail = modulesCheck(filepath.Join(repoRoot, "modules"), opts)
+	rep.add("modules", st, detail)
 	return rep
+}
+
+// modulesCheck 已装市场模块巡检（只读零写入，永不 fail——模块更新的处置归
+// add-module/upgrade-module 通道，doctor 只把状态摆上台面）：
+//
+//   - 无已装（无基线且无损坏）→ skip。
+//   - Offline 且已装 → ok「--offline，未检查更新」，不触网（Inspect 不被调用）。
+//   - 有损坏基线 / 有未能检查（unknown）/ 有可升级（behind、unreleased、legacy）
+//     → warn，逐项点名；全为最新发布版 → ok。
+func modulesCheck(modulesDir string, opts DoctorOptions) (Status, string) {
+	installed, corrupt := addmod.LoadInstalled(modulesDir)
+	if len(installed) == 0 && len(corrupt) == 0 {
+		return StatusSkip, "未安装市场模块"
+	}
+	names := make([]string, 0, len(installed))
+	for _, it := range installed {
+		names = append(names, it.Name)
+	}
+
+	// 损坏基线先摆上台面（offline 分支同样要看见——损坏是本机事实、与网络无关）
+	var parts []string
+	warn := false
+	if len(corrupt) > 0 {
+		warn = true
+		parts = append(parts, "安装基线损坏（remove-module 后 add-module 重装获得基线）: "+strings.Join(corrupt, "、"))
+	}
+
+	if opts.Offline {
+		detail := fmt.Sprintf("已装 %d 个市场模块（--offline，未检查更新）: %s", len(installed), strings.Join(names, "、"))
+		if warn {
+			return StatusWarn, detail + "；" + strings.Join(parts, "；")
+		}
+		return StatusOK, detail
+	}
+
+	inspect := opts.Inspect
+	if inspect == nil {
+		inspect = addmod.Inspect
+	}
+	var unknown, upgradable []string
+	statuses, warnings := inspect(installed, "")
+	for _, w := range warnings {
+		warn = true
+		parts = append(parts, w)
+	}
+	for _, st := range statuses {
+		switch st.State {
+		case modver.StateLatest:
+			// 已最新，不占文案
+		case modver.StateUnknown:
+			unknown = append(unknown, st.Module)
+		default: // behind / unreleased / legacy：可升级
+			upgradable = append(upgradable, fmt.Sprintf("%s %s → %s（%s）", st.Module, st.Version, st.Latest, modver.Describe(st)))
+		}
+	}
+	if len(unknown) > 0 {
+		warn = true
+		parts = append(parts, "未能检查模块更新: "+strings.Join(unknown, "、"))
+	}
+	if len(upgradable) > 0 {
+		warn = true
+		parts = append(parts, "有可升级模块: "+strings.Join(upgradable, "；"))
+	}
+	if warn {
+		return StatusWarn, strings.Join(parts, "；")
+	}
+	return StatusOK, fmt.Sprintf("已装 %d 个市场模块，均为最新发布版: %s", len(installed), strings.Join(names, "、"))
 }
 
 // configCheck 段完整性：必需段缺谁列谁（warn——运行时容错归一是平台行为，

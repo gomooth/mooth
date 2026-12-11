@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gomooth/mooth/internal/addmod"
 	"github.com/gomooth/mooth/internal/engineenable"
+	"github.com/gomooth/mooth/internal/modver"
 	"github.com/gomooth/mooth/internal/newmod"
 )
 
@@ -55,7 +57,7 @@ func statusOf(t *testing.T, rep Report, check string) (Status, string) {
 // TestDoctorHealthy 正常基座：全 ok、HasFail false（编译检查真跑 fixture）；
 // build 项成功文案点名自检的两步（构建与静态检查），不得只提构建。
 func TestDoctorHealthy(t *testing.T) {
-	rep := RunDoctor(copyFixture(t))
+	rep := RunDoctor(copyFixture(t), DoctorOptions{})
 	for _, check := range []string{"repo", "layout", "config", "engines", "build"} {
 		if st, detail := statusOf(t, rep, check); st != StatusOK {
 			t.Errorf("%s 应 ok，实际 %s: %s", check, st, detail)
@@ -77,7 +79,7 @@ func TestDoctorVirginClone(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "storage", "config", "config.toml")); err != nil {
 		t.Fatal(err)
 	}
-	rep := RunDoctor(dir)
+	rep := RunDoctor(dir, DoctorOptions{})
 	st, detail := statusOf(t, rep, "config")
 	if st != StatusWarn || !strings.Contains(detail, "cp storage/config") {
 		t.Errorf("virgin config 应 warn 且指路 cp，实际 %s: %s", st, detail)
@@ -105,7 +107,7 @@ func TestDoctorMissingProducerSegment(t *testing.T) {
 	if err := os.WriteFile(cfg, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rep := RunDoctor(dir)
+	rep := RunDoctor(dir, DoctorOptions{})
 	st, detail := statusOf(t, rep, "config")
 	if st != StatusOK || !strings.Contains(detail, "producer") {
 		t.Errorf("缺可选段 [producer] 应 ok 且说明懒构造，实际 %s: %s", st, detail)
@@ -129,7 +131,7 @@ func TestDoctorEngineWiringGap(t *testing.T) {
 	if err := os.WriteFile(cfg, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rep := RunDoctor(dir)
+	rep := RunDoctor(dir, DoctorOptions{})
 	st, detail := statusOf(t, rep, "engines")
 	if st != StatusFail {
 		t.Fatalf("切 kafka 未接线应 fail，实际 %s: %s", st, detail)
@@ -153,7 +155,7 @@ func TestDoctorEngineEmptySemantics(t *testing.T) {
 	if err := os.WriteFile(cfg, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rep := RunDoctor(dir)
+	rep := RunDoctor(dir, DoctorOptions{})
 	// consumer 空 → ok（归一）；producer 空 → ok 但 detail 必须说懒构造
 	// 未配（producer 无运行时归一——qst mqhelper
 	// GetProducer 对空 engine 返回 ErrProducerNotConfigured，doctor 若称
@@ -514,11 +516,11 @@ func TestDoctorNotQstRoot(t *testing.T) {
 	if err := os.WriteFile(gm, []byte("module foo\n\ngo 1.27\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rep := RunDoctor(dir)
+	rep := RunDoctor(dir, DoctorOptions{})
 	if st, _ := statusOf(t, rep, "repo"); st != StatusFail {
 		t.Errorf("非模板根 repo 应 fail")
 	}
-	for _, check := range []string{"layout", "config", "engines", "build"} {
+	for _, check := range []string{"layout", "config", "engines", "build", "modules"} {
 		if st, _ := statusOf(t, rep, check); st != StatusSkip {
 			t.Errorf("%s 应 skip（依赖模板仓识别），实际 %s", check, st)
 		}
@@ -535,7 +537,7 @@ func TestDoctorLayoutDrift(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, markFile), []byte("TEMPLATE_LAYOUT_V7\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rep := RunDoctor(dir)
+	rep := RunDoctor(dir, DoctorOptions{})
 	st, detail := statusOf(t, rep, "layout")
 	if st != StatusFail || !strings.Contains(detail, InstallHint) {
 		t.Errorf("升级方向 layout 应 fail 且含重装指令，实际 %s: %s", st, detail)
@@ -544,7 +546,7 @@ func TestDoctorLayoutDrift(t *testing.T) {
 
 // TestDoctorJSONSchema --json 消费契约：字段名与 status 枚举稳定（AI 消费）。
 func TestDoctorJSONSchema(t *testing.T) {
-	rep := RunDoctor(copyFixture(t))
+	rep := RunDoctor(copyFixture(t), DoctorOptions{})
 	data, err := json.Marshal(rep)
 	if err != nil {
 		t.Fatal(err)
@@ -566,13 +568,176 @@ func TestDoctorJSONSchema(t *testing.T) {
 	if back.Mooth.LayoutVersion != newmod.TemplateLayoutVersion {
 		t.Errorf("mooth.layout_version 应为 %s，实际 %q", newmod.TemplateLayoutVersion, back.Mooth.LayoutVersion)
 	}
-	if len(back.Checks) < 6 {
-		t.Errorf("checks 应含六项，实际 %d", len(back.Checks))
+	if len(back.Checks) < 7 {
+		t.Errorf("checks 应含至少七项，实际 %d", len(back.Checks))
 	}
 	valid := map[string]bool{"ok": true, "warn": true, "fail": true, "skip": true}
 	for _, c := range back.Checks {
 		if !valid[c.Status] {
 			t.Errorf("status %q 不在 ok|warn|fail|skip 枚举", c.Status)
 		}
+	}
+}
+
+// installBaselineInFixture 在夹具 modules/ 下造一个带安装基线的市场模块
+// （doctor 的 modules 检查只读基线文件，无需真实模块树——手写最小 TOML 基线）。
+func installBaselineInFixture(t *testing.T, dir, name string) {
+	t.Helper()
+	root := filepath.Join(dir, "modules", name)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	baseline := "version = \"0.1.0\"\n" +
+		"ref = \"" + name + "/v0.1.0\"\n" +
+		"source = \"github.com/gomooth/market\"\n" +
+		"installed_at = \"2026-12-11T00:00:00Z\"\n" +
+		"files = {}\n" +
+		"format = 3\n"
+	if err := os.WriteFile(filepath.Join(root, addmod.BaselineFile), []byte(baseline), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDoctorModulesSkipWithoutInstalled 无已装市场模块：modules 项 skip
+// （检查无对象，doctor 不误报）。
+func TestDoctorModulesSkipWithoutInstalled(t *testing.T) {
+	rep := RunDoctor(copyFixture(t), DoctorOptions{})
+	st, detail := statusOf(t, rep, "modules")
+	if st != StatusSkip || !strings.Contains(detail, "未安装市场模块") {
+		t.Errorf("无已装模块应 skip 且说明未安装市场模块，实际 %s: %s", st, detail)
+	}
+}
+
+// TestDoctorModulesStates 注入 Inspect 替身（不联网）的状态取舍：
+// 全 latest → ok；含 behind → warn 且点名「rbac 0.1.0 → 0.2.0」；
+// 含 unknown → warn 且说明未能检查模块更新。
+func TestDoctorModulesStates(t *testing.T) {
+	dir := copyFixture(t)
+	installBaselineInFixture(t, dir, "rbac")
+
+	latest := []modver.Status{{Module: "rbac", Version: "0.1.0", Latest: "0.1.0", State: modver.StateLatest, Behind: 0}}
+	behind := []modver.Status{{Module: "rbac", Version: "0.1.0", Latest: "0.2.0", State: modver.StateBehind, Behind: 1}}
+	unknown := []modver.Status{{Module: "rbac", Version: "0.1.0", State: modver.StateUnknown}}
+
+	t.Run("全最新发布版为 ok", func(t *testing.T) {
+		rep := RunDoctor(dir, DoctorOptions{Inspect: func([]addmod.Installed, string) ([]modver.Status, []string) { return latest, nil }})
+		st, detail := statusOf(t, rep, "modules")
+		if st != StatusOK || !strings.Contains(detail, "均为最新发布版") {
+			t.Errorf("全 latest 应 ok 且说明均为最新发布版，实际 %s: %s", st, detail)
+		}
+		if rep.HasFail() {
+			t.Error("modules 检查不应产生 fail")
+		}
+	})
+
+	t.Run("可升级为 warn", func(t *testing.T) {
+		rep := RunDoctor(dir, DoctorOptions{Inspect: func([]addmod.Installed, string) ([]modver.Status, []string) { return behind, nil }})
+		st, detail := statusOf(t, rep, "modules")
+		if st != StatusWarn {
+			t.Errorf("可升级应 warn，实际 %s: %s", st, detail)
+		}
+		if !strings.Contains(detail, "rbac 0.1.0 → 0.2.0") {
+			t.Errorf("detail 应点名「rbac 0.1.0 → 0.2.0」，实际: %s", detail)
+		}
+	})
+
+	t.Run("未能检查为 warn", func(t *testing.T) {
+		rep := RunDoctor(dir, DoctorOptions{Inspect: func([]addmod.Installed, string) ([]modver.Status, []string) { return unknown, nil }})
+		st, detail := statusOf(t, rep, "modules")
+		if st != StatusWarn {
+			t.Errorf("unknown 应 warn，实际 %s: %s", st, detail)
+		}
+		if !strings.Contains(detail, "未能检查模块更新") {
+			t.Errorf("detail 应说明未能检查模块更新，实际: %s", detail)
+		}
+	})
+}
+
+// TestDoctorModulesCorruptBaseline 基线文件损坏：warn 且文案含「重装」
+// （损坏是本机事实、与网络无关，永不 fail——重装归升级链修复通道）。
+func TestDoctorModulesCorruptBaseline(t *testing.T) {
+	dir := copyFixture(t)
+	installBaselineInFixture(t, dir, "rbac")
+	path := filepath.Join(dir, "modules", "rbac", addmod.BaselineFile)
+	if err := os.WriteFile(path, []byte("broken_key = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep := RunDoctor(dir, DoctorOptions{})
+	st, detail := statusOf(t, rep, "modules")
+	if st != StatusWarn {
+		t.Errorf("基线损坏应 warn，实际 %s: %s", st, detail)
+	}
+	if !strings.Contains(detail, "重装") {
+		t.Errorf("detail 应指路重装，实际: %s", detail)
+	}
+	if rep.HasFail() {
+		t.Error("基线损坏不应产生 fail（modules 检查永不 fail）")
+	}
+}
+
+// TestDoctorModulesOffline 离线模式：已装 → ok 且文案含 "--offline"；
+// 注入的 Inspect 不被调用（离线承诺：不触网）。
+func TestDoctorModulesOffline(t *testing.T) {
+	dir := copyFixture(t)
+	installBaselineInFixture(t, dir, "rbac")
+	called := false
+	rep := RunDoctor(dir, DoctorOptions{
+		Offline: true,
+		Inspect: func([]addmod.Installed, string) ([]modver.Status, []string) {
+			called = true
+			return nil, nil
+		},
+	})
+	st, detail := statusOf(t, rep, "modules")
+	if st != StatusOK || !strings.Contains(detail, "--offline") {
+		t.Errorf("离线且已装应 ok 且文案含 --offline，实际 %s: %s", st, detail)
+	}
+	if called {
+		t.Error("离线模式不应调用 Inspect（不触网）")
+	}
+}
+
+// TestDoctorModulesOfflineShowsCorrupt 离线模式不吞损坏基线：损坏是本机事实、
+// 与网络无关——offline 分支同样 warn 点名（文案与在线分支同口径）。
+func TestDoctorModulesOfflineShowsCorrupt(t *testing.T) {
+	dir := copyFixture(t)
+	installBaselineInFixture(t, dir, "rbac")
+	path := filepath.Join(dir, "modules", "rbac", addmod.BaselineFile)
+	if err := os.WriteFile(path, []byte("broken_key = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep := RunDoctor(dir, DoctorOptions{Offline: true})
+	st, detail := statusOf(t, rep, "modules")
+	if st != StatusWarn {
+		t.Errorf("offline + 基线损坏应 warn，实际 %s: %s", st, detail)
+	}
+	if !strings.Contains(detail, "--offline") || !strings.Contains(detail, "重装") {
+		t.Errorf("detail 应既保留 offline 说明又点名损坏: %s", detail)
+	}
+	if rep.HasFail() {
+		t.Error("基线损坏不应产生 fail（modules 检查永不 fail）")
+	}
+}
+
+// TestDoctorModulesInspectWarnings 巡检警告（基线源归一失败等）进报告：
+// warn 状态且文案逐条点名，不静默丢弃。
+func TestDoctorModulesInspectWarnings(t *testing.T) {
+	dir := copyFixture(t)
+	installBaselineInFixture(t, dir, "rbac")
+	rep := RunDoctor(dir, DoctorOptions{
+		Inspect: func(list []addmod.Installed, _ string) ([]modver.Status, []string) {
+			sts := make([]modver.Status, 0, len(list))
+			for _, it := range list {
+				sts = append(sts, modver.Status{Module: it.Name, State: modver.StateLatest})
+			}
+			return sts, []string{"模块 rbac 的基线源无法归一（缓存已清且非官方市场指纹）——已回退官方市场仓比对；如使用私有市场仓请显式 --remote"}
+		},
+	})
+	st, detail := statusOf(t, rep, "modules")
+	if st != StatusWarn {
+		t.Errorf("有巡检警告应 warn，实际 %s: %s", st, detail)
+	}
+	if !strings.Contains(detail, "--remote") {
+		t.Errorf("detail 应含警告原文: %s", detail)
 	}
 }

@@ -57,3 +57,10 @@ func TestDoctorJSONMode(t *testing.T) {
 		t.Errorf("json checks 应 1 项，实际 %d", len(checks))
 	}
 }
+
+// TestDoctorCmdHasOfflineFlag doctor 命令旗标表含 --offline（离线体检入口）。
+func TestDoctorCmdHasOfflineFlag(t *testing.T) {
+	if doctorCmd.Flags().Lookup("offline") == nil {
+		t.Error("doctor 命令应含 offline 旗标")
+	}
+}
