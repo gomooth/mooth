@@ -670,3 +670,237 @@ func TestMergeRefUnreachableReportsVersion(t *testing.T) {
 		t.Fatalf("报错应含装时内容与基线版本号: %v", err)
 	}
 }
+
+// fxSvcV3 市场仓 0.3.0 版的 service.go（fxChlogV2/V3 在 changelog_test.go）。
+const fxSvcV3 = "package rbac\n\nfunc Hello() string { return \"v3\" }\n"
+
+// buildFxChangelogFixture 自建市场仓（形态同 buildFxFixture）+ 目标仓：rbac
+// 三个模块 tag，0.2.0 与 0.3.0 各带一份变更记录；0.3.0 恢复 module.go 并推进
+// service 到 v3。
+func buildFxChangelogFixture(t *testing.T) (market, target, cache string) {
+	t.Helper()
+	base := t.TempDir()
+	market = filepath.Join(base, "market")
+	target = filepath.Join(base, "target")
+	cache = filepath.Join(base, "cache")
+
+	fxWrite(t, market, "modules/rbac/module.go", fxModuleGo)
+	fxWrite(t, market, "modules/rbac/service.go", fxSvcV1)
+	fxWrite(t, market, "modules/rbac/internal/model/thing.go", fxModelV1)
+	fxWrite(t, market, "modules/rbac/.mooth-module.toml", "name = \"rbac\"\nversion = \"0.1.0\"\n")
+	fxGit(t, market, "init", "-q")
+	fxCommit(t, market, "v1")
+	fxGit(t, market, "tag", "rbac/v0.1.0")
+
+	fxWrite(t, market, "modules/rbac/service.go", fxSvcV2)
+	fxWrite(t, market, "modules/rbac/internal/model/thing.go", fxModelV2)
+	fxWrite(t, market, "modules/rbac/.mooth-module.toml", "name = \"rbac\"\nversion = \"0.2.0\"\n")
+	fxWrite(t, market, "modules/rbac/CHANGELOG.md", fxChlogV2)
+	fxCommit(t, market, "v2")
+	fxGit(t, market, "tag", "rbac/v0.2.0")
+
+	fxWrite(t, market, "modules/rbac/service.go", fxSvcV3)
+	fxWrite(t, market, "modules/rbac/.mooth-module.toml", "name = \"rbac\"\nversion = \"0.3.0\"\n")
+	fxWrite(t, market, "modules/rbac/CHANGELOG.md", fxChlogV3)
+	fxCommit(t, market, "v3")
+	fxGit(t, market, "tag", "rbac/v0.3.0")
+
+	fxWrite(t, target, "go.mod", "module server-api\n\ngo 1.27\n")
+	fxWrite(t, target, "modules/modules.go", "package modules\n\nvar all = []interface{}{account.Module}\n")
+	fxWrite(t, target, "modules/account/module.go", fxAcctGo)
+	fxWrite(t, target, "storage/config/config.toml", "[app]\nid = \"x\"\n\n[modules.rbac]\nstrict = false\n")
+	return market, target, cache
+}
+
+// TestUpgradeDryRunHeaderAndChangelog 预演标题行带途经括注，其后变更记录块
+// 含两版小节；文件变更与配置段提示照旧。
+func TestUpgradeDryRunHeaderAndChangelog(t *testing.T) {
+	market, target, cache := buildFxChangelogFixture(t)
+	fxInstall(t, market, target, cache, "0.1.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.3.0")
+	opts.DryRun = true
+	var buf bytes.Buffer
+	opts.Out = &buf
+	if err := Upgrade(opts); err != nil {
+		t.Fatalf("预演失败: %v", err)
+	}
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	if lines[0] != "🔍 预演: 模块 rbac 0.1.0 → 0.3.0（途经 0.2.0、0.3.0）" {
+		t.Fatalf("标题行不符: %q", lines[0])
+	}
+	for _, want := range []string{"变更记录:", "0.2.0（2026-01-01）", "0.2.0 变更条目", "0.3.0（2026-02-01）", "0.3.0 变更条目", "service.go", "配置段新增键（将落缺省值）", "db_connect"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("预演输出应含 %q:\n%s", want, buf.String())
+		}
+	}
+}
+
+// TestUpgradeDryRunHeadInstalledShowsTargetOnly 经 --version HEAD 安装后预演：
+// 标题行 From 为 0.2.0+head 且不带途经括注，输出「途经版本无法确定」与目标版条目。
+func TestUpgradeDryRunHeadInstalledShowsTargetOnly(t *testing.T) {
+	market, target, cache := buildFxChangelogFixture(t)
+	fxGit(t, market, "reset", "-q", "--hard", "rbac/v0.2.0")
+	if err := addmod.Install(addmod.Options{
+		Name: "rbac", Remote: market, Version: "HEAD", CacheDir: cache,
+		ModulesDir: filepath.Join(target, "modules"),
+		ConfigPath: filepath.Join(target, "storage", "config", "config.toml"),
+	}); err != nil {
+		t.Fatalf("HEAD 安装失败: %v", err)
+	}
+	opts := fxUpgradeOpts(market, target, cache, "0.3.0")
+	opts.DryRun = true
+	var buf bytes.Buffer
+	opts.Out = &buf
+	if err := Upgrade(opts); err != nil {
+		t.Fatalf("预演失败: %v", err)
+	}
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	if lines[0] != "🔍 预演: 模块 rbac 0.2.0+head → 0.3.0" {
+		t.Fatalf("标题行不符（应不带括注）: %q", lines[0])
+	}
+	for _, want := range []string{"途经版本无法确定，仅列目标版", "变更记录:", "0.3.0（2026-02-01）"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("预演输出应含 %q:\n%s", want, buf.String())
+		}
+	}
+}
+
+// TestUpgradeDryRunLegacyBaselineShowsTargetOnly 旧格式基线（format=2）预演：
+// From 为「旧格式基线（<原值>）」，同样只列目标版。
+func TestUpgradeDryRunLegacyBaselineShowsTargetOnly(t *testing.T) {
+	market, target, cache := buildFxChangelogFixture(t)
+	fxInstall(t, market, target, cache, "0.1.0")
+	moduleRoot := filepath.Join(target, "modules", "rbac")
+	b, err := addmod.LoadBaseline(moduleRoot)
+	if err != nil || b == nil {
+		t.Fatalf("装后应有基线: %v %v", b, err)
+	}
+	b.Version = fxMarketCommitSha(t, market, "rbac/v0.1.0")
+	b.Ref = ""
+	b.Format = 2
+	fxRewriteBaseline(t, moduleRoot, b)
+
+	opts := fxUpgradeOpts(market, target, cache, "0.3.0")
+	opts.DryRun = true
+	var buf bytes.Buffer
+	opts.Out = &buf
+	if err := Upgrade(opts); err != nil {
+		t.Fatalf("预演失败: %v", err)
+	}
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	if lines[0] != "🔍 预演: 模块 rbac 旧格式基线（"+b.Version+"） → 0.3.0" {
+		t.Fatalf("标题行不符: %q", lines[0])
+	}
+	for _, want := range []string{"途经版本无法确定，仅列目标版", "变更记录:", "0.3.0（2026-02-01）"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("预演输出应含 %q:\n%s", want, buf.String())
+		}
+	}
+}
+
+// buildFxChangelogPartialFixture buildFxFixture 形态追加合法的 rbac/v0.3.0
+// （恢复 module.go、service v3），但只在 0.3.0 处带变更记录——0.2.0 tag 处
+// 没有（占位渲染与缺失容忍夹具）。
+func buildFxChangelogPartialFixture(t *testing.T) (market, target, cache string) {
+	t.Helper()
+	market, target, cache = buildFxFixture(t)
+	fxWrite(t, market, "modules/rbac/module.go", fxModuleGo)
+	fxWrite(t, market, "modules/rbac/service.go", fxSvcV3)
+	fxWrite(t, market, "modules/rbac/.mooth-module.toml", "name = \"rbac\"\nversion = \"0.3.0\"\n")
+	fxWrite(t, market, "modules/rbac/CHANGELOG.md", fxChlogV3)
+	fxCommit(t, market, "v3")
+	fxGit(t, market, "tag", "rbac/v0.3.0")
+	return market, target, cache
+}
+
+// TestUpgradeDryRunMissingChangelogShowsPlaceholder 0.2.0 tag 处无变更记录：
+// 预演输出含 0.2.0 占位「（无变更记录）」，0.3.0 条目正常。
+func TestUpgradeDryRunMissingChangelogShowsPlaceholder(t *testing.T) {
+	market, target, cache := buildFxChangelogPartialFixture(t)
+	fxInstall(t, market, target, cache, "0.1.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.3.0")
+	opts.DryRun = true
+	var buf bytes.Buffer
+	opts.Out = &buf
+	if err := Upgrade(opts); err != nil {
+		t.Fatalf("预演失败: %v", err)
+	}
+	if lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n"); lines[0] != "🔍 预演: 模块 rbac 0.1.0 → 0.3.0（途经 0.2.0、0.3.0）" {
+		t.Fatalf("标题行不符: %q", lines[0])
+	}
+	if !strings.Contains(buf.String(), "  0.2.0\n    （无变更记录）") {
+		t.Errorf("0.2.0 应渲染占位:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "  0.3.0（2026-02-01）") || !strings.Contains(buf.String(), "0.3.0 变更条目") {
+		t.Errorf("0.3.0 条目应正常渲染:\n%s", buf.String())
+	}
+}
+
+// TestUpgradeDryRunLocalSourceShowsChangelog 本地 git 源升级预演：途经版取
+// 本地源的版本列表，变更记录逐版 git show 读出。
+func TestUpgradeDryRunLocalSourceShowsChangelog(t *testing.T) {
+	market, target, _ := buildFxChangelogFixture(t)
+	if err := addmod.Install(addmod.Options{
+		Name: "rbac", Source: market, Version: "0.1.0",
+		ModulesDir: filepath.Join(target, "modules"),
+		ConfigPath: filepath.Join(target, "storage", "config", "config.toml"),
+	}); err != nil {
+		t.Fatalf("本地源安装失败: %v", err)
+	}
+	opts := fxUpgradeOpts(market, target, "", "0.3.0")
+	opts.Source = market
+	opts.Remote = ""
+	opts.DryRun = true
+	var buf bytes.Buffer
+	opts.Out = &buf
+	if err := Upgrade(opts); err != nil {
+		t.Fatalf("预演失败: %v", err)
+	}
+	if lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n"); lines[0] != "🔍 预演: 模块 rbac 0.1.0 → 0.3.0（途经 0.2.0、0.3.0）" {
+		t.Fatalf("标题行不符（本地源也应有途经括注）: %q", lines[0])
+	}
+	for _, want := range []string{"变更记录:", "0.2.0（2026-01-01）", "0.2.0 变更条目", "0.3.0（2026-02-01）"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("预演输出应含 %q:\n%s", want, buf.String())
+		}
+	}
+}
+
+// TestUpgradeDryRunHeadTargetShowsHeadForm 目标为主干当前内容（--version HEAD）
+// 的预演：To 与 From 同源带 +head 后缀；基线同为未发布内容（via 空）时文案
+// 改说「目标为主干当前内容，无途经版本」。
+func TestUpgradeDryRunHeadTargetShowsHeadForm(t *testing.T) {
+	market, target, cache := buildFxChangelogFixture(t)
+	// 场景：装 v0.2.0 处的 HEAD（0.2.0+head），市场源再回到 v3 提交（声明
+	// 0.3.0）后以 HEAD 为目标预演——目标内容与已装分叉，不会命中同版幂等
+	// 快速出口，To 解析出 0.3.0+head，via 空走「主干当前内容」文案
+	headBefore, _ := exec.Command("git", "-C", market, "rev-parse", "HEAD").Output()
+	fxGit(t, market, "reset", "-q", "--hard", "rbac/v0.2.0")
+	if err := addmod.Install(addmod.Options{
+		Name: "rbac", Remote: market, Version: "HEAD", CacheDir: cache,
+		ModulesDir: filepath.Join(target, "modules"),
+		ConfigPath: filepath.Join(target, "storage", "config", "config.toml"),
+	}); err != nil {
+		t.Fatalf("HEAD 安装失败: %v", err)
+	}
+	fxGit(t, market, "reset", "-q", "--hard", strings.TrimSpace(string(headBefore)))
+	opts := fxUpgradeOpts(market, target, cache, "HEAD")
+	opts.DryRun = true
+	var buf bytes.Buffer
+	opts.Out = &buf
+	if err := Upgrade(opts); err != nil {
+		t.Fatalf("预演失败: %v", err)
+	}
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	if lines[0] != "🔍 预演: 模块 rbac 0.2.0+head → 0.3.0+head" {
+		t.Fatalf("标题行不符（目标 HEAD 应带 +head）: %q", lines[0])
+	}
+	for _, banned := range []string{"途经版本无法确定"} {
+		if strings.Contains(buf.String(), banned) {
+			t.Errorf("HEAD 目标不应再说「途经版本无法确定」:\n%s", buf.String())
+		}
+	}
+	if !strings.Contains(buf.String(), "（目标为主干当前内容，无途经版本）") {
+		t.Errorf("HEAD 目标应说明无途经版本:\n%s", buf.String())
+	}
+}

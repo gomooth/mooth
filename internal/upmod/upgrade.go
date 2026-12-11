@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -107,11 +108,13 @@ func Upgrade(opts Options) error {
 	}
 	want := strings.TrimSpace(opts.Version)
 	latest := ""
+	var tags []string // 市场源的模块版本列表（远端形态做版本发现时取齐，途经版计算复用）
 	if source == "" {
 		// 远端形态才做版本发现（缺省取最新发布版）；本地源取当前内容语义，
 		// 版本发现不适用
-		tags, tagsErr := modver.Tags(remote, opts.Name)
+		tagsFound, tagsErr := modver.Tags(remote, opts.Name)
 		if tagsErr == nil {
+			tags = tagsFound
 			latest = modver.Latest(tags)
 		} else if want == "" {
 			return fmt.Errorf("取版本列表失败: %v", tagsErr)
@@ -206,16 +209,21 @@ func Upgrade(opts Options) error {
 		return nil
 	}
 
-	// 非破坏性变更清单（预演与实际升级共用）：破坏性与非破坏性分两段报告，
-	// 使用者能区分必须处理与可选处理的变更
-	if len(nonBreaking) > 0 {
-		writeChangeSection(out, fmt.Sprintf("非破坏性变更（%d 项，随升级生效）", len(nonBreaking)), nonBreaking)
+	// 11. 预演：零写盘（途经各版的变更记录按需取——远端逐版浅取是允许的联网行为）
+	if opts.DryRun {
+		hdr, releases := dryRunChangelog(opts.Name, b, inst, res, source, remote, tags, targetModuleRoot)
+		dryRunReport(out, hdr, releases, moduleRoot, targetModuleRoot, targetHashes, configPath, dirty)
+		// 非破坏性变更清单（预演与实际升级共用）：破坏性与非破坏性分两段
+		// 报告，使用者能区分必须处理与可选处理的变更
+		if len(nonBreaking) > 0 {
+			writeChangeSection(out, fmt.Sprintf("非破坏性变更（%d 项，随升级生效）", len(nonBreaking)), nonBreaking)
+		}
+		return nil
 	}
 
-	// 11. 预演：零写盘
-	if opts.DryRun {
-		dryRunReport(out, opts.Name, moduleRoot, targetModuleRoot, targetHashes, configPath, dirty)
-		return nil
+	// 非破坏性变更清单（实际升级）：破坏性与非破坏性分两段报告
+	if len(nonBreaking) > 0 {
+		writeChangeSection(out, fmt.Sprintf("非破坏性变更（%d 项，随升级生效）", len(nonBreaking)), nonBreaking)
 	}
 
 	// 9.5 --merge：合并的前提先查清（只读）——不是 git 仓，或有已改文件取不到装时
@@ -473,16 +481,86 @@ func escapeAdvice(targetRoot, modulePath string) string {
 	return b.String()
 }
 
-// dryRunReport 预演摘要（零写盘）。
-func dryRunReport(out io.Writer, name, moduleRoot, targetModuleRoot string, targetHashes map[string]string, configPath string, dirty DirtyReport) {
+// dryRunChangelog 预演的标题素材与途经各版的变更记录：已装为格式 3 的发布版
+// （非 HEAD、非 local、非 legacy）时途经版取市场源版本列表里严格晚于已装版的
+// 正式版，追加目标版（已在列不重复）；否则途经版为空——标题行不带括注，仅列
+// 目标版。远端形态复用版本发现已取的版本列表；本地 git 源历史完整，直接读它
+// 的版本列表。
+func dryRunChangelog(name string, b *addmod.Baseline, inst modver.Installed, res addmod.Resolved, source, remote string, tags []string, targetModuleRoot string) (reportHeader, []modver.Release) {
+	from := modver.Display(inst)
+	if b.Format < addmod.BaselineSnapshotFormat {
+		from = "旧格式基线（" + b.Version + "）"
+	}
+	var via []string
+	if b.Format >= addmod.BaselineSnapshotFormat && !modver.IsHead(inst) {
+		if res.Local {
+			if localTags, err := modver.Tags(source, name); err == nil {
+				tags = localTags
+			}
+		}
+		via = modver.Since(tags, b.Version)
+		if res.Version != "" && !slices.Contains(via, res.Version) {
+			via = append(via, res.Version)
+		}
+	}
+	viaForRead := via
+	if len(viaForRead) == 0 {
+		viaForRead = []string{res.Version}
+	}
+	cs := changelogSource{}
+	if res.Local {
+		cs.localDir = source
+	} else {
+		cs.remote = remote
+	}
+	// 目标展示形态与 From 同源：HEAD 目标（ref 非 tag）带 +head 后缀
+	to := modver.Display(modver.Installed{Name: name, Version: res.Version, Ref: res.Ref})
+	return reportHeader{Name: name, From: from, To: to, Via: via, Head: modver.IsHead(modver.Installed{Name: name, Version: res.Version, Ref: res.Ref})}, cs.releases(name, viaForRead, res.Version, targetModuleRoot)
+}
+
+// dryRunReport 预演摘要（零写盘）：标题行 + 途经各版的变更记录 + 文件变更 +
+// 配置段提示 + 脏树提示。
+func dryRunReport(out io.Writer, hdr reportHeader, releases []modver.Release, moduleRoot, targetModuleRoot string, targetHashes map[string]string, configPath string, dirty DirtyReport) {
 	installed, err := addmod.TreeHashes(moduleRoot)
 	if err != nil {
 		fmt.Fprintf(out, "🔍 预演失败: 读已装树出错 %v\n", err)
 		return
 	}
+	fmt.Fprintln(out, hdr.line())
+	if len(hdr.Via) == 0 {
+		if hdr.Head {
+			fmt.Fprintln(out, "（目标为主干当前内容，无途经版本）")
+		} else {
+			fmt.Fprintln(out, "（途经版本无法确定，仅列目标版）")
+		}
+	}
+	// 变更记录块：按途经版逐个渲染；某版取不到变更记录时占位「（无变更记录）」，
+	// 不让它从输出里消失（数据层 skip 语义不变，占位只在渲染层补）
+	display := hdr.Via
+	if len(display) > maxChangelogReleases {
+		display = display[len(display)-maxChangelogReleases:]
+	}
+	if len(display) == 0 {
+		for _, r := range releases {
+			display = append(display, r.Version)
+		}
+	}
+	if len(display) > 0 {
+		fmt.Fprintln(out, "变更记录:")
+		for _, v := range display {
+			idx := slices.IndexFunc(releases, func(r modver.Release) bool { return r.Version == v })
+			if idx < 0 {
+				fmt.Fprintf(out, "  %s\n    （无变更记录）\n", v)
+				continue
+			}
+			for _, line := range strings.Split(strings.TrimRight(modver.RenderRelease(releases[idx]), "\n"), "\n") {
+				fmt.Fprintf(out, "  %s\n", line)
+			}
+		}
+	}
 	added, removed, changed := diffFiles(installed, targetHashes)
-	fmt.Fprintf(out, "🔍 预演: 模块 %s 升级将变更 %d 个文件（新增 %d / 修改 %d / 删除 %d）\n",
-		name, len(added)+len(changed)+len(removed), len(added), len(changed), len(removed))
+	fmt.Fprintf(out, "文件变更（%d 个: 增 %d / 改 %d / 删 %d）:\n",
+		len(added)+len(changed)+len(removed), len(added), len(changed), len(removed))
 	for _, f := range changed {
 		fmt.Fprintf(out, "  改: %s\n", f)
 	}
@@ -492,7 +570,7 @@ func dryRunReport(out io.Writer, name, moduleRoot, targetModuleRoot string, targ
 	for _, f := range removed {
 		fmt.Fprintf(out, "  删: %s\n", f)
 	}
-	if section, ok := CaptureSection(name, configPath); ok {
+	if section, ok := CaptureSection(hdr.Name, configPath); ok {
 		vals := ParseUserValues(section)
 		if len(vals) > 0 {
 			keys := make([]string, 0, len(vals))
