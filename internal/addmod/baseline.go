@@ -19,14 +19,15 @@ import (
 // 声明归市场、基线归安装器）。结构化元数据带格式后缀（家族命名规则）。
 const BaselineFile = ".mooth-install.toml"
 
-// BaselineSnapshotFormat 基线快照格式版本。2 = 模型快照键改结构体名
-// （与文件拆分无关），并新增枚举取值/错误码/路由路径三类扩展快照；
+// BaselineSnapshotFormat 基线快照格式版本。3 = 新增取版 ref；2 = 模型快照键
+// 改结构体名（与文件拆分无关），并新增枚举取值/错误码/路由路径三类扩展快照；
 // 更早版本无 format 键（旧格式读入时视为 1，升级成功后按新格式写回）。
-const BaselineSnapshotFormat = 2
+const BaselineSnapshotFormat = 3
 
 // Baseline 装时基线——升级链的判脏与破坏闸对拍基准。
 type Baseline struct {
 	Version     string              `toml:"version"`      // tag、源 commit sha、或 "local:<路径>"（无升级基线形态）
+	Ref         string              `toml:"ref"`          // 取版 ref（tag/分支名；空 = 旧格式基线或非 ref 取版形态）
 	Source      string              `toml:"source"`       // 实际源（remote 优先于缓存路径）
 	InstalledAt string              `toml:"installed_at"` // RFC3339
 	Files       map[string]string   `toml:"files"`        // 模块内斜杠相对路径 → sha256 hex
@@ -92,6 +93,21 @@ func LoadBaseline(moduleRoot string) (*Baseline, error) {
 		return nil, fmt.Errorf("基线快照格式 %d 高于本 mooth 支持的 %d：请升级 mooth（go install github.com/gomooth/mooth@latest）后再升级该模块", b.Format, BaselineSnapshotFormat)
 	}
 	return &b, nil
+}
+
+// RefOrVersion 取版依据：ref 非空取 ref（精确取版形态），否则回退 Version
+// （旧格式基线无 ref 键，或 sha/local 形态）。
+func (b *Baseline) RefOrVersion() string {
+	if b.Ref != "" {
+		return b.Ref
+	}
+	return b.Version
+}
+
+// IsLocalBaseline 无升级基线形态判定：Version 以 "local:" 开头（非 git 本地
+// 目录源装出，升级链拒绝）。
+func IsLocalBaseline(b *Baseline) bool {
+	return strings.HasPrefix(b.Version, "local:")
 }
 
 // flattenLegacyModels 旧格式模型快照（文件路径 → 结构体名 → 字段集）摊平为

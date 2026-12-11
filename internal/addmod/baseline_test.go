@@ -354,6 +354,126 @@ func TestLoadBaselineMissingFormatKeyIsLegacy(t *testing.T) {
 	}
 }
 
+// TestBaselineRoundtripRef 往返：Ref 字段写入读回一致，Format 记快照格式 3。
+func TestBaselineRoundtripRef(t *testing.T) {
+	root := t.TempDir()
+	want := &Baseline{
+		Version: "v0.1.0",
+		Ref:     "rbac/v0.2.0",
+		Source:  "https://example.com/modules",
+		Format:  BaselineSnapshotFormat,
+	}
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(want); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, BaselineFile), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadBaseline(root)
+	if err != nil {
+		t.Fatalf("LoadBaseline: %v", err)
+	}
+	if got.Ref != "rbac/v0.2.0" {
+		t.Fatalf("Ref = %q, want rbac/v0.2.0", got.Ref)
+	}
+	if got.Format != BaselineSnapshotFormat || BaselineSnapshotFormat != 3 {
+		t.Fatalf("Format = %d, want %d（快照格式 3）", got.Format, BaselineSnapshotFormat)
+	}
+}
+
+// TestRefOrVersionFallsBack Ref 空时取版回退到 Version（旧基线无 ref 键形态）。
+func TestRefOrVersionFallsBack(t *testing.T) {
+	b := &Baseline{Version: "v1.2.3"}
+	if got := b.RefOrVersion(); got != "v1.2.3" {
+		t.Fatalf("RefOrVersion = %q, want v1.2.3", got)
+	}
+	b.Ref = "rbac/v0.2.0"
+	if got := b.RefOrVersion(); got != "rbac/v0.2.0" {
+		t.Fatalf("RefOrVersion = %q, want rbac/v0.2.0", got)
+	}
+}
+
+// TestLoadLegacyFormatsKeepRefEmpty 既有两个旧格式夹具各读一次：Ref 应为空
+// （旧格式无 ref 键，回退语义由 RefOrVersion 承担）。
+func TestLoadLegacyFormatsKeepRefEmpty(t *testing.T) {
+	// 夹具一：模型按文件路径嵌套的旧结构（触发旧结构回退）
+	root1 := t.TempDir()
+	content1 := "version = \"v1.0.0\"\n\n[files]\n\"module.go\" = \"abc\"\n\n[[models.\"internal/model/thing.go\".Thing]]\nName = \"ID\"\nType = \"int64\"\nTag = \"\"\n"
+	if err := os.WriteFile(filepath.Join(root1, BaselineFile), []byte(content1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 夹具二：有基线键但没写 format 键（旧版 mooth 写出形态）
+	root2 := t.TempDir()
+	content2 := "version = \"v1.0.0\"\nsource = \"https://example.com/modules\"\ninstalled_at = \"2026-12-03T01:00:00Z\"\n\n[files]\n\"module.go\" = \"abc\"\n"
+	if err := os.WriteFile(filepath.Join(root2, BaselineFile), []byte(content2), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i, root := range []string{root1, root2} {
+		b, err := LoadBaseline(root)
+		if err != nil {
+			t.Fatalf("夹具 %d 旧格式应可读: %v", i+1, err)
+		}
+		if b.Ref != "" {
+			t.Errorf("夹具 %d 旧格式 Ref 应为空, 实得 %q", i+1, b.Ref)
+		}
+	}
+}
+
+// TestNormalizeSource 来源归一：缓存路径还原远端地址（origin 优先、指纹
+// 兜底、对不上为空）；普通本地路径与 URL 原样。
+func TestNormalizeSource(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cache, err := cacheRoot("")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 形态一：克隆目录在、origin=某地址 → 返回 origin
+	origin := "https://example.com/org/modules.git"
+	cloneDir := filepath.Join(cache, remoteKeyOf("https://other.example.com/m"), "0.2.0")
+	if err := os.MkdirAll(cloneDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", cloneDir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init 失败: %v\n%s", err, out)
+	}
+	if out, err := exec.Command("git", "-C", cloneDir, "remote", "add", "origin", origin).CombinedOutput(); err != nil {
+		t.Fatalf("git remote add 失败: %v\n%s", err, out)
+	}
+	if got := NormalizeSource(cloneDir); got != origin {
+		t.Fatalf("缓存路径应归一为 origin: got %q, want %q", got, origin)
+	}
+
+	// 形态二：克隆目录已删、父目录名 == remoteKeyOf(DefaultRemote) → DefaultRemote
+	ghostDir := filepath.Join(cache, remoteKeyOf(DefaultRemote), "0.1.0")
+	if got := NormalizeSource(ghostDir); got != DefaultRemote {
+		t.Fatalf("指纹匹配应归一为 DefaultRemote: got %q, want %q", got, DefaultRemote)
+	}
+
+	// 形态三：指纹对不上 → 空串
+	if got := NormalizeSource(filepath.Join(cache, "deadbeef", "0.1.0")); got != "" {
+		t.Fatalf("指纹不匹配应得空串: got %q", got)
+	}
+
+	// 形态四：普通本地路径、URL → 原样返回
+	for _, src := range []string{"/tmp/somewhere/modules", "https://github.com/gomooth/modules"} {
+		if got := NormalizeSource(src); got != src {
+			t.Fatalf("非缓存路径应原样返回: got %q, want %q", got, src)
+		}
+	}
+}
+
+// TestIsLocalBaseline local: 前缀判定（与既有 local:<路径> 形态口径一致）。
+func TestIsLocalBaseline(t *testing.T) {
+	if !IsLocalBaseline(&Baseline{Version: "local:/tmp/src"}) {
+		t.Fatal("local: 前缀应判 true")
+	}
+	if IsLocalBaseline(&Baseline{Version: "v1.0.0"}) {
+		t.Fatal("tag 形态应判 false")
+	}
+}
+
 // TestLoadBaselineNewerFormatRefuses 基线快照格式高于本 mooth 支持（更新版
 // mooth 写出的基线）：明确报错指路升级 mooth（向前兼容——旧工具读不懂新
 // 格式不能静默按旧格式误解）。
