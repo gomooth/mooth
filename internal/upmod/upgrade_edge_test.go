@@ -15,12 +15,12 @@ import (
 // （install 追加的缺省段须一并清掉——「已恢复升级前状态」完整成立）。
 func TestUpgradeRestoreNoSection(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	cfgPath := filepath.Join(target, "storage", "config", "config.toml")
 	if err := os.WriteFile(cfgPath, []byte("[app]\nid = \"x\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Verify = func() error { return errors.New("boom") }
 	if err := Upgrade(opts); err == nil {
 		t.Fatal("Verify 失败应报错")
@@ -35,11 +35,11 @@ func TestUpgradeRestoreNoSection(t *testing.T) {
 // 损坏指引（不静默、不误诊为无基线）。
 func TestUpgradeCorruptBaseline(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	if err := os.WriteFile(filepath.Join(target, "modules", "rbac", addmod.BaselineFile), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := Upgrade(fxUpgradeOpts(market, target, cache, "v2.0.0"))
+	err := Upgrade(fxUpgradeOpts(market, target, cache, "0.2.0"))
 	if err == nil {
 		t.Fatal("坏基线应拒绝")
 	}
@@ -52,8 +52,8 @@ func TestUpgradeCorruptBaseline(t *testing.T) {
 // 旗标组合矛盾。
 func TestUpgradeFlagMutexWithDryRun(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Force = true
 	opts.Merge = true
 	opts.DryRun = true
@@ -66,12 +66,12 @@ func TestUpgradeFlagMutexWithDryRun(t *testing.T) {
 // 入口检测到备份目录并给移回指引。
 func TestUpgradeCrashRecoveryGuidance(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	if err := os.Rename(filepath.Join(target, "modules", "rbac"),
 		filepath.Join(target, ".mooth-upgrade-backup-rbac")); err != nil {
 		t.Fatal(err)
 	}
-	err := Upgrade(fxUpgradeOpts(market, target, cache, "v2.0.0"))
+	err := Upgrade(fxUpgradeOpts(market, target, cache, "0.2.0"))
 	if err == nil {
 		t.Fatal("模块缺失应拒绝")
 	}
@@ -84,7 +84,7 @@ func TestUpgradeCrashRecoveryGuidance(t *testing.T) {
 // 换成市场镜像）。
 func TestUpgradeFactoryModule(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Name = "account"
 	err := Upgrade(opts)
 	if err == nil {
@@ -102,8 +102,8 @@ func TestUpgradeFactoryModule(t *testing.T) {
 // 缺省键——新版将落缺省值）。
 func TestUpgradeDryRunNewConfigKeys(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.DryRun = true
 	var buf bytes.Buffer
 	opts.Out = &buf

@@ -38,8 +38,8 @@ func e2eGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// buildE2EMarket 合成市场仓 + 破坏闸 tag（v3.0.0 删字段）+ 坏目标 tag
-// （v4broken 移走 module.go——失败恢复注入）。
+// buildE2EMarket 合成市场仓 + 破坏闸 tag（rbac/1.0.0 删字段）+ 坏目标 tag
+// （rbac/1.0.1-broken 移走 module.go——失败恢复注入）。
 func buildE2EMarket(t *testing.T) string {
 	t.Helper()
 	market, err := synthmarket.Build(t.TempDir())
@@ -57,23 +57,33 @@ func buildE2EMarket(t *testing.T) string {
 		e2eGit(t, market, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", msg)
 	}
 
-	// v2.1.0：在 v2 之上再演进一步（模型加字段 + service 加函数）
+	// 0.2.1：在 0.2 之上再演进一步（模型加字段 + service 加函数）；声明随
+	// tag 演进，模块 tag 承载版本
 	write("modules/rbac/internal/model/thing.go", strings.Replace(synthmarket.ModelV2, "\tRemark string\n", "\tRemark string\n\tNote   string\n", 1))
 	write("modules/rbac/service.go", synthmarket.SvcV2+"\nfunc Bye() string { return \"bye\" }\n")
+	write("modules/rbac/.mooth-module.toml", synthmarket.Declaration("rbac", "0.2.1"))
 	commit("v2.1")
-	e2eGit(t, market, "tag", "v2.1.0")
+	if err := synthmarket.Tag(market, "rbac", "0.2.1"); err != nil {
+		t.Fatal(err)
+	}
 
-	// v3.0.0：破坏性——删 Remark 字段（旧有新无）
+	// 1.0.0：破坏性——删 Remark 字段（旧有新无）
 	write("modules/rbac/internal/model/thing.go", strings.Replace(synthmarket.ModelV2, "\tRemark string\n", "", 1))
+	write("modules/rbac/.mooth-module.toml", synthmarket.Declaration("rbac", "1.0.0"))
 	commit("v3-breaking")
-	e2eGit(t, market, "tag", "v3.0.0")
+	if err := synthmarket.Tag(market, "rbac", "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
 
-	// v4broken：坏目标——module.go 缺失（Install V4 校验失败注入）
+	// 1.0.1-broken：坏目标——module.go 缺失（Install V4 校验失败注入）；
+	// 预发布形态 tag，不被缺省取版选中
 	if err := os.Remove(filepath.Join(market, "modules", "rbac", "module.go")); err != nil {
 		t.Fatal(err)
 	}
 	commit("v4-broken")
-	e2eGit(t, market, "tag", "v4broken")
+	if err := synthmarket.Tag(market, "rbac", "1.0.1-broken"); err != nil {
+		t.Fatal(err)
+	}
 	return market
 }
 
@@ -111,15 +121,15 @@ func e2eApp(t *testing.T) string {
 	return app
 }
 
-// e2eInstall 装 v1.0.0 到 app（合成市场真 clone 链路）。
+// e2eInstall 装 0.1.0 到 app（合成市场真 clone 链路）。
 func e2eInstall(t *testing.T, app, market, cache string) {
 	t.Helper()
 	if err := addmod.Install(addmod.Options{
-		Name: "rbac", Remote: market, Version: "v1.0.0", CacheDir: cache,
+		Name: "rbac", Remote: market, Version: "0.1.0", CacheDir: cache,
 		ModulesDir: filepath.Join(app, "modules"),
 		ConfigPath: filepath.Join(app, "storage", "config", "config.toml"),
 	}); err != nil {
-		t.Fatalf("安装 v1 失败: %v", err)
+		t.Fatalf("安装 0.1 失败: %v", err)
 	}
 }
 
@@ -220,7 +230,7 @@ func TestE2EUpgradeCycle(t *testing.T) {
 	}
 
 	// 脏树拒绝：报文含文件名
-	err := Upgrade(e2eOpts(app, market, cache, "v2.0.0"))
+	err := Upgrade(e2eOpts(app, market, cache, "0.2.0"))
 	if err == nil || !strings.Contains(err.Error(), "service.go") {
 		t.Fatalf("脏树应拒绝且列文件: %v", err)
 	}
@@ -232,15 +242,15 @@ func TestE2EUpgradeCycle(t *testing.T) {
 	before := e2eTreeSnapshot(t, app)
 
 	var buf bytes.Buffer
-	opts := e2eOpts(app, market, cache, "v2.0.0")
+	opts := e2eOpts(app, market, cache, "0.2.0")
 	opts.Out = &buf
 	if err := Upgrade(opts); err != nil {
 		t.Fatalf("干净升级失败: %v", err)
 	}
 
 	b, err := addmod.LoadBaseline(filepath.Join(app, "modules", "rbac"))
-	if err != nil || b == nil || b.Version != "v2.0.0" {
-		t.Fatalf("基线应 v2.0.0: %v %v", b, err)
+	if err != nil || b == nil || b.Version != "0.2.0" || b.Ref != "rbac/v0.2.0" {
+		t.Fatalf("基线应 0.2.0: %v %v", b, err)
 	}
 	if got, _ := os.ReadFile(svc); string(got) != synthmarket.SvcV2 {
 		t.Fatalf("service 应为 v2 内容:\n%s", got)
@@ -260,7 +270,7 @@ func TestE2EUpgradeCycle(t *testing.T) {
 	}
 }
 
-// TestE2EUpgradeBreakingGate 破坏闸：v3.0.0 删字段 → 拒绝、树保持 v2。
+// TestE2EUpgradeBreakingGate 破坏闸：1.0.0 删字段 → 拒绝、树保持 0.2。
 func TestE2EUpgradeBreakingGate(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short 模式跳过 E2E")
@@ -270,10 +280,10 @@ func TestE2EUpgradeBreakingGate(t *testing.T) {
 	cache := filepath.Join(t.TempDir(), "cache")
 	e2eInstall(t, app, market, cache)
 
-	if err := Upgrade(e2eOpts(app, market, cache, "v2.0.0")); err != nil {
+	if err := Upgrade(e2eOpts(app, market, cache, "0.2.0")); err != nil {
 		t.Fatal(err)
 	}
-	err := Upgrade(e2eOpts(app, market, cache, "v3.0.0"))
+	err := Upgrade(e2eOpts(app, market, cache, "1.0.0"))
 	if err == nil {
 		t.Fatal("破坏性变更应拒绝")
 	}
@@ -286,11 +296,11 @@ func TestE2EUpgradeBreakingGate(t *testing.T) {
 	}
 }
 
-// TestE2EUpgradeBreakingGateLegacyBaseline 旧格式基线摊平：装 v1 后把基线
+// TestE2EUpgradeBreakingGateLegacyBaseline 旧格式基线摊平：装 0.1 后把基线
 // 手工改写为旧版格式（模型按文件路径嵌套存放、无 format 键，Thing 与 Extra
 // 同记在一个文件名下——旧版 mooth 的快照形态），升级到拆分后的版本
 // （Extra 独立成 extra.go + Thing 加字段）→ 不判破坏，报告落非破坏性变更，
-// 升级后基线按新格式写回（format = 2）。
+// 升级后基线按新格式写回（format = 3，快照格式当前版本）。
 func TestE2EUpgradeBreakingGateLegacyBaseline(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short 模式跳过 E2E")
@@ -301,7 +311,7 @@ func TestE2EUpgradeBreakingGateLegacyBaseline(t *testing.T) {
 	e2eInstall(t, app, market, cache)
 
 	// 市场源工作树直接改出拆分形态（--source 直通，无需 commit/tag；
-	// v4broken 拿掉了 module.go，一并还原保证安装校验过）
+	// 1.0.1-broken 拿掉了 module.go，一并还原保证安装校验过）
 	write := func(rel, content string) {
 		path := filepath.Join(market, filepath.FromSlash(rel))
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
@@ -358,12 +368,12 @@ func TestE2EUpgradeBreakingGateLegacyBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "format = 2") {
-		t.Fatalf("升级后基线应为新格式 format = 2:\n%s", raw)
+	if !strings.Contains(string(raw), "format = 3") {
+		t.Fatalf("升级后基线应为新格式 format = 3:\n%s", raw)
 	}
 	nb, err := addmod.LoadBaseline(moduleRoot)
 	if err != nil || nb == nil || nb.Format != addmod.BaselineSnapshotFormat {
-		t.Fatalf("升级后基线 Format 应为 2: %+v %v", nb, err)
+		t.Fatalf("升级后基线 Format 应为 %d: %+v %v", addmod.BaselineSnapshotFormat, nb, err)
 	}
 	if _, ok := nb.Models["Thing"]; !ok {
 		t.Fatalf("新格式 Models 应以结构体名为键: %v", nb.Models)
@@ -384,7 +394,7 @@ func TestE2EUpgradeRestoreOnBadTarget(t *testing.T) {
 	e2eSetStrictValue(t, app)
 	before := e2eTreeSnapshot(t, app)
 
-	err := Upgrade(e2eOpts(app, market, cache, "v4broken"))
+	err := Upgrade(e2eOpts(app, market, cache, "1.0.1-broken"))
 	if err == nil {
 		t.Fatal("坏目标应失败")
 	}
@@ -420,7 +430,7 @@ func TestE2EUpgradeForce(t *testing.T) {
 	if err := os.WriteFile(svc, []byte(synthmarket.SvcV1+"\n// 本地改动\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	opts := e2eOpts(app, market, cache, "v2.0.0")
+	opts := e2eOpts(app, market, cache, "0.2.0")
 	opts.Force = true
 	var buf bytes.Buffer
 	opts.Out = &buf
@@ -464,7 +474,7 @@ func e2eLocalThing(t *testing.T) string {
 	return local
 }
 
-// e2eMergeApp 装好 v1.0.0 并提交的 app（--merge 的合并基准取自 git 历史）。
+// e2eMergeApp 装好 0.1.0 并提交的 app（--merge 的合并基准取自 git 历史）。
 func e2eMergeApp(t *testing.T) (app, market, cache string) {
 	t.Helper()
 	market = buildE2EMarket(t)
@@ -489,7 +499,7 @@ func TestE2EUpgradeMergeCommittedChange(t *testing.T) {
 	}
 	e2eCommit(t, app, "local change")
 
-	opts := e2eOpts(app, market, cache, "v2.0.0")
+	opts := e2eOpts(app, market, cache, "0.2.0")
 	opts.Merge = true
 	if err := Upgrade(opts); err != nil {
 		t.Fatalf("merge 升级失败: %v", err)
@@ -499,8 +509,8 @@ func TestE2EUpgradeMergeCommittedChange(t *testing.T) {
 		t.Fatalf("本地修改与新版字段应都在 thing.go:\n%s", got)
 	}
 	b, err := addmod.LoadBaseline(filepath.Join(app, "modules", "rbac"))
-	if err != nil || b == nil || b.Version != "v2.0.0" {
-		t.Fatalf("基线应推进到 v2.0.0: %v %v", b, err)
+	if err != nil || b == nil || b.Version != "0.2.0" || b.Ref != "rbac/v0.2.0" {
+		t.Fatalf("基线应推进到 0.2.0: %v %v", b, err)
 	}
 	if staged := e2eGitOut(t, app, "diff", "--cached", "--name-only"); staged != "" {
 		t.Fatalf("升级产物不应暂存进 index:\n%s", staged)
@@ -527,7 +537,7 @@ func TestE2EUpgradeMergeUncommittedChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	opts := e2eOpts(app, market, cache, "v2.0.0")
+	opts := e2eOpts(app, market, cache, "0.2.0")
 	opts.Merge = true
 	if err := Upgrade(opts); err != nil {
 		t.Fatalf("merge 升级失败: %v", err)
@@ -556,7 +566,7 @@ func TestE2EUpgradeMergeConflict(t *testing.T) {
 	}
 	e2eCommit(t, app, "local change")
 
-	opts := e2eOpts(app, market, cache, "v2.0.0")
+	opts := e2eOpts(app, market, cache, "0.2.0")
 	opts.Merge = true
 	err := Upgrade(opts)
 	if !errors.Is(err, ErrMergeConflicts) {
@@ -574,8 +584,8 @@ func TestE2EUpgradeMergeConflict(t *testing.T) {
 		t.Fatalf("没有本地修改的文件应是新版内容:\n%s", thing)
 	}
 	b, err := addmod.LoadBaseline(filepath.Join(app, "modules", "rbac"))
-	if err != nil || b == nil || b.Version != "v2.0.0" {
-		t.Fatalf("冲突形态下模块已是新版，基线应为 v2.0.0: %v %v", b, err)
+	if err != nil || b == nil || b.Version != "0.2.0" || b.Ref != "rbac/v0.2.0" {
+		t.Fatalf("冲突形态下模块已是新版，基线应为 0.2.0: %v %v", b, err)
 	}
 }
 
@@ -595,21 +605,21 @@ func TestE2EUpgradeMergeConsecutive(t *testing.T) {
 	}
 	e2eCommit(t, app, "local change")
 
-	opts := e2eOpts(app, market, cache, "v2.0.0")
+	opts := e2eOpts(app, market, cache, "0.2.0")
 	opts.Merge = true
 	if err := Upgrade(opts); err != nil {
 		t.Fatalf("第一次 merge 升级失败: %v", err)
 	}
-	e2eCommit(t, app, "merged v2.0.0")
-	// v2.0.0 的装时原貌从未进入项目的历史：历史里只有 v1 原貌、v1 加本地修改、
+	e2eCommit(t, app, "merged 0.2.0")
+	// 0.2.0 的装时原貌从未进入项目的历史：历史里只有 v1 原貌、v1 加本地修改、
 	// 合并结果三个版本
 	thingPath := "modules/rbac/internal/model/thing.go"
 	sum := sha256.Sum256([]byte(synthmarket.ModelV2))
 	if _, ok := baselineContent(app, thingPath, hex.EncodeToString(sum[:])); ok {
-		t.Fatal("夹具前提不成立：v2.0.0 的装时原貌不应出现在项目的 git 历史里")
+		t.Fatal("夹具前提不成立：0.2.0 的装时原貌不应出现在项目的 git 历史里")
 	}
 
-	opts = e2eOpts(app, market, cache, "v2.1.0")
+	opts = e2eOpts(app, market, cache, "0.2.1")
 	opts.Merge = true
 	var buf bytes.Buffer
 	opts.Out = &buf
@@ -624,7 +634,7 @@ func TestE2EUpgradeMergeConsecutive(t *testing.T) {
 		}
 	}
 	if svc, _ := os.ReadFile(filepath.Join(app, "modules", "rbac", "service.go")); !strings.Contains(string(svc), "bye") {
-		t.Fatalf("v2.1.0 的上游变更应就位:\n%s", svc)
+		t.Fatalf("0.2.1 的上游变更应就位:\n%s", svc)
 	}
 	if !strings.Contains(buf.String(), "合并 1 个文件") {
 		t.Errorf("输出应说明合并了本地修改:\n%s", buf.String())
@@ -633,8 +643,8 @@ func TestE2EUpgradeMergeConsecutive(t *testing.T) {
 		t.Fatalf("升级产物不应暂存进 index:\n%s", staged)
 	}
 	b, err := addmod.LoadBaseline(filepath.Join(app, "modules", "rbac"))
-	if err != nil || b == nil || b.Version != "v2.1.0" {
-		t.Fatalf("基线应推进到 v2.1.0: %v %v", b, err)
+	if err != nil || b == nil || b.Version != "0.2.1" || b.Ref != "rbac/v0.2.1" {
+		t.Fatalf("基线应推进到 0.2.1: %v %v", b, err)
 	}
 
 	old, _ := os.Getwd()
@@ -667,7 +677,7 @@ func TestE2EUpgradeMergeMissingBase(t *testing.T) {
 	fxSetBaselineSource(t, app, market, filepath.Join(t.TempDir(), "gone-market"))
 
 	before := e2eTreeSnapshot(t, app)
-	opts := e2eOpts(app, market, cache, "v2.0.0") // 新版照旧取自合成市场仓
+	opts := e2eOpts(app, market, cache, "0.2.0") // 新版照旧取自合成市场仓
 	opts.Merge = true
 	err := Upgrade(opts)
 	if err == nil {
@@ -690,7 +700,7 @@ func TestE2EUpgradeMergeMissingBase(t *testing.T) {
 		}
 	}
 	b, err := addmod.LoadBaseline(filepath.Join(app, "modules", "rbac"))
-	if err != nil || b == nil || b.Version != "v1.0.0" {
+	if err != nil || b == nil || b.Version != "0.1.0" {
 		t.Fatalf("被拒绝时基线不应推进: %v %v", b, err)
 	}
 }
@@ -741,7 +751,7 @@ func TestE2EUpgradeMergeNeverTouchesStash(t *testing.T) {
 			}
 			tc.change(t, app)
 
-			opts := e2eOpts(app, market, cache, "v2.0.0")
+			opts := e2eOpts(app, market, cache, "0.2.0")
 			opts.Merge = true
 			opts.Verify = func() error { return errors.New("boom") }
 			tc.verify(t, Upgrade(opts))
@@ -769,11 +779,11 @@ func TestE2EUpgradeSiblingUntouched(t *testing.T) {
 	e2eInstall(t, app, market, cache)
 	// 第二模块（零依赖静态模块）
 	if err := addmod.Install(addmod.Options{
-		Name: "notify", Remote: market, Version: "v1.0.0", CacheDir: cache,
+		Name: "notify", Remote: market, Version: "0.1.0", CacheDir: cache,
 		ModulesDir: filepath.Join(app, "modules"),
 		ConfigPath: filepath.Join(app, "storage", "config", "config.toml"),
 	}); err != nil {
-		t.Fatalf("安装 notify v1 失败: %v", err)
+		t.Fatalf("安装 notify 0.1 失败: %v", err)
 	}
 	e2eSetStrictValue(t, app)
 
@@ -785,7 +795,7 @@ func TestE2EUpgradeSiblingUntouched(t *testing.T) {
 	before := e2eTreeSnapshot(t, app)
 
 	var buf bytes.Buffer
-	opts := e2eOpts(app, market, cache, "v2.0.0")
+	opts := e2eOpts(app, market, cache, "0.2.0")
 	opts.Out = &buf
 	if err := Upgrade(opts); err != nil {
 		t.Fatalf("升级 rbac 失败: %v", err)
@@ -835,7 +845,7 @@ func TestE2EUpgradeMergeMixedDirtyShapes(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		opts := e2eOpts(app, market, cache, "v2.0.0")
+		opts := e2eOpts(app, market, cache, "0.2.0")
 		opts.Merge = true
 		if err := Upgrade(opts); err != nil {
 			t.Fatalf("并存形态的 merge 升级失败: %v", err)
@@ -863,7 +873,7 @@ func TestE2EUpgradeMergeMixedDirtyShapes(t *testing.T) {
 		}
 		e2eGitOut(t, app, "add", "modules/rbac/module.go")
 
-		opts := e2eOpts(app, market, cache, "v2.0.0")
+		opts := e2eOpts(app, market, cache, "0.2.0")
 		opts.Merge = true
 		if err := Upgrade(opts); err != nil {
 			t.Fatalf("暂存区有内容的 merge 升级失败: %v", err)

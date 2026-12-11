@@ -94,7 +94,8 @@ func Upgrade(opts Options) error {
 		return err
 	}
 
-	// 4. 源组合：CLI 旗标 > 装时记录源 > DefaultRemote
+	// 4. 源组合：CLI 旗标 > 装时记录源 > DefaultRemote；取版解析（缺省
+	// 最新发布版；Temp 目录用完即清）
 	remote, source := opts.Remote, opts.Source
 	if source == "" && remote == "" {
 		remote = b.Source
@@ -102,13 +103,20 @@ func Upgrade(opts Options) error {
 			remote = addmod.DefaultRemote
 		}
 	}
-	srcDir := source
-	if srcDir == "" {
-		srcDir, err = addmod.ResolveSource(addmod.Options{Remote: remote, Version: opts.Version, CacheDir: opts.CacheDir})
-		if err != nil {
-			return fmt.Errorf("取目标版源失败: %w", err)
-		}
+	res, err := addmod.Resolve(addmod.Options{
+		Name:     opts.Name,
+		Remote:   remote,
+		Source:   source,
+		Version:  opts.Version,
+		CacheDir: opts.CacheDir,
+	})
+	if err != nil {
+		return fmt.Errorf("取目标版源失败: %w", err)
 	}
+	if res.Temp {
+		defer os.RemoveAll(res.Dir)
+	}
+	srcDir := res.Dir
 	targetModuleRoot := filepath.Join(srcDir, "modules", opts.Name)
 
 	// 5. 有本地修改而未加旗标：拒绝——改动清单 + 上游差异概要 + 按 git 状态的出路
@@ -213,7 +221,7 @@ func Upgrade(opts Options) error {
 			fmt.Fprintln(out, "ℹ️  修改已在 git 历史中，之后可 cherry-pick 捞回")
 		}
 	}
-	err = executeUpgrade(out, opts, moduleRoot, srcDir, remote, modulesDir, configPath, postInstall)
+	err = executeUpgrade(out, opts, res, moduleRoot, modulesDir, configPath, postInstall)
 	if err != nil {
 		return err
 	}
@@ -234,7 +242,7 @@ func Upgrade(opts Options) error {
 // 配置值回放 → （--merge：把备份里的本地修改合回新版）→ 编译自检；任一步
 // 失败恢复原样（树/配置/清单）。postInstall 为 nil 时没有合并这一步；它返回合并
 // 的结果——有文件留着冲突标记时不做编译自检，备份目录也保留下来。
-func executeUpgrade(out io.Writer, opts Options, moduleRoot, srcDir, remote, modulesDir, configPath string, postInstall func(backupDir string) (localMerge, error)) error {
+func executeUpgrade(out io.Writer, opts Options, res addmod.Resolved, moduleRoot, modulesDir, configPath string, postInstall func(backupDir string) (localMerge, error)) error {
 
 	section, hasSection := CaptureSection(opts.Name, configPath)
 	vals := map[string]string{}
@@ -277,9 +285,8 @@ func executeUpgrade(out io.Writer, opts Options, moduleRoot, srcDir, remote, mod
 	}
 	if err := addmod.Install(addmod.Options{
 		Name:       opts.Name,
-		Source:     srcDir,
-		Remote:     remote,
-		Version:    opts.Version,
+		Source:     res.Dir,
+		Resolved:   &res,
 		ModulesDir: modulesDir,
 		ConfigPath: configPath,
 		CacheDir:   opts.CacheDir,

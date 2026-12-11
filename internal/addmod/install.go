@@ -30,32 +30,38 @@ type Options struct {
 	ConfigPath string
 	// Remote 市场仓远端（空=github.com/gomooth/modules；--source 优先级最高）
 	Remote string
-	// Version 远端 tag 取版（空=默认分支 HEAD；如 v0.3.0）
+	// Version 模块版本取版（空=缺省取最新发布版；"HEAD"=默认分支当前内容）
 	Version string
 	// CacheDir 远端克隆缓存目录（空=~/.mooth/market；测试注入）
 	CacheDir string
+	// Resolved 已解析的取版结果（升级链传入——跳过 Resolve 零网络；nil=按
+	// 其余字段现场解析）
+	Resolved *Resolved
 }
 
-// Install 安装成品模块：源校验（子树存在+V4 标记）→ 目标幂等校验 →
-// 子树复制 → 配置段追加 → 清单重生成。
+// Install 安装成品模块：取版解析（缺省最新发布版）→ 源校验（子树存在+V4
+// 标记）→ 目标幂等校验 → 子树复制 → 配置段追加 → 清单重生成。
 func Install(opts Options) error {
 	if opts.Name == "" {
 		return fmt.Errorf("name 必填")
 	}
 
-	// 源解析（本地直通/远端浅克隆缓存）——安装的后续步骤统一用 resolved 本地路径
-	srcDir, err := ResolveSource(opts)
+	// 取版解析（升级链传入 Resolved 直通；Temp 目录用完即清）——安装的
+	// 后续步骤统一用 res.Dir 本地路径
+	res, err := Resolve(opts)
 	if err != nil {
 		return err
 	}
-	opts.Source = srcDir
+	if res.Temp {
+		defer os.RemoveAll(res.Dir)
+	}
 	if !isValidName(opts.Name) {
 		return fmt.Errorf("非法模块名 %q（小写字母/数字，字母开头）", opts.Name)
 	}
 
-	moduleRoot := filepath.Join(srcDir, "modules", opts.Name)
+	moduleRoot := filepath.Join(res.Dir, "modules", opts.Name)
 	if _, err := os.Stat(moduleRoot); err != nil {
-		return fmt.Errorf("市场源 %s 缺少 modules/%s（检查 --source 路径或 tag）: %w", srcDir, opts.Name, err)
+		return fmt.Errorf("市场源 %s 缺少 modules/%s（检查 --source 路径或版本）: %w", res.Dir, opts.Name, err)
 	}
 	// V4 形态校验（var Module 标记——清单扫描会找它，缺标记=装完清单不接线）
 	moduleGo, err := os.ReadFile(filepath.Join(moduleRoot, "module.go"))
@@ -115,7 +121,7 @@ func Install(opts Options) error {
 
 	// 装时基线戳记（升级链地基：判脏与破坏闸对拍基准；在基线文件随子树
 	// 落盘，失败回滚随子树自含）
-	if err := stampBaseline(opts, srcDir, moduleRoot, dstDir); err != nil {
+	if err := stampBaseline(res, opts.Name, moduleRoot, dstDir); err != nil {
 		return rollbackJoin(fmt.Errorf("写装时基线失败: %w", err), rollback())
 	}
 

@@ -23,7 +23,7 @@ func siblingRepo(t *testing.T, name string) string {
 }
 
 // TestE2EInstallFromMarket 端到端：合成市场仓（本地 git remote 真链路、
-// tag 取版——对真实市场仓 tag 状态免疫）→ ResolveSource（tag 缓存）→
+// 模块版本取版——对真实市场仓 tag 状态免疫）→ Resolve（模块 tag 缓存）→
 // Install（闸+树+清单+配置段）→ 产物编译。
 // 跳过档：-short 或兄弟仓不存在（独立 clone 形态）。
 func TestE2EInstallFromMarket(t *testing.T) {
@@ -65,7 +65,7 @@ func TestE2EInstallFromMarket(t *testing.T) {
 	opts := Options{
 		Name:     "rbac",
 		Remote:   market, // 本地 git 仓作远端（真 clone 链路）
-		Version:  "v1.0.0",
+		Version:  "0.1.0",
 		CacheDir: filepath.Join(work, "market-cache"),
 	}
 	old, _ := os.Getwd()
@@ -163,7 +163,7 @@ func TestE2EDualModuleInstall(t *testing.T) {
 		if err := Install(Options{
 			Name:     name,
 			Remote:   market,
-			Version:  "v1.0.0",
+			Version:  "0.1.0",
 			CacheDir: filepath.Join(work, "market-cache"),
 		}); err != nil {
 			t.Fatalf("安装 %s 失败: %v", name, err)
@@ -194,7 +194,7 @@ func TestE2EDualModuleInstall(t *testing.T) {
 	}
 
 	// 重复安装按名精确拒绝（已有 rbac+notify，再装 notify）
-	if err := Install(Options{Name: "notify", Remote: market, Version: "v1.0.0", CacheDir: filepath.Join(work, "market-cache")}); err == nil {
+	if err := Install(Options{Name: "notify", Remote: market, Version: "0.1.0", CacheDir: filepath.Join(work, "market-cache")}); err == nil {
 		t.Fatal("重复安装 notify 应拒绝")
 	} else if !contains(err.Error(), "重复安装拒绝") {
 		t.Errorf("拒绝信息应点名重复安装: %v", err)
@@ -240,12 +240,9 @@ func TestE2EListModules(t *testing.T) {
 	if len(entries[1].Requires) != 3 {
 		t.Errorf("rbac requires 应聚合 3 条（模块声明）: %v", entries[1].Requires)
 	}
-	// Build 尾态=v2 提交：索引 version 须随 tag 演进（v2.0.0）
-	if entries[1].Version != "v2.0.0" {
-		t.Errorf("rbac 索引 version 应 v2.0.0（随 tag 演进）: %q", entries[1].Version)
-	}
-	if entries[0].Version != "v1.0.0" {
-		t.Errorf("notify 索引 version 应 v1.0.0（静态模块）: %q", entries[0].Version)
+	// 版本事实由各模块自己的 tag 承载，索引不带 version 键（条目字段为空串）
+	if entries[1].Version != "" || entries[0].Version != "" {
+		t.Errorf("索引条目 version 应为空串（版本事实在模块 tag）: %q %q", entries[1].Version, entries[0].Version)
 	}
 
 	// 变体一：树有目录索引无（漏登记）——clone 后删索引条目

@@ -52,7 +52,8 @@ func fxCommit(t *testing.T, dir, msg string) {
 	fxGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", msg)
 }
 
-// buildFxFixture 市场源（v1.0.0/v2.0.0 tag + 坏目标 v3broken）+ 目标仓。
+// buildFxFixture 市场源（模块 tag rbac/v0.1.0、rbac/v0.2.0 + 坏目标
+// rbac/0.3.0-broken，声明带 version）+ 目标仓。
 func buildFxFixture(t *testing.T) (market, target, cache string) {
 	t.Helper()
 	base := t.TempDir()
@@ -63,19 +64,22 @@ func buildFxFixture(t *testing.T) (market, target, cache string) {
 	fxWrite(t, market, "modules/rbac/module.go", fxModuleGo)
 	fxWrite(t, market, "modules/rbac/service.go", fxSvcV1)
 	fxWrite(t, market, "modules/rbac/internal/model/thing.go", fxModelV1)
+	fxWrite(t, market, "modules/rbac/.mooth-module.toml", "name = \"rbac\"\nversion = \"0.1.0\"\n")
 	fxGit(t, market, "init", "-q")
 	fxCommit(t, market, "v1")
-	fxGit(t, market, "tag", "v1.0.0")
+	fxGit(t, market, "tag", "rbac/v0.1.0")
 
 	fxWrite(t, market, "modules/rbac/service.go", fxSvcV2)
 	fxWrite(t, market, "modules/rbac/internal/model/thing.go", fxModelV2)
+	fxWrite(t, market, "modules/rbac/.mooth-module.toml", "name = \"rbac\"\nversion = \"0.2.0\"\n")
 	fxCommit(t, market, "v2")
-	fxGit(t, market, "tag", "v2.0.0")
+	fxGit(t, market, "tag", "rbac/v0.2.0")
 
-	// 坏目标 tag：module.go 被移走（Install 的 V4 校验失败——失败恢复注入）
+	// 坏目标：module.go 被移走（Install 的 V4 校验失败——失败恢复注入）；
+	// 预发布形态 tag，不被缺省取版选中
 	os.Remove(filepath.Join(market, "modules", "rbac", "module.go"))
 	fxCommit(t, market, "broken")
-	fxGit(t, market, "tag", "v3broken")
+	fxGit(t, market, "tag", "rbac/v0.3.0-broken")
 
 	fxWrite(t, target, "go.mod", "module server-api\n\ngo 1.27\n")
 	fxWrite(t, target, "modules/modules.go", "package modules\n\nvar all = []interface{}{account.Module}\n")
@@ -120,11 +124,11 @@ func fxRead(t *testing.T, path string) string {
 // TestUpgradeNoBaseline 无基线（存量安装形态）：拒绝+重装指引。
 func TestUpgradeNoBaseline(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	if err := os.Remove(filepath.Join(target, "modules", "rbac", addmod.BaselineFile)); err != nil {
 		t.Fatal(err)
 	}
-	err := Upgrade(fxUpgradeOpts(market, target, cache, "v2.0.0"))
+	err := Upgrade(fxUpgradeOpts(market, target, cache, "0.2.0"))
 	if err == nil {
 		t.Fatal("无基线应拒绝")
 	}
@@ -147,7 +151,7 @@ func TestUpgradeLocalBaseline(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	err := Upgrade(fxUpgradeOpts(market, target, cache, "v2.0.0"))
+	err := Upgrade(fxUpgradeOpts(market, target, cache, "0.2.0"))
 	if err == nil {
 		t.Fatal("local 基线应拒绝")
 	}
@@ -159,10 +163,10 @@ func TestUpgradeLocalBaseline(t *testing.T) {
 // TestUpgradeClean 干净升级：新基线/新内容/配置值保留/Verify 调过一次。
 func TestUpgradeClean(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 
 	called := 0
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Verify = func() error { called++; return nil }
 	var buf bytes.Buffer
 	opts.Out = &buf
@@ -176,8 +180,8 @@ func TestUpgradeClean(t *testing.T) {
 	if err != nil || b == nil {
 		t.Fatalf("装后应有新基线: %v %v", b, err)
 	}
-	if b.Version != "v2.0.0" {
-		t.Fatalf("新基线 Version = %q, want v2.0.0", b.Version)
+	if b.Version != "0.2.0" || b.Ref != "rbac/v0.2.0" {
+		t.Fatalf("新基线 Version/Ref = %q/%q, want 0.2.0/rbac/v0.2.0", b.Version, b.Ref)
 	}
 	if got := fxRead(t, filepath.Join(target, "modules", "rbac", "service.go")); got != fxSvcV2 {
 		t.Fatalf("service.go 应为 v2 内容:\n%s", got)
@@ -197,8 +201,8 @@ func TestUpgradeClean(t *testing.T) {
 // TestUpgradeIdempotent 同版幂等：已是该版本、零写盘（mtime 不变）。
 func TestUpgradeIdempotent(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	if err := Upgrade(opts); err != nil {
 		t.Fatal(err)
 	}
@@ -221,12 +225,12 @@ func TestUpgradeIdempotent(t *testing.T) {
 // TestUpgradeDirtyRefused 脏树拒绝：报文含改动文件与出路。
 func TestUpgradeDirtyRefused(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	svc := filepath.Join(target, "modules", "rbac", "service.go")
 	if err := os.WriteFile(svc, []byte(fxSvcV1+"\n// 本地改动\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := Upgrade(fxUpgradeOpts(market, target, cache, "v2.0.0"))
+	err := Upgrade(fxUpgradeOpts(market, target, cache, "0.2.0"))
 	if err == nil {
 		t.Fatal("脏树应拒绝")
 	}
@@ -244,12 +248,12 @@ func TestUpgradeDirtyRefused(t *testing.T) {
 // TestUpgradeForce 脏树+--force：放弃修改升级成功。
 func TestUpgradeForce(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	svc := filepath.Join(target, "modules", "rbac", "service.go")
 	if err := os.WriteFile(svc, []byte(fxSvcV1+"\n// 本地改动\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Force = true
 	var buf bytes.Buffer
 	opts.Out = &buf
@@ -267,7 +271,7 @@ func TestUpgradeForce(t *testing.T) {
 // TestUpgradeDryRun --dry-run：零写盘+变更摘要。
 func TestUpgradeDryRun(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	svc := filepath.Join(target, "modules", "rbac", "service.go")
 	cfgPath := filepath.Join(target, "storage", "config", "config.toml")
 	manifest := filepath.Join(target, "modules", "modules.go")
@@ -276,7 +280,7 @@ func TestUpgradeDryRun(t *testing.T) {
 		info, _ := os.Stat(p)
 		before[p] = info.ModTime().UnixNano()
 	}
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.DryRun = true
 	var buf bytes.Buffer
 	opts.Out = &buf
@@ -300,12 +304,12 @@ func TestUpgradeDryRun(t *testing.T) {
 // TestUpgradeMissingTag 目标 tag 不存在：错误透传含 tag 名。
 func TestUpgradeMissingTag(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
-	err := Upgrade(fxUpgradeOpts(market, target, cache, "v9.9.9"))
+	fxInstall(t, market, target, cache, "0.1.0")
+	err := Upgrade(fxUpgradeOpts(market, target, cache, "9.9.9"))
 	if err == nil {
 		t.Fatal("不存在的 tag 应失败")
 	}
-	if !strings.Contains(err.Error(), "v9.9.9") {
+	if !strings.Contains(err.Error(), "9.9.9") {
 		t.Fatalf("错误应含 tag 名: %v", err)
 	}
 }
@@ -313,11 +317,11 @@ func TestUpgradeMissingTag(t *testing.T) {
 // TestUpgradeRestoreOnBadTarget 坏目标（V4 失败注入）：原样恢复。
 func TestUpgradeRestoreOnBadTarget(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	svc := filepath.Join(target, "modules", "rbac", "service.go")
 	cfgPath := filepath.Join(target, "storage", "config", "config.toml")
 
-	err := Upgrade(fxUpgradeOpts(market, target, cache, "v3broken"))
+	err := Upgrade(fxUpgradeOpts(market, target, cache, "0.3.0-broken"))
 	if err == nil {
 		t.Fatal("坏目标应失败")
 	}
@@ -339,10 +343,10 @@ func TestUpgradeRestoreOnBadTarget(t *testing.T) {
 // TestUpgradeRestoreOnVerifyFail 编译自检失败：原样恢复。
 func TestUpgradeRestoreOnVerifyFail(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	svc := filepath.Join(target, "modules", "rbac", "service.go")
 
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Verify = func() error { return errors.New("boom") }
 	err := Upgrade(opts)
 	if err == nil {
@@ -359,8 +363,8 @@ func TestUpgradeRestoreOnVerifyFail(t *testing.T) {
 // TestUpgradeInvalidName 路径穿越名：拒绝。
 func TestUpgradeInvalidName(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Name = "../x"
 	if err := Upgrade(opts); err == nil {
 		t.Fatal("非法模块名应拒绝")

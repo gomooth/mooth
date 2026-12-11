@@ -23,7 +23,8 @@ func TestBaselineFileSuffix(t *testing.T) {
 func TestBaselineRoundtrip(t *testing.T) {
 	root := t.TempDir()
 	want := &Baseline{
-		Version:     "v1.0.0",
+		Version:     "0.2.0",
+		Ref:         "rbac/v0.2.0",
 		Source:      "https://example.com/modules",
 		InstalledAt: "2026-12-03T01:00:00+08:00",
 		Files:       map[string]string{"module.go": "abc123", "internal/model/thing.go": "def456"},
@@ -139,7 +140,8 @@ func TestBaselineRejectsUnknownKeys(t *testing.T) {
 func TestInstallWritesToml(t *testing.T) {
 	target, source := buildFixture(t)
 	if err := Install(Options{
-		Name: "rbac", Source: source, Version: "v9.9.9",
+		Name:       "rbac",
+		Resolved:   &Resolved{Dir: source, Ref: "rbac/v9.9.9", Version: "9.9.9", Source: source},
 		ModulesDir: filepath.Join(target, "modules"),
 		ConfigPath: filepath.Join(target, "storage/config/config.toml"),
 	}); err != nil {
@@ -150,7 +152,7 @@ func TestInstallWritesToml(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	if !strings.Contains(text, "version = \"v9.9.9\"") {
+	if !strings.Contains(text, "version = \"9.9.9\"") {
 		t.Fatalf("基线应为 TOML 键值形态, 实得:\n%s", text)
 	}
 	if strings.Contains(text, "{") {
@@ -219,12 +221,12 @@ func TestTreeHashes(t *testing.T) {
 	}
 }
 
-// TestInstallStampsBaselineTagAndRemote Install 戳记：tag+remote 形态
-// （Remote 优先于已解析的本地源路径——升级链咬合）。
-func TestInstallStampsBaselineTagAndRemote(t *testing.T) {
+// TestInstallUsesResolved 升级链直通形态：基线三字段逐一取自 Resolved。
+func TestInstallUsesResolved(t *testing.T) {
 	target, source := buildFixture(t)
 	if err := Install(Options{
-		Name: "rbac", Source: source, Remote: "https://example.com/m", Version: "v9.9.9",
+		Name:       "rbac",
+		Resolved:   &Resolved{Dir: source, Ref: "rbac/v9.9.9", Version: "9.9.9", Source: "https://example.com/m"},
 		ModulesDir: filepath.Join(target, "modules"),
 		ConfigPath: filepath.Join(target, "storage/config/config.toml"),
 	}); err != nil {
@@ -234,18 +236,55 @@ func TestInstallStampsBaselineTagAndRemote(t *testing.T) {
 	if err != nil || b == nil {
 		t.Fatalf("装后应有基线: %v %v", b, err)
 	}
-	if b.Version != "v9.9.9" {
-		t.Fatalf("Version = %q, want v9.9.9", b.Version)
+	if b.Version != "9.9.9" || b.Ref != "rbac/v9.9.9" || b.Source != "https://example.com/m" {
+		t.Fatalf("基线三字段应逐一取自 Resolved: %+v", b)
 	}
-	if b.Source != "https://example.com/m" {
-		t.Fatalf("Source = %q, want remote（优先于缓存路径）", b.Source)
+	if b.Format != BaselineSnapshotFormat || BaselineSnapshotFormat != 3 {
+		t.Fatalf("Format = %d, want %d（快照格式 3）", b.Format, BaselineSnapshotFormat)
 	}
 	if b.InstalledAt == "" {
 		t.Fatal("InstalledAt 应非空")
 	}
 }
 
-// TestInstallStampsBaselineGitSha 本地 git clone 源：Version=HEAD sha、Source=路径。
+// TestInstallRemoteStampsRemoteSource 关键回归：远端取版（本地 git 仓作
+// 远端）装出，基线 Source 记传入的 Remote 原值，不得含缓存目录路径。
+func TestInstallRemoteStampsRemoteSource(t *testing.T) {
+	target, source := buildFixture(t)
+	gitInit(t, source)
+	gitTag := func(tag string) {
+		t.Helper()
+		cmd := exec.Command("git", "-C", source, "tag", tag)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git tag 失败: %v\n%s", err, out)
+		}
+	}
+	gitTag("rbac/v0.1.0")
+	cache := filepath.Join(t.TempDir(), "market")
+	if err := Install(Options{
+		Name: "rbac", Remote: source, Version: "0.1.0", CacheDir: cache,
+		ModulesDir: filepath.Join(target, "modules"),
+		ConfigPath: filepath.Join(target, "storage/config/config.toml"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadBaseline(filepath.Join(target, "modules", "rbac"))
+	if err != nil || b == nil {
+		t.Fatalf("装后应有基线: %v %v", b, err)
+	}
+	if b.Source != source {
+		t.Fatalf("Source = %q, want 传入的 Remote 原值 %q", b.Source, source)
+	}
+	if strings.Contains(b.Source, cache) {
+		t.Fatalf("Source 不得含缓存目录路径: %q", b.Source)
+	}
+	if b.Version != "0.1.0" || b.Ref != "rbac/v0.1.0" {
+		t.Fatalf("Version/Ref 应取自模块 tag: %+v", b)
+	}
+}
+
+// TestInstallStampsBaselineGitSha 本地 git clone 源（缺省取当前内容）：
+// Ref=HEAD sha、Version=声明版本（夹具声明无 version 时为空串）、Source=路径。
 func TestInstallStampsBaselineGitSha(t *testing.T) {
 	target, source := buildFixture(t)
 	gitInit(t, source)
@@ -261,8 +300,11 @@ func TestInstallStampsBaselineGitSha(t *testing.T) {
 	if err != nil || b == nil {
 		t.Fatalf("装后应有基线: %v %v", b, err)
 	}
-	if b.Version != head {
-		t.Fatalf("Version = %q, want HEAD sha %q", b.Version, head)
+	if b.Ref != head {
+		t.Fatalf("Ref = %q, want HEAD sha %q", b.Ref, head)
+	}
+	if b.Version != "" {
+		t.Fatalf("Version = %q, want 声明版本（夹具无声明为空串）", b.Version)
 	}
 	if b.Source != source {
 		t.Fatalf("Source = %q, want 本地路径 %q", b.Source, source)
@@ -358,7 +400,7 @@ func TestLoadBaselineMissingFormatKeyIsLegacy(t *testing.T) {
 func TestBaselineRoundtripRef(t *testing.T) {
 	root := t.TempDir()
 	want := &Baseline{
-		Version: "v0.1.0",
+		Version: "0.1.0",
 		Ref:     "rbac/v0.2.0",
 		Source:  "https://example.com/modules",
 		Format:  BaselineSnapshotFormat,

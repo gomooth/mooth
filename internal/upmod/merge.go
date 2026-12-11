@@ -99,6 +99,9 @@ func fillFromMarket(contents map[string][]byte, files []string, b *addmod.Baseli
 	if len(files) == 0 || b.Source == "" || strings.HasPrefix(b.Version, "-") {
 		return files, ""
 	}
+	// git 取版基准：装时 ref（模块 tag / commit sha），旧格式基线无 ref 回退
+	// version——版本串不再是 git 引用（模块版本是模块自己的 tag）
+	spec := b.RefOrVersion()
 	prefix := "modules/" + name + "/"
 	take := func(rel string, data []byte, err error) {
 		if err == nil && bytesSha(data) == b.Files[rel] {
@@ -116,7 +119,7 @@ func fillFromMarket(contents map[string][]byte, files []string, b *addmod.Baseli
 
 	if info, err := os.Stat(b.Source); err == nil && info.IsDir() {
 		for _, rel := range files {
-			data, err := gitShow(b.Source, b.Version+":"+prefix+rel)
+			data, err := gitShow(b.Source, spec+":"+prefix+rel)
 			take(rel, data, err)
 		}
 	}
@@ -124,7 +127,7 @@ func fillFromMarket(contents map[string][]byte, files []string, b *addmod.Baseli
 	if len(rest) == 0 {
 		return nil, ""
 	}
-	if dir := addmod.CachedSource(b.Source, b.Version, cacheDir); dir != "" {
+	if dir := addmod.CachedSource(name, b.Source, cacheLookupVersion(b), cacheDir); dir != "" {
 		for _, rel := range rest {
 			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(prefix+rel)))
 			take(rel, data, err)
@@ -134,7 +137,7 @@ func fillFromMarket(contents map[string][]byte, files []string, b *addmod.Baseli
 	if len(rest) == 0 {
 		return nil, ""
 	}
-	dir, failReason := fetchVersion(b.Source, b.Version)
+	dir, failReason := fetchVersion(b.Source, spec)
 	if dir == "" {
 		return pending(), failReason
 	}
@@ -144,6 +147,19 @@ func fillFromMarket(contents map[string][]byte, files []string, b *addmod.Baseli
 		take(rel, data, err)
 	}
 	return pending(), ""
+}
+
+// cacheLookupVersion 缓存键版本：仅装时取版是模块 tag（或旧格式基线无 ref、
+// 版本即取版处）时缓存里才有对应条目；ref 是 commit sha / HEAD 形态没有
+// 可复用条目，返回空串（走补取分支）。
+func cacheLookupVersion(b *addmod.Baseline) string {
+	if b.Version == "" {
+		return ""
+	}
+	if b.Ref == "" || strings.HasSuffix(b.Ref, "/v"+b.Version) {
+		return b.Version
+	}
+	return ""
 }
 
 // gitShow 仓 dir 里 <版本>:<路径> 指向的文件内容。

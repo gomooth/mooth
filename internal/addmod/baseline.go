@@ -26,9 +26,9 @@ const BaselineSnapshotFormat = 3
 
 // Baseline 装时基线——升级链的判脏与破坏闸对拍基准。
 type Baseline struct {
-	Version     string              `toml:"version"`      // tag、源 commit sha、或 "local:<路径>"（无升级基线形态）
-	Ref         string              `toml:"ref"`          // 取版 ref（tag/分支名；空 = 旧格式基线或非 ref 取版形态）
-	Source      string              `toml:"source"`       // 实际源（remote 优先于缓存路径）
+	Version     string              `toml:"version"`      // 取版处的模块声明版本、或 "local:<路径>"（无升级基线形态）
+	Ref         string              `toml:"ref"`          // 取版 ref（模块 tag / commit sha；空 = 旧格式基线或非 git 本地源）
+	Source      string              `toml:"source"`       // 取版源地址（远端地址或本地源路径）
 	InstalledAt string              `toml:"installed_at"` // RFC3339
 	Files       map[string]string   `toml:"files"`        // 模块内斜杠相对路径 → sha256 hex
 	Format      int                 `toml:"format"`       // 快照格式版本（BaselineSnapshotFormat）
@@ -166,22 +166,14 @@ func TreeHashes(moduleRoot string) (map[string]string, error) {
 }
 
 // stampBaseline Install 装时戳记：以装时源树为基准（与落盘内容一致）。
-// version 取值序：opts.Version（tag 形态）→ 源 git HEAD sha（clone 形态）→
-// "local:<srcDir>"（非 git 本地源——无升级基线形态，升级链拒绝）。
-// source 取值序：opts.Remote 非空优先——唯一双设形态是升级链传「已解析源
-// 路径 + 远端地址」，此规则使戳记远端地址而非缓存路径；否则已解析本地源。
-func stampBaseline(opts Options, srcDir, srcModuleRoot, dstModuleRoot string) error {
-	version := opts.Version
-	if version == "" {
-		if sha := gitHeadSha(srcDir); sha != "" {
-			version = sha
-		} else {
-			version = "local:" + srcDir
-		}
-	}
-	source := opts.Remote
-	if source == "" {
-		source = srcDir
+// 字段取自取版结果——version=取版处的模块声明版本；ref=取版 ref（模块 tag
+// 或 commit sha）；source=解析出的源地址（远端地址或本地源路径）。
+// 非 git 本地源（ref 空且 local）无升级基线形态，version 记 "local:<路径>"
+// （升级链拒绝）。
+func stampBaseline(res Resolved, name, srcModuleRoot, dstModuleRoot string) error {
+	version := res.Version
+	if res.Ref == "" && res.Local {
+		version = "local:" + res.Dir
 	}
 	files, err := TreeHashes(srcModuleRoot)
 	if err != nil {
@@ -193,7 +185,8 @@ func stampBaseline(opts Options, srcDir, srcModuleRoot, dstModuleRoot string) er
 	}
 	b := Baseline{
 		Version:     version,
-		Source:      source,
+		Ref:         res.Ref,
+		Source:      res.Source,
 		InstalledAt: time.Now().Format(time.RFC3339),
 		Files:       files,
 		Format:      BaselineSnapshotFormat,

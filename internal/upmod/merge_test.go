@@ -92,7 +92,7 @@ func fxMergeRepo(t *testing.T) (repo, newRoot string) {
 
 // fxBaselineOnly 只含一个文件哈希的安装基线（没有记录市场源）。
 func fxBaselineOnly(rel, content string) *addmod.Baseline {
-	return &addmod.Baseline{Version: "v1.0.0", Files: map[string]string{rel: fxSha(content)}}
+	return &addmod.Baseline{Version: "0.1.0", Files: map[string]string{rel: fxSha(content)}}
 }
 
 // fxLoadBaseline 目标仓里 rbac 的安装基线。
@@ -238,7 +238,7 @@ func TestMergeDirtyFilesMissingBase(t *testing.T) {
 	fxWrite(t, repo, "modules/rbac/other.go", localOther)
 	fxWrite(t, newRoot, "doc.go", fxDelta(t, fxDocV1, "header-v1", "header-v2"))
 	fxWrite(t, newRoot, "other.go", fxDelta(t, otherBase, "other-v1", "other-v2"))
-	b := &addmod.Baseline{Version: "v1.0.0", Files: map[string]string{
+	b := &addmod.Baseline{Version: "0.1.0", Files: map[string]string{
 		"doc.go":   fxSha(fxDocV1),
 		"other.go": fxSha(otherBase),
 	}}
@@ -276,7 +276,7 @@ func TestMergeDirtyFilesKeepsUnmergeable(t *testing.T) {
 	fxWrite(t, repo, "modules/rbac/logo.bin", localBin)
 	fxWrite(t, repo, "modules/rbac/gone.go", localGone)
 	fxWrite(t, newRoot, "logo.bin", "\x89PNG\x00\x03\n") // 新版改了二进制文件；gone.go 新版已删除
-	b := &addmod.Baseline{Version: "v1.0.0", Files: map[string]string{
+	b := &addmod.Baseline{Version: "0.1.0", Files: map[string]string{
 		"logo.bin": fxSha(baseBin),
 		"gone.go":  fxSha(fxDocV1),
 	}}
@@ -307,7 +307,7 @@ func fxLocalThing(t *testing.T) string {
 // 新版变更在同一文件里都在；编译自检照常执行；产物不暂存进 git index。
 func TestUpgradeMergeCommittedChange(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	fxInitTargetRepo(t, target)
 
 	local := fxLocalThing(t)
@@ -318,7 +318,7 @@ func TestUpgradeMergeCommittedChange(t *testing.T) {
 	fxCommit(t, target, "local change")
 
 	called := 0
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Merge = true
 	opts.Verify = func() error { called++; return nil }
 	var buf bytes.Buffer
@@ -337,8 +337,8 @@ func TestUpgradeMergeCommittedChange(t *testing.T) {
 		t.Fatalf("上游变更应就位:\n%s", got)
 	}
 	b, err := addmod.LoadBaseline(filepath.Join(target, "modules", "rbac"))
-	if err != nil || b == nil || b.Version != "v2.0.0" {
-		t.Fatalf("基线应推进到 v2.0.0: %v %v", b, err)
+	if err != nil || b == nil || b.Version != "0.2.0" || b.Ref != "rbac/v0.2.0" {
+		t.Fatalf("基线应推进到 0.2.0: %v %v", b, err)
 	}
 	if staged := fxGitOut(t, target, "diff", "--cached", "--name-only"); staged != "" {
 		t.Fatalf("升级产物不应暂存进 index:\n%s", staged)
@@ -355,7 +355,7 @@ func TestUpgradeMergeCommittedChange(t *testing.T) {
 // 新版、冲突标记留在工作区、命令以错误结束并列出冲突文件；这样的树不做编译自检。
 func TestUpgradeMergeConflict(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	fxInitTargetRepo(t, target)
 
 	svc := "package rbac\n\nfunc Hello() string { return \"user\" }\n"
@@ -365,7 +365,7 @@ func TestUpgradeMergeConflict(t *testing.T) {
 	fxCommit(t, target, "local change")
 
 	called := 0
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Merge = true
 	opts.Verify = func() error { called++; return nil }
 	var buf bytes.Buffer
@@ -385,8 +385,8 @@ func TestUpgradeMergeConflict(t *testing.T) {
 		t.Fatalf("没有本地修改的文件应是新版内容:\n%s", got)
 	}
 	b, err := addmod.LoadBaseline(filepath.Join(target, "modules", "rbac"))
-	if err != nil || b == nil || b.Version != "v2.0.0" {
-		t.Fatalf("冲突形态下模块已是新版，基线应为 v2.0.0: %v %v", b, err)
+	if err != nil || b == nil || b.Version != "0.2.0" || b.Ref != "rbac/v0.2.0" {
+		t.Fatalf("冲突形态下模块已是新版，基线应为 0.2.0: %v %v", b, err)
 	}
 	out := buf.String()
 	for _, want := range []string{"未做编译自检", "service.go", "冲突标记", "解决合并冲突"} {
@@ -409,7 +409,7 @@ func TestUpgradeMergeConflict(t *testing.T) {
 // 同一次运行里不再报「升级完成」。
 func TestUpgradeMergeConflictKeepsBackup(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	fxInitTargetRepo(t, target)
 
 	// 已提交的本地修改与新版改到同一行；未提交的本地修改与新版改在不同行
@@ -419,7 +419,7 @@ func TestUpgradeMergeConflictKeepsBackup(t *testing.T) {
 	localThing := fxLocalThing(t)
 	fxWrite(t, target, "modules/rbac/internal/model/thing.go", localThing)
 
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Merge = true
 	var buf bytes.Buffer
 	opts.Out = &buf
@@ -465,14 +465,14 @@ func TestUpgradeMergeConflictKeepsBackup(t *testing.T) {
 // 非零退出码结束——输出说明有文件需要人工处理，不报「升级完成」；备份目录照常清理。
 func TestUpgradeMergeManualHandlingWithoutMarkers(t *testing.T) {
 	market, target, cache := buildFxMergeFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	fxInitTargetRepo(t, target)
 
 	// 本地新增 added.go，新版也带来了同名文件：保留本地版本，列入需要人工处理的清单
 	fxWrite(t, target, "modules/rbac/added.go", "package rbac\n\nfunc Added() string { return \"local\" }\n")
 	fxCommit(t, target, "local change")
 
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Merge = true
 	var buf bytes.Buffer
 	opts.Out = &buf
@@ -497,7 +497,7 @@ func TestUpgradeMergeManualHandlingWithoutMarkers(t *testing.T) {
 // 同样合并；合并结果只在工作区，不暂存进 index。
 func TestUpgradeMergeUncommittedChange(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	fxInitTargetRepo(t, target)
 
 	local := fxLocalThing(t)
@@ -506,7 +506,7 @@ func TestUpgradeMergeUncommittedChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Merge = true
 	var buf bytes.Buffer
 	opts.Out = &buf
@@ -542,13 +542,13 @@ func TestUpgradeMergeBaseFromMarket(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			market, target, cache := buildFxFixture(t)
-			fxInstall(t, market, target, cache, "v1.0.0")
+			fxInstall(t, market, target, cache, "0.1.0")
 			// 本地改文件头（与新版改的那一行隔着一行空行，三方合并不冲突）
 			local := strings.Replace(fxSvcV1, "package rbac\n", "package rbac\n// 本地改动\n", 1)
 			fxWrite(t, target, "modules/rbac/service.go", local)
 			tc.prepare(t, target)
 
-			opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+			opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 			opts.Merge = true
 			if err := Upgrade(opts); err != nil {
 				t.Fatalf("装时内容应从市场源的已装版本取到，实得: %v", err)
@@ -557,8 +557,8 @@ func TestUpgradeMergeBaseFromMarket(t *testing.T) {
 			if got := fxRead(t, filepath.Join(target, "modules", "rbac", "service.go")); got != want {
 				t.Fatalf("本地修改应合到新版上:\n%s", got)
 			}
-			if b := fxLoadBaseline(t, target); b.Version != "v2.0.0" {
-				t.Fatalf("基线应推进到 v2.0.0，实得 %s", b.Version)
+			if b := fxLoadBaseline(t, target); b.Version != "0.2.0" || b.Ref != "rbac/v0.2.0" {
+				t.Fatalf("基线应推进到 0.2.0，实得 %s", b.Version)
 			}
 		})
 	}
@@ -580,7 +580,7 @@ func TestUpgradeMergeMissingBaseAborts(t *testing.T) {
 			// 市场仓把已装版本的 tag 改指到内容不同的提交，缓存里的旧克隆也清掉
 			fxWrite(t, market, "modules/rbac/service.go", fxSvcRewritten)
 			fxCommit(t, market, "rewrote the installed version")
-			fxGit(t, market, "tag", "-f", "v1.0.0")
+			fxGit(t, market, "tag", "-f", "rbac/v0.1.0")
 			if err := os.RemoveAll(cache); err != nil {
 				t.Fatal(err)
 			}
@@ -588,14 +588,14 @@ func TestUpgradeMergeMissingBaseAborts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			market, target, cache := buildFxFixture(t)
-			fxInstall(t, market, target, cache, "v1.0.0")
+			fxInstall(t, market, target, cache, "0.1.0")
 			local := fxSvcV1 + "\n// 本地改动\n"
 			fxWrite(t, target, "modules/rbac/service.go", local)
 			fxGit(t, target, "init", "-q")
 			fxCommit(t, target, "edited only") // 历史里只有改过的版本
 			tc.sabotage(t, market, target, cache)
 
-			opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+			opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 			opts.Merge = true
 			err := Upgrade(opts)
 			if err == nil {
@@ -620,7 +620,7 @@ func TestUpgradeMergeMissingBaseAborts(t *testing.T) {
 			if got := fxRead(t, filepath.Join(target, "modules", "rbac", "internal", "model", "thing.go")); got != fxModelV1 {
 				t.Fatalf("被拒绝时模块树应保持已装版本:\n%s", got)
 			}
-			if b := fxLoadBaseline(t, target); b.Version != "v1.0.0" {
+			if b := fxLoadBaseline(t, target); b.Version != "0.1.0" {
 				t.Fatalf("被拒绝时基线不应推进，实得 %s", b.Version)
 			}
 			if _, err := os.Stat(filepath.Join(target, ".mooth-upgrade-backup-rbac")); err == nil {
@@ -644,7 +644,7 @@ func TestInstallContentsFromMarket(t *testing.T) {
 
 	t.Run("缓存里留着已装版本", func(t *testing.T) {
 		market, target, cache := buildFxFixture(t)
-		fxInstall(t, "file://"+market, target, cache, "v1.0.0") // 基线把市场源记成远端地址
+		fxInstall(t, "file://"+market, target, cache, "0.1.0") // 基线把市场源记成远端地址
 		b := fxLoadBaseline(t, target)
 		if err := os.RemoveAll(market); err != nil { // 市场仓已不在，只剩缓存里的克隆
 			t.Fatal(err)
@@ -657,7 +657,7 @@ func TestInstallContentsFromMarket(t *testing.T) {
 
 	t.Run("缓存里没有时向市场源补取", func(t *testing.T) {
 		market, target, _ := buildFxFixture(t)
-		fxInstall(t, "file://"+market, target, t.TempDir(), "v1.0.0")
+		fxInstall(t, "file://"+market, target, t.TempDir(), "0.1.0")
 		b := fxLoadBaseline(t, target)
 		cache := t.TempDir() // 另一个缓存目录，里面什么都没有
 		got, missing, _ := lookup(t, b, cache)
@@ -671,11 +671,11 @@ func TestInstallContentsFromMarket(t *testing.T) {
 
 	t.Run("已装版本是提交号", func(t *testing.T) {
 		market, target, _ := buildFxFixture(t)
-		fxGit(t, market, "checkout", "-q", "v2.0.0")            // 市场仓停在可装出的提交上
-		fxInstall(t, "file://"+market, target, t.TempDir(), "") // 不指定版本：基线把版本记成提交号
+		fxGit(t, market, "checkout", "-q", "rbac/v0.2.0") // 市场仓停在可装出的提交上
+		fxInstall(t, "file://"+market, target, t.TempDir(), "HEAD")
 		b := fxLoadBaseline(t, target)
-		if len(b.Version) != 40 {
-			t.Fatalf("不指定版本时装时版本应是提交号，实得 %q", b.Version)
+		if len(b.Ref) != 40 {
+			t.Fatalf("HEAD 形态装时 ref 应是提交号，实得 %q", b.Ref)
 		}
 		got, missing, _ := lookup(t, b, t.TempDir())
 		if len(missing) != 0 || got != fxSvcV2 {
@@ -685,14 +685,14 @@ func TestInstallContentsFromMarket(t *testing.T) {
 
 	t.Run("市场源是本地仓而已装版本是提交号", func(t *testing.T) {
 		market, target, _ := buildFxFixture(t)
-		fxGit(t, market, "checkout", "-q", "v2.0.0")
+		fxGit(t, market, "checkout", "-q", "rbac/v0.2.0")
 		const untagged = fxSvcV2 + "\n// 尚未打 tag 的提交\n"
 		fxWrite(t, market, "modules/rbac/service.go", untagged)
 		fxCommit(t, market, "untagged")
-		fxInstall(t, market, target, t.TempDir(), "") // 基线把市场源记成本地仓路径，版本记成提交号
+		fxInstall(t, market, target, t.TempDir(), "HEAD") // 基线把市场源记成本地路径，装时 ref 记成提交号（未打 tag 的 HEAD）
 		b := fxLoadBaseline(t, target)
-		if len(b.Version) != 40 {
-			t.Fatalf("装时版本应是提交号，实得 %q", b.Version)
+		if len(b.Ref) != 40 {
+			t.Fatalf("装时 ref 应是提交号，实得 %q", b.Ref)
 		}
 		fxWrite(t, market, "modules/rbac/service.go", fxSvcV2+"\n// 市场仓的新提交\n")
 		fxCommit(t, market, "moved on") // 已装版本不再是任何引用的顶端
@@ -704,7 +704,7 @@ func TestInstallContentsFromMarket(t *testing.T) {
 
 	t.Run("缓存与市场源里都没有已装版本", func(t *testing.T) {
 		market, target, _ := buildFxFixture(t)
-		fxInstall(t, "file://"+market, target, t.TempDir(), "v1.0.0")
+		fxInstall(t, "file://"+market, target, t.TempDir(), "0.1.0")
 		b := fxLoadBaseline(t, target)
 		if err := os.RemoveAll(market); err != nil {
 			t.Fatal(err)
@@ -717,11 +717,11 @@ func TestInstallContentsFromMarket(t *testing.T) {
 
 	t.Run("取回的内容与安装基线不符", func(t *testing.T) {
 		market, target, _ := buildFxFixture(t)
-		fxInstall(t, "file://"+market, target, t.TempDir(), "v1.0.0")
+		fxInstall(t, "file://"+market, target, t.TempDir(), "0.1.0")
 		b := fxLoadBaseline(t, target)
 		fxWrite(t, market, "modules/rbac/service.go", fxSvcRewritten)
 		fxCommit(t, market, "rewrote the installed version")
-		fxGit(t, market, "tag", "-f", "v1.0.0")
+		fxGit(t, market, "tag", "-f", "rbac/v0.1.0")
 		got, missing, _ := lookup(t, b, t.TempDir())
 		if len(missing) != 1 || missing[0] != rel || got != "" {
 			t.Fatalf("内容对不上安装基线不应采用，实得 missing=%v 内容:\n%s", missing, got)
@@ -730,7 +730,7 @@ func TestInstallContentsFromMarket(t *testing.T) {
 
 	t.Run("补取失败时带回 git 报告的原因", func(t *testing.T) {
 		market, target, cache := buildFxFixture(t)
-		fxInstall(t, market, target, cache, "v1.0.0")
+		fxInstall(t, market, target, cache, "0.1.0")
 		gone := filepath.Join(t.TempDir(), "gone-market")
 		// 安装基线记录的市场源已不存在；换了这个地址，缓存里也没有它的克隆
 		fxSetBaselineSource(t, target, market, gone)
@@ -751,7 +751,7 @@ func TestInstallContentsFromMarket(t *testing.T) {
 // 即使设了别的值，这条命令也不提示；其余环境变量照旧继承。
 func TestMarketFetchDisablesTerminalPrompt(t *testing.T) {
 	t.Setenv("GIT_TERMINAL_PROMPT", "1")
-	cmd := marketFetchCmd(t.TempDir(), "/path/to/market", "v1.0.0")
+	cmd := marketFetchCmd(t.TempDir(), "/path/to/market", "0.1.0")
 
 	env := map[string]string{}
 	for _, kv := range cmd.Environ() {
@@ -764,7 +764,7 @@ func TestMarketFetchDisablesTerminalPrompt(t *testing.T) {
 	if env["PATH"] != os.Getenv("PATH") {
 		t.Fatal("补取命令应照旧继承其余环境变量（PATH 应与当前进程一致）")
 	}
-	if args := cmd.Args[len(cmd.Args)-2:]; args[0] != "/path/to/market" || args[1] != "v1.0.0" {
+	if args := cmd.Args[len(cmd.Args)-2:]; args[0] != "/path/to/market" || args[1] != "0.1.0" {
 		t.Fatalf("补取命令应按市场源与版本取版，实得 %v", cmd.Args)
 	}
 }
@@ -797,7 +797,7 @@ func fxTreeHashesAt(t *testing.T, market, version string) map[string]string {
 // 下一次升级据此继续合并。
 func TestUpgradeMergeBaselineIsPristineNewVersion(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	fxInitTargetRepo(t, target)
 
 	local := fxLocalThing(t)
@@ -807,7 +807,7 @@ func TestUpgradeMergeBaselineIsPristineNewVersion(t *testing.T) {
 	}
 	fxCommit(t, target, "local change")
 
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Merge = true
 	if err := Upgrade(opts); err != nil {
 		t.Fatalf("merge 升级失败: %v", err)
@@ -820,7 +820,7 @@ func TestUpgradeMergeBaselineIsPristineNewVersion(t *testing.T) {
 	}
 
 	b := fxLoadBaseline(t, target)
-	want := fxTreeHashesAt(t, market, "v2.0.0")
+	want := fxTreeHashesAt(t, market, "rbac/v0.2.0")
 	if !reflect.DeepEqual(b.Files, want) {
 		t.Fatalf("合并后安装基线应是新版原貌各文件的哈希:\n实得 %v\n应为 %v", b.Files, want)
 	}
@@ -843,7 +843,7 @@ func TestUpgradeMergeBaselineIsPristineNewVersion(t *testing.T) {
 // 提交里的原貌，也不是合并结果。
 func TestUpgradeMergeRestoreKeepsUncommittedChange(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	fxInitTargetRepo(t, target)
 
 	local := fxLocalThing(t)
@@ -852,7 +852,7 @@ func TestUpgradeMergeRestoreKeepsUncommittedChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Merge = true
 	opts.Verify = func() error { return errors.New("boom") }
 	err := Upgrade(opts)
@@ -885,12 +885,12 @@ func buildFxMergeFixture(t *testing.T) (market, target, cache string) {
 	fxWrite(t, market, "modules/rbac/keep.go", "package rbac\n\nfunc Keep() string { return \"keep\" }\n")
 	fxGit(t, market, "init", "-q")
 	fxCommit(t, market, "v1")
-	fxGit(t, market, "tag", "v1.0.0")
+	fxGit(t, market, "tag", "rbac/v0.1.0")
 
 	fxWrite(t, market, "modules/rbac/service.go", fxSvcV2)
 	fxWrite(t, market, "modules/rbac/added.go", "package rbac\n\nfunc Added() string { return \"upstream\" }\n")
 	fxCommit(t, market, "v2")
-	fxGit(t, market, "tag", "v2.0.0")
+	fxGit(t, market, "tag", "rbac/v0.2.0")
 
 	fxWrite(t, target, "go.mod", "module server-api\n\ngo 1.27\n")
 	fxWrite(t, target, "modules/modules.go", "package modules\n\nvar all = []interface{}{account.Module}\n")
@@ -904,7 +904,7 @@ func buildFxMergeFixture(t *testing.T) (market, target, cache string) {
 // 新版也有、本地删除的文件新版改过）列为需要人工处理。
 func TestUpgradeMergeKeepsAdditionsAndRemovals(t *testing.T) {
 	market, target, cache := buildFxMergeFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	fxInitTargetRepo(t, target)
 	rbac := filepath.Join(target, "modules", "rbac")
 
@@ -917,7 +917,7 @@ func TestUpgradeMergeKeepsAdditionsAndRemovals(t *testing.T) {
 	}
 	fxCommit(t, target, "local change")
 
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Merge = true
 	var buf bytes.Buffer
 	opts.Out = &buf
@@ -989,7 +989,7 @@ func TestUpgradeMergeNeverTouchesStash(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			market, target, cache := buildFxFixture(t)
-			fxInstall(t, market, target, cache, "v1.0.0")
+			fxInstall(t, market, target, cache, "0.1.0")
 			fxInitTargetRepo(t, target)
 			before := fxSeedUserStash(t, target)
 			if len(before) != 1 {
@@ -997,7 +997,7 @@ func TestUpgradeMergeNeverTouchesStash(t *testing.T) {
 			}
 			tc.change(t, target)
 
-			opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+			opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 			opts.Merge = true
 			if tc.failingVerify {
 				opts.Verify = func() error { return errors.New("boom") }
@@ -1020,11 +1020,11 @@ func TestUpgradeMergeNeverTouchesStash(t *testing.T) {
 // 而不是透传 git 的报错。
 func TestUpgradeMergeNotGitRepo(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	if err := os.WriteFile(filepath.Join(target, "modules", "rbac", "service.go"), []byte(fxSvcV1+"\n// 改\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Merge = true
 	err := Upgrade(opts)
 	if err == nil {
@@ -1038,8 +1038,8 @@ func TestUpgradeMergeNotGitRepo(t *testing.T) {
 // TestUpgradeForceMergeConflict 旗标互斥：--force 与 --merge 拒绝。
 func TestUpgradeForceMergeConflict(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.Force = true
 	opts.Merge = true
 	if err := Upgrade(opts); err == nil || !strings.Contains(err.Error(), "互斥") {
@@ -1059,7 +1059,7 @@ func TestUpgradeDirtyRefusalAdvisesMerge(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			market, target, cache := buildFxFixture(t)
-			fxInstall(t, market, target, cache, "v1.0.0")
+			fxInstall(t, market, target, cache, "0.1.0")
 			fxInitTargetRepo(t, target)
 			if err := os.WriteFile(filepath.Join(target, "modules", "rbac", "service.go"), []byte(fxSvcV1+"\n// 本地改动\n"), 0o644); err != nil {
 				t.Fatal(err)
@@ -1068,7 +1068,7 @@ func TestUpgradeDirtyRefusalAdvisesMerge(t *testing.T) {
 				fxCommit(t, target, "local change")
 			}
 
-			err := Upgrade(fxUpgradeOpts(market, target, cache, "v2.0.0"))
+			err := Upgrade(fxUpgradeOpts(market, target, cache, "0.2.0"))
 			if err == nil {
 				t.Fatal("有本地修改且不加旗标应拒绝")
 			}
@@ -1083,12 +1083,12 @@ func TestUpgradeDirtyRefusalAdvisesMerge(t *testing.T) {
 // 写明正式执行时加 --merge 的结局。
 func TestUpgradeDryRunMentionsMerge(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
-	fxInstall(t, market, target, cache, "v1.0.0")
+	fxInstall(t, market, target, cache, "0.1.0")
 	svc := filepath.Join(target, "modules", "rbac", "service.go")
 	if err := os.WriteFile(svc, []byte(fxSvcV1+"\n// 本地改动\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	opts := fxUpgradeOpts(market, target, cache, "v2.0.0")
+	opts := fxUpgradeOpts(market, target, cache, "0.2.0")
 	opts.DryRun = true
 	opts.Merge = true
 	var buf bytes.Buffer

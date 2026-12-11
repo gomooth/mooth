@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"charm.land/huh/v2"
@@ -69,6 +70,14 @@ var addModuleCmd = &cobra.Command{
 			}
 		}
 		fmt.Printf("开始安装模块:\n  模块: %s\n  源: %s\n", name, src)
+		if addModuleSource != "" {
+			// 本地源取当前内容：把「可能含未发布改动」摆上台面（规格 §7 原句）
+			hint := "取自本地源当前内容"
+			if meta, merr := addmod.LoadModuleMeta(filepath.Join(addModuleSource, "modules", name)); merr == nil && meta != nil && meta.Version != "" {
+				hint = fmt.Sprintf("取自本地源当前内容（声明版本 %s，可能含未发布改动）", meta.Version)
+			}
+			fmt.Printf("  %s\n", hint)
+		}
 
 		if err := addmod.Install(addmod.Options{
 			Name:    name,

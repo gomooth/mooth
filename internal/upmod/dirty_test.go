@@ -29,7 +29,7 @@ func buildDirtyFixture(t *testing.T) (moduleRoot string, b *addmod.Baseline) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return moduleRoot, &addmod.Baseline{Version: "v1.0.0", Files: files}
+	return moduleRoot, &addmod.Baseline{Version: "0.1.0", Files: files}
 }
 
 // TestCheckDirtyClean 原样树：Clean。

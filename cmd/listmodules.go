@@ -48,7 +48,7 @@ var listModulesCmd = &cobra.Command{
 // stdout 是机器契约（只放 JSON，错误不污染）；人读模式同样走 stderr
 // （Unix 惯例——命令族错误流统一属后续统一项，本命令先行）。返回退出码。
 func runListModules(out, errOut io.Writer, source, remote, version string, jsonMode bool) int {
-	src, err := addmod.ResolveSource(addmod.Options{
+	res, err := addmod.Resolve(addmod.Options{
 		Source:  source,
 		Remote:  remote,
 		Version: version,
@@ -57,7 +57,7 @@ func runListModules(out, errOut io.Writer, source, remote, version string, jsonM
 		fmt.Fprintf(errOut, "❌ %v\n", err)
 		return 1
 	}
-	entries, drift, err := addmod.LoadIndex(src)
+	entries, drift, err := addmod.LoadIndex(res.Dir)
 	if err != nil {
 		fmt.Fprintf(errOut, "❌ %v\n", err)
 		return 1
@@ -75,7 +75,7 @@ func runListModules(out, errOut io.Writer, source, remote, version string, jsonM
 			return 1
 		}
 	} else {
-		fmt.Fprint(out, renderListModules(src, entries, drift))
+		fmt.Fprint(out, renderListModules(res.Dir, entries, drift))
 	}
 	if len(drift.TreeOnly) > 0 || len(drift.IndexOnly) > 0 {
 		return 1
