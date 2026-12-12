@@ -219,6 +219,14 @@ func Build(dir string) (string, error) {
 	if err := git(dir, "init", "-q"); err != nil {
 		return "", err
 	}
+	// 关闭 git 自动维护（后台 gc / commit-graph）：命令进程都同步 Wait，
+	// 唯一的异步写者是 commit 内部触发的后台维护——它会在用例返回、临时
+	// 目录清理之后仍写 .git/objects，偶发 "directory not empty" 清理竞态。
+	for _, cfg := range [][2]string{{"gc.auto", "0"}, {"maintenance.auto", "false"}} {
+		if err := git(dir, "config", cfg[0], cfg[1]); err != nil {
+			return "", err
+		}
+	}
 	if err := Commit(dir, "0.1.0"); err != nil {
 		return "", err
 	}
