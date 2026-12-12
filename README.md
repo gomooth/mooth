@@ -44,8 +44,9 @@ mooth gen-api --help
 - [gen-repo](./docs/gen-repo.md) - 生成数据库仓库代码
 - doctor - 一键体检（模板仓识别 / layout 版本对拍 / config 完整性 / 引擎接线一致性 / 编译；`--json` 机器读）
 - regen-manifest / remove-module - 模块清单重生成 / 模块退役
-- [add-module](./docs/add-module.md) - 从市场仓安装成品模块（默认拉最新；`--version` 选 tag、`--source` 本地源；特征闸 + 依赖检测 + 失败回滚）
-- [upgrade-module](./docs/upgrade-module.md) - 升级已装市场模块（判脏 + 破坏性变更闸 + 失败恢复原状；本地修改出路 `--merge` / `--force`）
+- [add-module](./docs/add-module.md) - 从市场仓安装成品模块（缺省装模块最新发布版；`--version` 选版本或 `HEAD`、`--source` 本地源；特征闸 + 依赖检测 + 失败回滚）
+- [upgrade-module](./docs/upgrade-module.md) - 升级已装市场模块（缺省升到最新发布版；判脏 + 破坏性变更闸 + 失败恢复原状；本地修改出路 `--merge` / `--force`）
+- [release-module](./docs/release-module.md) - 发布市场模块新版本（维护侧命令，在市场仓根执行；校验链全绿才写盘：推进声明版本 + 归档变更记录 + 提交 + 打模块 tag；`--dry-run` 预演）
 - [sync-market](./docs/sync-market.md) - 推进市场仓基线至模板仓最新提交（维护侧命令，在市场仓根执行；`--check` 漂移守护、`--dry-run` 预演）
 - upgrade-template - 升级模板平台至上游 tag（使用侧命令，在项目仓根执行；三方合并护本地修改、编译自检失败自动恢复；首跑对拍建基线，`--dry-run` 预演；使用指南见模板仓 docs/upgrade-template.md）
 

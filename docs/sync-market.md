@@ -29,8 +29,9 @@ mooth sync-market --remote <url>       # 覆写上游远端（缺省取 .mooth-m
   重置现场 `git clean -fd && git checkout -- .`（前者清未跟踪落盘、后者
   还原跟踪文件改动）后重跑
 - 基线无变化：提示「已是该版本」退出，不产生空提交
-- push 与打 tag 由你执行——发 tag 前先跑一次本命令，tag message 建议记
-  「基线 = 模板仓@<短sha>」
+- push 与打 tag 由你执行——发布模块前先跑一次本命令，tag message 建议记
+  「基线 = 模板仓@<短sha>」（`release-module` 发布提交打的模块 tag 会自动
+  留痕基线短 sha）
 
 ## 删除规则
 

@@ -97,7 +97,7 @@ func upgradeModuleOptions(name string) upmod.Options {
 }
 
 func init() {
-	upgradeModuleCmd.Flags().StringVar(&upgradeModuleVersion, "version", "", "升级到的模块版本（如 0.5.0 / rbac/v0.5.0；缺省=市场源默认分支 HEAD——装的是未发布内容）")
+	upgradeModuleCmd.Flags().StringVar(&upgradeModuleVersion, "version", "", "升级到的模块版本（0.5.0 / v0.5.0 / rbac/v0.5.0 三种写法等价；HEAD=主干当前内容；缺省=该模块最新发布版）")
 	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleForce, "force", false, "显式放弃本地修改（破坏性——已提交形态可 cherry-pick 捞回）")
 	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleMerge, "merge", false, "逐文件三方合并保留本地修改（冲突标记留在工作区；没有冲突标记的人工处理情形同样以退出码 2 结束；与 --force 互斥）")
 	upgradeModuleCmd.Flags().BoolVar(&upgradeModuleDryRun, "dry-run", false, "预演：只输出变更摘要，不写入")

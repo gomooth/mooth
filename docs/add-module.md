@@ -11,13 +11,16 @@
 ## 用法
 
 ```bash
-# 默认拉市场仓最新（在模板仓根目录执行）
+# 缺省装该模块的最新发布版（在模板仓根目录执行）
 mooth add-module rbac
 
-# 指定版本
-mooth add-module rbac --version v0.4.0
+# 指定版本（三种写法等价：0.2.0 / v0.2.0 / rbac/v0.2.0）
+mooth add-module rbac --version 0.2.0
 
-# 离线/网络不稳：本地市场仓 clone 直通
+# 装市场仓主干当前内容（模块尚无发布版时的唯一取法）
+mooth add-module rbac --version HEAD
+
+# 离线/网络不稳：本地市场仓 clone 直通（装其工作区当前内容，不分版本）
 mooth add-module rbac --source /path/to/modules-clone
 ```
 
@@ -32,8 +35,8 @@ mooth add-module rbac --source /path/to/modules-clone
 | 旗标 | 语义 |
 |------|------|
 | `--remote <addr>` | 市场仓远端地址（缺省 `github.com/gomooth/modules`） |
-| `--source <path>` | 本地市场仓 clone 路径（优先级最高——离线/开发态逃生门） |
-| `--version <tag>` | 远端 tag 取版（如 `v0.4.0`；缺省=默认分支 HEAD） |
+| `--source <path>` | 本地市场仓 clone 路径（优先级最高——离线/开发态逃生门；装其工作区当前内容） |
+| `--version <版本>` | 指定版本取装：`0.2.0` / `v0.2.0` / `rbac/v0.2.0` 三种写法等价；`HEAD` = 主干当前内容；缺省=该模块最新发布版（模块 tag） |
 | `--no-interactive` | 禁止交互式询问（全局旗标，非交互环境缺参直接报错并给出完整命令示例） |
 
 ## 安装语义
@@ -45,6 +48,10 @@ mooth add-module rbac --source /path/to/modules-clone
 - **依赖检测**：模块引入的三方依赖若目标仓 go.mod 缺失，报错并指路 `go get`
   （不自动拉取）
 - **配置段幂等追加**：`[modules.<name>]` 段已存在则跳过
+- **缺省最新发布版**：版本化取版——缺省装该模块自己的最新发布版 tag，不随
+  市场仓主干漂移；模块尚无任何发布版时，缺省安装报错并指引
+  `--version HEAD` 装主干当前内容（市场侧补发首个版本后即可恢复缺省行为，
+  见 [release-module](./release-module.md)）
 
 ## 排障
 

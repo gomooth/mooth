@@ -32,7 +32,8 @@ var syncMarketCmd = &cobra.Command{
   mooth sync-market --dry-run   # 预演（零写盘）
   mooth sync-market --check     # 漂移守护：基线纪律对拍 + 落后报告（只读）
 
-发市场 tag 前先跑一次本命令——tag message 建议记「基线 = 模板仓@<短sha>」。
+发布模块前先跑一次本命令（见 release-module）——tag message 建议记
+「基线 = 模板仓@<短sha>」。
 push 与 tag 由你执行（mooth 不代发布）。`,
 	Run: func(cmd *cobra.Command, args []string) {
 		// 前置对拍：先于一切校验与写盘（cwd=市场仓根）

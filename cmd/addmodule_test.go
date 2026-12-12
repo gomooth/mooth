@@ -60,7 +60,7 @@ func addModuleCmdOf(t *testing.T) *cobra.Command {
 }
 
 // TestAddModuleFlagsDescribeModuleVersion --version 旗标说明按「模块版本」
-// 新语义描述，并说明缺省装 HEAD（未发布内容）。
+// 新语义描述，并说明 HEAD 取主干当前内容、缺省装最新发布版。
 func TestAddModuleFlagsDescribeModuleVersion(t *testing.T) {
 	flag := addModuleCmdOf(t).Flags().Lookup("version")
 	if flag == nil {
