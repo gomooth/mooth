@@ -29,26 +29,23 @@ func buildMiniMarket(t *testing.T, treeExtras, indexExtras []string) string {
 [[module]]
 name = "account"
 description = "出厂：用户·角色·权限"
-version = ""
 ecode_segment = "10000-10999"
 factory = true
 
 [[module]]
 name = "rbac"
 description = "成品：菜单·部门·数据权限"
-version = "v0.1.0"
 ecode_segment = "101000-101999"
 factory = false
 
 [[module]]
 name = "notify"
 description = "零依赖示例"
-version = "v0.1.0"
 ecode_segment = "102000-102999"
 factory = false
 `
 	for _, extra := range indexExtras {
-		index += "\n[[module]]\nname = \"" + extra + "\"\ndescription = \"幽灵\"\nversion = \"\"\necode_segment = \"\"\nfactory = false\n"
+		index += "\n[[module]]\nname = \"" + extra + "\"\ndescription = \"幽灵\"\necode_segment = \"\"\nfactory = false\n"
 	}
 	write(".mooth-index.toml", index)
 
@@ -81,8 +78,8 @@ func TestLoadIndexBasics(t *testing.T) {
 	if entries[0].Name != "account" || entries[1].Name != "notify" || entries[2].Name != "rbac" {
 		t.Errorf("条目应按 name 排序: %s %s %s", entries[0].Name, entries[1].Name, entries[2].Name)
 	}
-	// 字段
-	if entries[2].Description != "成品：菜单·部门·数据权限" || entries[2].Version != "v0.1.0" ||
+	// 字段（version 键已退役：条目 Version 空串，版本事实由 Enrich 从 tag 取）
+	if entries[2].Description != "成品：菜单·部门·数据权限" || entries[2].Version != "" ||
 		entries[2].EcodeSegment != "101000-101999" || entries[2].Factory {
 		t.Errorf("rbac 字段错: %+v", entries[2])
 	}
@@ -153,7 +150,7 @@ func TestLoadIndexDuplicateName(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 追加与既有 notify 重名的条目
-	dup := "\n[[module]]\nname = \"notify\"\ndescription = \"重复\"\nversion = \"\"\necode_segment = \"\"\nfactory = false\n"
+	dup := "\n[[module]]\nname = \"notify\"\ndescription = \"重复\"\necode_segment = \"\"\nfactory = false\n"
 	if err := os.WriteFile(path, append(data, []byte(dup)...), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +168,7 @@ func TestLoadIndexEmptyName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	empty := "\n[[module]]\nname = \"\"\ndescription = \"空名\"\nversion = \"\"\necode_segment = \"\"\nfactory = false\n"
+	empty := "\n[[module]]\nname = \"\"\ndescription = \"空名\"\necode_segment = \"\"\nfactory = false\n"
 	if err := os.WriteFile(path, append(data, []byte(empty)...), 0o644); err != nil {
 		t.Fatal(err)
 	}

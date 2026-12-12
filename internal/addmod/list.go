@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -18,13 +19,27 @@ import (
 const indexFile = ".mooth-index.toml"
 
 // ModuleEntry 市场目录单模块条目（--json 输出字段稳定，供 AI/脚本消费）。
+// version 键已退役：版本事实由各模块自己的 tag 承载（成品件 Version=最新
+// 正式版、出厂件空），索引不再复述——条目带 version 键即报错（LoadIndex）。
 type ModuleEntry struct {
-	Name         string   `toml:"name" json:"name"`
-	Description  string   `toml:"description" json:"description"`
-	Version      string   `toml:"version" json:"version"`             // 模块形态版本（空串：出厂件=随模板演进，成品件=随仓取整仓 tag）
-	EcodeSegment string   `toml:"ecode_segment" json:"ecode_segment"` // 模块码区间（如 101000-101999；目录展示层，码权威在模块 internal/ecode）
-	Factory      bool     `toml:"factory" json:"factory"`             // 出厂模块（随模板仓演进，非市场安装形态）
-	Requires     []string `toml:"-" json:"requires"`                  // 依赖面（从模块声明实时聚合，索引不复述）
+	Name         string         `toml:"name" json:"name"`
+	Description  string         `toml:"description" json:"description"`
+	Version      string         `toml:"-" json:"version"`                   // 成品件=最新正式版（无发布版为空）；出厂件空（Enrich 填充）
+	Unreleased   *bool          `toml:"-" json:"unreleased"`                // 市场仓本地可判定时：HEAD 相对最新正式版子树有差异（Enrich 填充）
+	EcodeSegment string         `toml:"ecode_segment" json:"ecode_segment"` // 模块码区间（如 101000-101999；目录展示层，码权威在模块 internal/ecode）
+	Factory      bool           `toml:"factory" json:"factory"`             // 出厂模块（随模板仓演进，非市场安装形态）
+	Requires     []string       `toml:"-" json:"requires"`                  // 依赖面（从模块声明实时聚合，索引不复述）
+	Installed    *InstalledInfo `toml:"-" json:"installed,omitempty"`       // 本机安装态（EnrichInstalled 填充；未安装 nil）
+}
+
+// InstalledInfo 单模块本机安装态（巡检判定结果，list-modules/doctor 共用）。
+type InstalledInfo struct {
+	Version string `json:"version"` // 已装版本串
+	Ref     string `json:"ref"`     // 安装时的 git 引用（模块 tag / commit sha）
+	Head    bool   `json:"head"`    // 装的是否为非 tag 引用
+	State   string `json:"state"`   // modver.State 五枚举之一
+	Behind  *int   `json:"behind"`  // 落后的正式版数（不计时 null）
+	Latest  string `json:"latest"`  // 市场源最新正式版
 }
 
 // Drift 索引与树的对拍漂移（任一侧非空即红）。
@@ -57,13 +72,14 @@ func LoadIndex(source string) ([]ModuleEntry, Drift, error) {
 	if err != nil {
 		return nil, drift, fmt.Errorf("索引解析失败: %w", err)
 	}
-	// 严格未知键（沿市场元数据先例——拼错的键直接报错而非静默忽略）
+	// 严格未知键（沿市场元数据先例——拼错的键直接报错而非静默忽略）；
+	// 例外：条目内 version 键是退役字段，报专门的退役文案（指路移除）
 	if unknown := md.Undecoded(); len(unknown) > 0 {
-		keys := make([]string, 0, len(unknown))
-		for _, k := range unknown {
-			keys = append(keys, k.String())
+		retired, others := splitRetiredVersionKeys(unknown)
+		if len(retired) > 0 {
+			return nil, drift, fmt.Errorf("索引条目含已退役的 version 键 %s（版本事实由各模块 tag 承载，索引不复述）——移除该键后重试", joinQuoted(retired))
 		}
-		return nil, drift, fmt.Errorf("索引含未知键 %s（修正键名或升级 mooth）", joinQuoted(keys))
+		return nil, drift, fmt.Errorf("索引含未知键 %s（修正键名或升级 mooth）", joinQuoted(others))
 	}
 	// 条目名健壮性：空名会成幽灵漂移、重名会双输出——手工维护件与
 	// 未知键同口径严格（报错点名）
@@ -118,6 +134,20 @@ func LoadIndex(source string) ([]ModuleEntry, Drift, error) {
 	}
 	sort.Slice(idx.Module, func(i, j int) bool { return idx.Module[i].Name < idx.Module[j].Name })
 	return idx.Module, drift, nil
+}
+
+// splitRetiredVersionKeys 把未解码键分成退役 version 键（条目内 version——
+// BurntSushi 对 [[module]] 数组表报「module.version」形态）与其它未知键两组。
+func splitRetiredVersionKeys(keys []toml.Key) (retired, others []string) {
+	for _, k := range keys {
+		s := k.String()
+		if strings.HasSuffix(s, ".version") || s == "version" {
+			retired = append(retired, s)
+			continue
+		}
+		others = append(others, s)
+	}
+	return retired, others
 }
 
 // joinQuoted 逗号连接的引号形态（错误信息用）。
