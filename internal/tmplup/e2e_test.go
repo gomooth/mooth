@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/gomooth/mooth/internal/addmod"
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // buildUpstreamWithMarket 两代上游（含与使用者市场模块撞名的 rbac）。
@@ -398,11 +399,14 @@ func fiveLineDoc(line4 string) string {
 }
 
 // buildUserWithOrigin 使用者仓（装自 head1，装自记录随首提入库——与 init 的
-// 形态一致）。
+// 形态一致）。装自记录刻意落在旧落点 .mooth-origin：模拟尚未迁移的既有使
+// 用者仓，升级链全程经 ReadOrigin 的双读回退读取（写者迁移后旧路径兜底的
+// 实证面）。
 func buildUserWithOrigin(t *testing.T, head1 string, files map[string]string) string {
 	t.Helper()
 	repo := buildUser(t, files)
-	if err := WriteOrigin(repo, Origin{SHA: head1, Ref: "v0.1.0"}); err != nil {
+	line := fmt.Sprintf("TEMPLATE_REF %s %s", head1, "v0.1.0")
+	if err := os.WriteFile(filepath.Join(repo, moothpaths.LegacyOriginFile), []byte(line), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	git(t, repo, "add", "-A")
@@ -776,7 +780,16 @@ func TestUpgradeWriteOriginFailureStillReports(t *testing.T) {
 		"docs/guide.md": fiveLineDoc("local"),
 		"internal/a.go": "package internal\n",
 	})
-	if err := os.Chmod(filepath.Join(repo, ".mooth-origin"), 0o400); err != nil {
+	// 新落点预置同基线并设为只读：升级读它作基线（双读取新），收尾写装自
+	// 记录时写失败（记录文件只读；旧落点 .mooth-origin 随夹具仍在，不拦写）
+	if err := os.MkdirAll(filepath.Join(repo, moothpaths.Dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(repo, moothpaths.OriginFile)
+	if err := os.WriteFile(record, []byte(fmt.Sprintf("TEMPLATE_REF %s %s", head1, "v0.1.0")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(record, 0o400); err != nil {
 		t.Fatal(err)
 	}
 

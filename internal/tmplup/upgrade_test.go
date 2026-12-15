@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gomooth/mooth/internal/moothpaths"
 	"github.com/gomooth/mooth/internal/newmod"
 )
 
@@ -191,6 +192,73 @@ func TestUpgradeDirtyWorktreeHintByFlow(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "git stash -u") {
 		t.Fatalf("未跟踪文件也算脏，暂存的出路应带 -u:\n%s", err.Error())
+	}
+}
+
+// TestWorktreeDirtyIgnoresMoothArtifacts 工作树闸的豁免面（真仓真 porcelain
+// 实证）：mooth 自留产物的未跟踪行不算脏——.mooth/ 整目录折叠行、装自记录
+// 新旧两落点、升级备份目录新旧两落点及其内容；其余照旧判脏：普通未跟踪
+// 文件、.mooth/ 下非豁免文件、已跟踪 .mooth/origin 的改写（基线推进须随
+// 升级产物一并提交）。
+func TestWorktreeDirtyIgnoresMoothArtifacts(t *testing.T) {
+	// anchor 提交一个锚文件：目录不再整体未跟踪，porcelain 才会逐文件列出
+	// 目录下的未跟踪项（wholly-untracked 目录被折叠成一行 `?? 目录/`）。
+	anchor := func(t *testing.T, root, rel string) {
+		t.Helper()
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("anchor\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(t, root, "add", rel)
+		git(t, root, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "anchor")
+	}
+	// put 写一个后置文件：路径与锚不同则为未跟踪，相同则为已跟踪文件的改写。
+	put := func(t *testing.T, root, rel string) {
+		t.Helper()
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("changed\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name   string
+		anchor string // 先提交的锚路径（空 = 不需要）
+		put    string // 后写的路径（与锚相同 = 改写照旧判脏）
+		want   bool
+	}{
+		{"整目录未跟踪折叠为 ?? .mooth/", "", moothpaths.OriginFile, false},
+		{"新落点未跟踪 ?? .mooth/origin", moothpaths.LayoutFile, moothpaths.OriginFile, false},
+		{"旧落点未跟踪 ?? .mooth-origin", "", moothpaths.LegacyOriginFile, false},
+		{"旧备份目录未跟踪折叠", "", moothpaths.LegacyBackupDir + "/x", false},
+		{"旧备份目录内容未跟踪", moothpaths.LegacyBackupDir + "/.keep", moothpaths.LegacyBackupDir + "/x", false},
+		{"新备份目录未跟踪折叠", "", moothpaths.BackupDir + "/x", false},
+		{"新备份目录内容未跟踪", moothpaths.BackupDir + "/.keep", moothpaths.BackupDir + "/x", false},
+		{"普通未跟踪文件照旧判脏", "", "foo.txt", true},
+		{".mooth/ 下非豁免文件照旧判脏 ?? .mooth/layout", moothpaths.OriginFile, moothpaths.LayoutFile, true},
+		{"已跟踪 .mooth/origin 改写照旧判脏", moothpaths.OriginFile, moothpaths.OriginFile, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			git(t, root, "init", "-q", "-b", "main")
+			if tc.anchor != "" {
+				anchor(t, root, tc.anchor)
+			}
+			put(t, root, tc.put)
+			dirty, err := worktreeDirty(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dirty != tc.want {
+				t.Fatalf("worktreeDirty = %v, want %v", dirty, tc.want)
+			}
+		})
 	}
 }
 

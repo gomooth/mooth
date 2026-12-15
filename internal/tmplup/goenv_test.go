@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // TestReadModuleName 解析 go.mod module 行（注释干扰不误读）。
@@ -51,9 +53,13 @@ func TestReadModuleNameCustom(t *testing.T) {
 	}
 }
 
-// TestOriginFileNaming 单值标记无格式后缀（家族命名规则钉测）。
+// TestOriginFileNaming 单值标记无格式后缀（家族命名规则钉测）：新落点在
+// .mooth/ 下仍无格式后缀；旧落点名保持不变（双读兜底的契约面）。
 func TestOriginFileNaming(t *testing.T) {
-	if OriginFile != ".mooth-origin" {
-		t.Fatalf("OriginFile = %q, want .mooth-origin（单值标记）", OriginFile)
+	if OriginFile != moothpaths.OriginFile {
+		t.Fatalf("OriginFile = %q, want %s（.mooth/ 下单值标记）", OriginFile, moothpaths.OriginFile)
+	}
+	if LegacyOriginFile != moothpaths.LegacyOriginFile {
+		t.Fatalf("LegacyOriginFile = %q, want %s（旧落点名不变）", LegacyOriginFile, moothpaths.LegacyOriginFile)
 	}
 }

@@ -11,11 +11,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
-// OriginFile 装自版本记录（模板仓根，单值标记无后缀——家族命名规则）。
-// mooth 独占读写：升级成功推进；缺失 = 自举模式信号（非错误）。
-const OriginFile = ".mooth-origin"
+// OriginFile 装自版本记录（.mooth/origin，仓根相对路径，单值标记无后缀
+// ——家族命名规则）。mooth 独占读写：升级成功推进；缺失 = 自举模式信号
+// （非错误）。
+const OriginFile = moothpaths.OriginFile
+
+// LegacyOriginFile 装自版本记录的旧落点（仓根 .mooth-origin）：读侧双读
+// 兜底用，写侧只在成功收尾时清理它。
+const LegacyOriginFile = moothpaths.LegacyOriginFile
 
 // Origin 装自版本：SHA 权威（tag 可重打、branch 指针漂移），Ref 为可读
 // 标注（tag 名或 branch=<名> 形态）。SHA 记提交——注释 tag 取它指向的提交，
@@ -25,16 +32,19 @@ type Origin struct {
 	Ref string
 }
 
-// ReadOrigin 读装自记录。三态：缺失 (zero,false,nil)——首次使用，调用方
-// 走自举；损坏 error（多行/缺前缀/段数不足/sha 非十六进制）——损坏≠缺失，
-// 语义分开（对齐 .mooth-layout 先例）；合法 (origin,true,nil)。
+// ReadOrigin 读装自记录。双读：新落点 .mooth/origin 优先，旧落点
+// .mooth-origin 兜底（尚未迁移的既有仓照常可读）。三态：缺失
+// (zero,false,nil)——首次使用，调用方走自举；损坏 error（多行/缺前缀/
+// 段数不足/sha 非十六进制）——损坏≠缺失，语义分开（对齐 .mooth-layout
+// 先例）；合法 (origin,true,nil)。
 func ReadOrigin(repoRoot string) (Origin, bool, error) {
-	data, err := os.ReadFile(filepath.Join(repoRoot, OriginFile))
-	if os.IsNotExist(err) {
+	rel, found := moothpaths.Resolve(repoRoot, moothpaths.OriginFile, moothpaths.LegacyOriginFile)
+	if !found {
 		return Origin{}, false, nil
 	}
+	data, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel)))
 	if err != nil {
-		return Origin{}, true, fmt.Errorf("读 %s 失败: %w", OriginFile, err)
+		return Origin{}, true, fmt.Errorf("读 %s 失败: %w", rel, err)
 	}
 	v := strings.TrimSpace(string(data))
 	o, err := parseOrigin(v)
@@ -83,11 +93,19 @@ func isHex(s string) bool {
 	return true
 }
 
-// WriteOrigin 写装自记录（升级成功推进 base）。零 commit 写入：文件可
-// gitignore 也可跟踪（内容是仓级状态，推进时机在升级链收尾）。
+// WriteOrigin 写装自记录（升级成功推进 base）。写新落点 .mooth/origin，
+// 成功后清理旧落点 .mooth-origin（写者收尾删旧——该仓的双读兜底随之退役）。
+// 零 commit 写入：文件可 gitignore 也可跟踪（内容是仓级状态，推进时机在
+// 升级链收尾）。
 func WriteOrigin(repoRoot string, o Origin) error {
+	if err := os.MkdirAll(filepath.Join(repoRoot, moothpaths.Dir), 0o755); err != nil {
+		return err
+	}
 	line := fmt.Sprintf("TEMPLATE_REF %s %s", o.SHA, o.Ref)
-	return os.WriteFile(filepath.Join(repoRoot, OriginFile), []byte(line), 0o644)
+	if err := os.WriteFile(filepath.Join(repoRoot, moothpaths.OriginFile), []byte(line), 0o644); err != nil {
+		return err
+	}
+	return moothpaths.RemoveLegacy(repoRoot, moothpaths.LegacyOriginFile)
 }
 
 // LoadTree git 跟踪面逐文件 sha256（斜杠相对路径 → 十六进制）。

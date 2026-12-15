@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gomooth/mooth/internal/moothpaths"
 	"github.com/gomooth/mooth/internal/newmod"
 	"github.com/gomooth/mooth/internal/preflight"
 )
@@ -570,10 +571,12 @@ func moduleNameOfPath(p string) string {
 }
 
 // worktreeDirty 工作树是否有未提交改动。mooth 自身产物豁免（都不是
-// 使用者改动）：.mooth-origin 未跟踪行（零提交写入，幂等重跑场景）、
-// .mooth-upgrade-backup/ 目录（上次中断升级的恢复证据——备份目录现在
-// 自带 .gitignore，git 已不再列出它；豁免留给旧版本留下的无 .gitignore
-// 的残留目录）。
+// 使用者改动，只豁免未跟踪行）：.mooth/ 整目录折叠行、装自记录新旧两落
+// 点的未跟踪行（零提交写入，幂等重跑场景）、升级备份目录新旧两落点
+// （上次中断升级的恢复证据——备份目录现在自带 .gitignore，git 已不再
+// 列出它；豁免留给旧版本留下的无 .gitignore 的残留目录）。其余一律算脏：
+// 含已跟踪 .mooth/origin 的改写（基线推进须随升级产物一并提交）与
+// .mooth/ 下其他未跟踪文件（如 .mooth/layout）。
 func worktreeDirty(repoRoot string) (bool, error) {
 	out, err := runGit(repoRoot, "status", "--porcelain")
 	if err != nil {
@@ -585,12 +588,26 @@ func worktreeDirty(repoRoot string) (bool, error) {
 			continue
 		}
 		status, pathField := splitPorcelain(line)
-		if status == "??" && (pathField == OriginFile || pathField == backupDirName || strings.HasPrefix(pathField, backupDirName+"/")) {
+		if status == "??" && untrackedMoothArtifact(pathField) {
 			continue
 		}
 		return true, nil
 	}
 	return false, nil
+}
+
+// untrackedMoothArtifact 未跟踪路径是否 mooth 自留产物（工作树闸的豁免
+// 面）：.mooth/ 目录折叠行、装自记录新旧落点、升级备份目录新旧落点及其
+// 内容。目录行以尾斜杠折叠（?? .mooth/），先去掉再比对。
+func untrackedMoothArtifact(pathField string) bool {
+	path := strings.TrimSuffix(pathField, "/")
+	switch path {
+	case moothpaths.Dir, moothpaths.OriginFile, moothpaths.LegacyOriginFile,
+		moothpaths.BackupDir, moothpaths.LegacyBackupDir:
+		return true
+	}
+	return strings.HasPrefix(path, moothpaths.BackupDir+"/") ||
+		strings.HasPrefix(path, moothpaths.LegacyBackupDir+"/")
 }
 
 // splitPorcelain 拆 porcelain 行为状态码与路径字段（重命名形态取箭头后）。

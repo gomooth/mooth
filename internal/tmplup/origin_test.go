@@ -1,10 +1,13 @@
 package tmplup
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // TestOriginRoundTrip 写读往返：单行 TEMPLATE_REF <sha> <ref>。
@@ -44,6 +47,82 @@ func TestOriginMissing(t *testing.T) {
 	}
 }
 
+// TestReadOriginMatrix 双读矩阵：新落点 .mooth/origin 优先、旧落点
+// .mooth-origin 兜底；双存取新；均无视同缺失（自举信号不变）。
+func TestReadOriginMatrix(t *testing.T) {
+	newOrigin := Origin{SHA: strings.Repeat("a", 40), Ref: "v0.2.0"}
+	legacyOrigin := Origin{SHA: strings.Repeat("b", 40), Ref: "v0.1.0"}
+	write := func(t *testing.T, root, rel string, o Origin) {
+		t.Helper()
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		line := fmt.Sprintf("TEMPLATE_REF %s %s", o.SHA, o.Ref)
+		if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("仅新", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, moothpaths.OriginFile, newOrigin)
+		got, found, err := ReadOrigin(root)
+		if err != nil || !found || got != newOrigin {
+			t.Fatalf("仅新路径应解析出新内容: got=%+v found=%v err=%v", got, found, err)
+		}
+	})
+	t.Run("仅旧", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, moothpaths.LegacyOriginFile, legacyOrigin)
+		got, found, err := ReadOrigin(root)
+		if err != nil || !found || got != legacyOrigin {
+			t.Fatalf("仅旧路径应经回退解析: got=%+v found=%v err=%v", got, found, err)
+		}
+	})
+	t.Run("双存取新", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, moothpaths.OriginFile, newOrigin)
+		write(t, root, moothpaths.LegacyOriginFile, legacyOrigin)
+		got, found, err := ReadOrigin(root)
+		if err != nil || !found || got != newOrigin {
+			t.Fatalf("双存应取新路径内容: got=%+v found=%v err=%v", got, found, err)
+		}
+	})
+	t.Run("均无", func(t *testing.T) {
+		got, found, err := ReadOrigin(t.TempDir())
+		if err != nil || found || got != (Origin{}) {
+			t.Fatalf("均无应零值+false+nil: got=%+v found=%v err=%v", got, found, err)
+		}
+	})
+}
+
+// TestWriteOriginMigratesLegacy 写者迁移：写新落点 .mooth/origin，旧落点
+// .mooth-origin 随写清理（写者成功收尾删旧）。
+func TestWriteOriginMigratesLegacy(t *testing.T) {
+	root := t.TempDir()
+	legacy := Origin{SHA: strings.Repeat("b", 40), Ref: "v0.1.0"}
+	line := fmt.Sprintf("TEMPLATE_REF %s %s", legacy.SHA, legacy.Ref)
+	if err := os.WriteFile(filepath.Join(root, moothpaths.LegacyOriginFile), []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	want := Origin{SHA: strings.Repeat("a", 40), Ref: "v0.2.0"}
+	if err := WriteOrigin(root, want); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, moothpaths.OriginFile)); err != nil {
+		t.Fatalf("新落点 %s 应在盘: %v", moothpaths.OriginFile, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, moothpaths.LegacyOriginFile)); !os.IsNotExist(err) {
+		t.Fatalf("旧落点 %s 应随写清理: %v", moothpaths.LegacyOriginFile, err)
+	}
+	got, found, err := ReadOrigin(root)
+	if err != nil || !found || got != want {
+		t.Fatalf("写后读回应得新内容: got=%+v found=%v err=%v", got, found, err)
+	}
+}
+
 // TestOriginCorrupt 损坏≠缺失：多行与缺前缀均 error。
 func TestOriginCorrupt(t *testing.T) {
 	for name, content := range map[string]string{
@@ -54,7 +133,11 @@ func TestOriginCorrupt(t *testing.T) {
 		"sha 非十六进制": "TEMPLATE_REF zzx v0.1.0",
 	} {
 		root := t.TempDir()
-		if err := os.WriteFile(filepath.Join(root, OriginFile), []byte(content), 0o644); err != nil {
+		path := filepath.Join(root, OriginFile)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		_, _, err := ReadOrigin(root)

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // ApplyOptions 应用选项：DryRun = 全量计算+报告+零写盘。
@@ -26,9 +28,10 @@ type ApplyResult struct {
 	DepChanges   []string // 依赖版本变化「path: old → new」明细
 }
 
-// backupDirName 备份目录（仓根，对齐升级通道先例：modules/ 之外防清单
-// 重扫误纳）。
-const backupDirName = ".mooth-upgrade-backup"
+// backupDirName 备份目录（.mooth/upgrade/backup，仓根相对）：收进 .mooth/
+// 后由 upgrade/.gitignore 整目录忽略；modules/ 之外防清单重扫误纳的先例
+// 不变。
+const backupDirName = moothpaths.BackupDir
 
 // backupTreeDir 备份目录里放升级前文件镜像的子目录。镜像不直接放在备份
 // 目录根下：根下的 .gitignore 是备份目录自己的（内容 *，让整个目录不出
@@ -122,11 +125,17 @@ func scanModules(repoRoot string) []string {
 	return names
 }
 
-// BackupTree 备份受影响文件到仓根 .mooth-upgrade-backup/tree/（镜像原样，
-// 恢复链的基准）。使用者的配置文件不入备份：它含数据库口令等密钥，不落
-// 副本——配置回放追加的段靠截回原长度撤销（见 RestoreTree）。备份目录
-// 自带内容为 * 的 .gitignore，整个目录不出现在 git status 里。
+// BackupTree 备份受影响文件到 .mooth/upgrade/backup/tree/（镜像原样，恢复
+// 链的基准）。使用者的配置文件不入备份：它含数据库口令等密钥，不落
+// 副本——配置回放追加的段靠截回原长度撤销（见 RestoreTree）。upgrade/
+// 与 backup/ 两级各带内容为 * 的 .gitignore，整棵目录不出现在 git status
+// 里。
 func BackupTree(repoRoot string, paths []string) (string, error) {
+	// upgrade/.gitignore 先于备份目录建立：.mooth/upgrade/ 里一有内容就不会
+	// 被 git 列出（旧落点残留目录的豁免留给工作树闸）
+	if err := moothpaths.EnsureIgnoredDir(repoRoot, moothpaths.UpgradeDir); err != nil {
+		return "", err
+	}
 	backupDir := filepath.Join(repoRoot, backupDirName)
 	treeDir := filepath.Join(backupDir, backupTreeDir)
 	if err := os.RemoveAll(backupDir); err != nil {

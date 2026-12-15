@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // mkTree 在 root 下按 map 造文件树。
@@ -168,6 +170,52 @@ func keysOf(m map[string]bool) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// TestBackupTreeUnderDotMooth 备份目录迁入 .mooth/upgrade/backup：镜像仍在
+// tree/ 下；backup/.gitignore 与 upgrade/.gitignore 两级都在（内容忽略整
+// 目录），整棵 .mooth/ 树不出现在 git status 里。
+func TestBackupTreeUnderDotMooth(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	mkTree(t, repo, map[string]string{"internal/a.go": "v1"})
+
+	backupDir, err := BackupTree(repo, []string{"internal/a.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backupDir != filepath.Join(repo, moothpaths.BackupDir) {
+		t.Fatalf("备份目录应为 %s, 实得 %s", moothpaths.BackupDir, backupDir)
+	}
+	backup := readTree(t, backupDir)
+	if got := backup[backupTreeDir+"/internal/a.go"]; got != "v1" {
+		t.Fatalf("镜像应在 tree/ 下: %q", got)
+	}
+	if got := backup[".gitignore"]; got != "*" {
+		t.Fatalf("backup/.gitignore 应为 *, 实得 %q", got)
+	}
+	upgradeIgnore, err := os.ReadFile(filepath.Join(repo, moothpaths.UpgradeDir, ".gitignore"))
+	if err != nil {
+		t.Fatalf("upgrade/.gitignore 应存在: %v", err)
+	}
+	if string(upgradeIgnore) != "*\n" {
+		t.Fatalf("upgrade/.gitignore 应为 *\\n, 实得 %q", upgradeIgnore)
+	}
+
+	// .mooth/ 整棵树不出现在 git status 里（其余未跟踪文件照常列出，说明 git 在工作）
+	if err := os.WriteFile(filepath.Join(repo, "foo.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status, err := runGit(repo, "status", "--porcelain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(status, "?? foo.txt") {
+		t.Fatalf("前提不成立，git status 应列出未跟踪的 foo.txt:\n%s", status)
+	}
+	if strings.Contains(status, moothpaths.Dir) {
+		t.Fatalf(".mooth/ 树不应出现在 git status 里:\n%s", status)
+	}
 }
 
 // TestReplayConfigValues 值回放：既有段零触碰（注释保值）、新增段追加、
