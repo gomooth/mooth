@@ -34,7 +34,7 @@ func releaseMarket(t *testing.T) string {
 		}
 	}
 	sha := synthRevParse(t, root)
-	writeRel(t, root, ".mooth-market.toml", fmt.Sprintf(
+	writeRel(t, root, ".mooth/market.toml", fmt.Sprintf(
 		"upstream = \"https://example.invalid/market.git\"\nbaseline = \"%s\"\noverlay = [\"modules/\"]\n", sha))
 	writeRel(t, root, "internal/registry/registry.go",
 		"package registry\n\nfunc RegisterAdminRoleCheck() {}\n\nfunc RegisterAdminLoginGate() {}\n")

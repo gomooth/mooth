@@ -46,7 +46,10 @@ factory = false
 		} else {
 			index += "version = \"\"\n"
 		}
-		if err := os.WriteFile(filepath.Join(root, ".mooth-index.toml"), []byte(index), 0o644); err != nil {
+		if err := os.MkdirAll(filepath.Join(root, ".mooth"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".mooth", "index.toml"), []byte(index), 0o644); err != nil {
 			t.Fatal(err)
 		}
 

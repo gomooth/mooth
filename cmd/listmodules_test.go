@@ -28,7 +28,7 @@ func buildMiniMarketSource(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	write(".mooth-index.toml", `[[module]]
+	write(".mooth/index.toml", `[[module]]
 name = "notify"
 description = "测试条目"
 ecode_segment = "102000-102999"
@@ -60,7 +60,7 @@ func buildVersionedMarket(t *testing.T) string {
 	}
 	write("modules/account/.mooth-module", "name = \"account\"\n")
 	write("modules/widget/.mooth-module.toml", "name = \"widget\"\nversion = \"0.1.0\"\n")
-	write(".mooth-index.toml", `[[module]]
+	write(".mooth/index.toml", `[[module]]
 name = "account"
 description = "出厂件"
 ecode_segment = "11000-11999"
@@ -214,11 +214,11 @@ func TestRunListModulesMarketView(t *testing.T) {
 		}
 	}
 	write("modules/bare/.mooth-module.toml", "name = \"bare\"\n")
-	idx, err := os.ReadFile(filepath.Join(market, ".mooth-index.toml"))
+	idx, err := os.ReadFile(filepath.Join(market, ".mooth", "index.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(".mooth-index.toml", string(idx)+"\n[[module]]\nname = \"bare\"\ndescription = \"无发布版成品件\"\necode_segment = \"104000-104999\"\nfactory = false\n")
+	write(".mooth/index.toml", string(idx)+"\n[[module]]\nname = \"bare\"\ndescription = \"无发布版成品件\"\necode_segment = \"104000-104999\"\nfactory = false\n")
 	if err := synthmarket.Commit(market, "补 bare 条目"); err != nil {
 		t.Fatal(err)
 	}

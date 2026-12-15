@@ -47,7 +47,7 @@ factory = false
 	for _, extra := range indexExtras {
 		index += "\n[[module]]\nname = \"" + extra + "\"\ndescription = \"幽灵\"\necode_segment = \"\"\nfactory = false\n"
 	}
-	write(".mooth-index.toml", index)
+	write(".mooth/index.toml", index)
 
 	write("modules/account/module.go", "package account\n\nvar Module interface{}\n")
 	write("modules/rbac/module.go", "package rbac\n\nvar Module interface{}\n")
@@ -128,7 +128,7 @@ func TestLoadIndexDriftIndexOnly(t *testing.T) {
 func TestLoadIndexUnknownKey(t *testing.T) {
 	root := buildMiniMarket(t, nil, nil)
 	// 索引塞未知键——严格解析应报错（沿市场元数据严格未知键先例）
-	path := filepath.Join(root, ".mooth-index.toml")
+	path := filepath.Join(root, ".mooth", "index.toml")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +144,7 @@ func TestLoadIndexUnknownKey(t *testing.T) {
 
 func TestLoadIndexDuplicateName(t *testing.T) {
 	root := buildMiniMarket(t, nil, nil)
-	path := filepath.Join(root, ".mooth-index.toml")
+	path := filepath.Join(root, ".mooth", "index.toml")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestLoadIndexDuplicateName(t *testing.T) {
 
 func TestLoadIndexEmptyName(t *testing.T) {
 	root := buildMiniMarket(t, nil, nil)
-	path := filepath.Join(root, ".mooth-index.toml")
+	path := filepath.Join(root, ".mooth", "index.toml")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +186,45 @@ func TestLoadIndexMissingFile(t *testing.T) {
 	}
 	if _, _, err := LoadIndex(root); err == nil {
 		t.Fatal("缺索引文件应报错指路（不静默降级扫树）")
-	} else if !strings.Contains(err.Error(), ".mooth-index.toml") {
+	} else if !strings.Contains(err.Error(), ".mooth/index.toml") {
 		t.Errorf("错误应点名索引文件: %v", err)
+	}
+}
+
+func TestListModulesReadsLegacyIndex(t *testing.T) {
+	// 仅旧落点 .mooth-index.toml（未迁移市场仓）→ 双读兜底仍可列
+	root := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".mooth-index.toml", "[[module]]\nname = \"rbac\"\ndescription = \"成品\"\necode_segment = \"101000-101999\"\nfactory = false\n")
+	write("modules/rbac/module.go", "package rbac\n\nvar Module interface{}\n")
+
+	entries, drift, err := LoadIndex(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name != "rbac" {
+		t.Errorf("仅旧落点应可列: %+v", entries)
+	}
+	if len(drift.IndexOnly) != 0 || len(drift.TreeOnly) != 0 {
+		t.Errorf("应零漂移: %+v", drift)
+	}
+
+	// 新旧均无 → 报错点名新落点 .mooth/index.toml（指路迁移后的权威路径）
+	root = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = LoadIndex(root)
+	if err == nil || !strings.Contains(err.Error(), ".mooth/index.toml") {
+		t.Fatalf("缺索引报错应点名 .mooth/index.toml: %v", err)
 	}
 }

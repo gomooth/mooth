@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // TestE2ESyncMarketCheckGreen 真仓漂移守护哨兵：市场仓对拍本地模板仓——
@@ -21,7 +23,10 @@ func TestE2ESyncMarketCheckGreen(t *testing.T) {
 	gomoothRoot := filepath.Join(filepath.Dir(thisFile), "..", "..", "..")
 	market := filepath.Join(gomoothRoot, "modules")
 	tmpl := filepath.Join(gomoothRoot, "quick-server-template")
-	if _, err := os.Stat(filepath.Join(market, metaFile)); err != nil {
+	// 元数据在任一代落点（新 .mooth/market.toml / 旧根 .mooth-market.toml）
+	// 都算市场仓形态——哨兵不得因旧布局静默跳过
+	metaRel, _ := moothpaths.Resolve(market, moothpaths.MetaFile, moothpaths.LegacyMetaFile)
+	if _, err := os.Stat(filepath.Join(market, metaRel)); err != nil {
 		t.Skipf("兄弟目录无市场仓基线元数据（%s），跳过", market)
 	}
 	if _, err := os.Stat(filepath.Join(tmpl, "go.mod")); err != nil {

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // CheckReport 漂移守护双报告。
@@ -110,7 +112,8 @@ func Check(opts Options) (CheckReport, error) {
 		return report, err
 	}
 	for _, p := range changed {
-		if slices.Contains(headTracked, p) && !overlayHitPath(p, meta.Overlay) && !slices.Contains(cloneExcluded, p) {
+		if slices.Contains(headTracked, p) && !overlayHitPath(p, meta.Overlay) &&
+			!slices.Contains(cloneExcluded, p) && !marketOwnedExempt(p) {
 			report.HeadChanged = append(report.HeadChanged, p)
 		}
 	}
@@ -129,7 +132,22 @@ func Check(opts Options) (CheckReport, error) {
 	for _, p := range report.HeadChanged {
 		fmt.Fprintf(opts.stdout(), "  - %s\n", p)
 	}
+	// 旧布局提示（不失败）：仓根还留着旧代元数据/索引时指路 sync-market 迁移
+	if legacyLayoutRoot(root) {
+		fmt.Fprintf(opts.stdout(), "⚠ 市场仓仍为旧布局（%s / %s 在仓根），运行 sync-market 迁移\n",
+			moothpaths.LegacyMetaFile, moothpaths.LegacyIndexFile)
+	}
 	return report, nil
+}
+
+// legacyLayoutRoot 市场仓是否仍是旧布局（任一根旧文件在场）。
+func legacyLayoutRoot(root string) bool {
+	for _, p := range []string{moothpaths.LegacyMetaFile, moothpaths.LegacyIndexFile} {
+		if _, err := os.Stat(filepath.Join(root, p)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // overlayHitPath 路径是否被 overlay 清单命中（前缀语义，与 Classify 同口径）。

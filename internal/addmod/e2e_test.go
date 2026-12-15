@@ -300,7 +300,7 @@ func cloneDir(t *testing.T, src string) string {
 // removeIndexEntry 从索引文件删指定模块的 [[module]] 块（按段切）。
 func removeIndexEntry(t *testing.T, market, name string) {
 	t.Helper()
-	path := filepath.Join(market, ".mooth-index.toml")
+	path := filepath.Join(market, ".mooth", "index.toml")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

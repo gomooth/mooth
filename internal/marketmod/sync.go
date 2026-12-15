@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gomooth/mooth/internal/addmod"
+	"github.com/gomooth/mooth/internal/moothpaths"
 	"github.com/gomooth/mooth/internal/newmod"
 )
 
@@ -116,6 +117,12 @@ func Sync(opts Options) error {
 		return nil
 	}
 
+	// 旧布局迁移：市场元数据与索引搬入 .mooth/（先于拷贝循环——后续
+	// writeMeta 落新位；dry-run 已在上一步返回，预演零写盘）
+	if err := migrateLegacyLayout(root, meta); err != nil {
+		return fmt.Errorf("旧布局迁移失败（现场已保留；重跑幂等续迁，或重置: git clean -fd && git checkout -- .）: %w", err)
+	}
+
 	fmt.Fprintf(opts.stdout(), "将覆盖 %d 文件 / 删除 %d 文件（含派生；清单走重生成）\n",
 		len(applied), len(plan.Deletions))
 	for _, p := range applied {
@@ -124,10 +131,18 @@ func Sync(opts Options) error {
 		}
 	}
 	for _, p := range plan.Deletions {
-		fmt.Fprintf(opts.stdout(), "🗑 删除 %s\n", p)
-		if err := os.Remove(filepath.Join(root, p)); err != nil {
+		err := os.Remove(filepath.Join(root, p))
+		if err != nil && os.IsNotExist(err) {
+			// 迁移刚搬走的旧落点（如未入 overlay 清单的 .mooth-index.toml）：
+			// 目标已不在盘上即已达成删除，跳过继续——中止只会卡死在迁移的
+			// 既成事实上
+			fmt.Fprintf(opts.stdout(), "🗑 %s 已不存在，跳过\n", p)
+			continue
+		}
+		if err != nil {
 			return fmt.Errorf("删除基线残留 %s 失败: %w", p, err)
 		}
+		fmt.Fprintf(opts.stdout(), "🗑 删除 %s\n", p)
 	}
 
 	// 清单重生成（生成物恒经 regen 产生，不走拷贝）
@@ -182,7 +197,10 @@ func Sync(opts Options) error {
 			newPaths = append(newPaths, p)
 		}
 	}
-	committed, err := CommitPaths(root, "feat(sync): 基线推进至 "+shortSHA(head), newPaths)
+	// 旧布局迁移的新落点（元数据/索引/.gitignore 白名单）显式收编进同一
+	// 提交——git add -u 捕不到未跟踪新文件
+	newPaths = append(newPaths, migrationNewPaths(root, marketSet)...)
+	committed, err := CommitPaths(root, "feat(sync): 基线推进至 "+shortSHA(head), uniquePaths(newPaths))
 	if err != nil {
 		return err
 	}
@@ -257,11 +275,14 @@ func ensureServerAPI(root string) error {
 // baselineLineRe baseline 行定位（手术式重写的靶行）。
 var baselineLineRe = regexp.MustCompile(`(?m)^baseline\s*=\s*"[^"]*"\s*$`)
 
-// writeMeta 推进 .mooth-market.toml 的 baseline——手术式重写：只替换
+// writeMeta 推进 .mooth/market.toml 的 baseline——手术式重写：只替换
 // baseline 行，其余字节（含用户注释与手写排版）原样保留。缺 baseline 行
 // 或命中数≠1（如多行字符串内藏伪 baseline 行）均视为文件异常报错中止
 // ——绝不静默替换多处；文件不存在（首写）落带注释的规范模板。
 func writeMeta(root string, meta *MarketMeta, baseline string) error {
+	if err := os.MkdirAll(filepath.Join(root, moothpaths.Dir), 0o755); err != nil {
+		return err
+	}
 	path := filepath.Join(root, metaFile)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -317,4 +338,20 @@ func shortSHA(sha string) string {
 		return sha[:7]
 	}
 	return sha
+}
+
+// uniquePaths 路径清单保序去重——提交收编的路径参数每个只列一次：拷贝计划
+// 与迁移新落点可能撞名（上游跟踪了市场自留落点的罕见形态），重复路径会让
+// git add 的语义含混。
+func uniquePaths(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, p := range in {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
 }

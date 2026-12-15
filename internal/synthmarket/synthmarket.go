@@ -87,6 +87,28 @@ type Notice struct {
 	NotifyMeta = `# 模块安装前置声明（零依赖模块——无 requires）
 name = "notify"
 `
+
+	// 合成市场仓 .mooth/ 自留件（新布局形态）：布局标记、基线元数据
+	// （overlay 登记市场自有件——release/cmd 发布夹具会以真 baseline
+	// 重写）、目录索引、git 白名单（与 marketmod.gitignoreContent 同文
+	// ——两处测试各自钉内容）。
+	MoothLayoutContent = "TEMPLATE_LAYOUT_V6\n"
+
+	MoothGitignoreContent = `*
+!.gitignore
+!layout
+!index.toml
+!market.toml
+`
+
+	MoothMarketTOML = `# 市场仓基线元数据（合成夹具——形态对拍真实市场仓）
+upstream = ""
+baseline = ""
+overlay = [
+    ".mooth/index.toml",  # 市场模块目录索引
+    ".mooth/.gitignore",  # .mooth/ 自留件白名单
+]
+`
 )
 
 // rbacRequires rbac 模块声明的能力锚（与真实 rbac 同锚——特征闸对拍
@@ -187,7 +209,8 @@ ecode_segment = "102000-102999"
 factory = false
 `
 
-// Build 在 dir 下构建合成市场仓：0.1.0 提交（rbac+notify 声明带
+// Build 在 dir 下构建合成市场仓（新布局：.mooth/ 自留四件 layout/
+// index.toml/market.toml/.gitignore）：0.1.0 提交（rbac+notify 声明带
 // version = "0.1.0"）打模块 tag rbac/v0.1.0、notify/v0.1.0；0.2.0 变更
 // （模型加字段 + service 改行 + 声明与 CHANGELOG 演进）提交打 tag
 // rbac/v0.2.0。HEAD 停在 0.2.0 提交。返回仓路径。
@@ -210,7 +233,10 @@ func Build(dir string) (string, error) {
 		"modules/notify/.mooth-module.toml":       Declaration("notify", "0.1.0"),
 		"modules/notify/internal/model/notice.go": NotifyModel,
 		"modules/modules.go":                      "package modules\n",
-		".mooth-index.toml":                       indexTOML,
+		".mooth/layout":                           MoothLayoutContent,
+		".mooth/index.toml":                       indexTOML,
+		".mooth/market.toml":                      MoothMarketTOML,
+		".mooth/.gitignore":                       MoothGitignoreContent,
 	} {
 		if err := write(rel, content); err != nil {
 			return "", err

@@ -90,7 +90,7 @@ func TestE2EConsumerTemplateCompiles(t *testing.T) {
 //
 // 真实链路：克隆兄弟目录的 quick-server-template 为上游副本 → 副本放入坏
 // 测试文件并提交 → mooth init（--branch 取副本 HEAD，不依赖 tag）→ 断言报错，
-// 且项目保留（自检失败不回滚：装自记录 .mooth-origin 在盘）。
+// 且项目保留（自检失败不回滚：装自记录 .mooth/origin 在盘）。
 // 跳过档：-short 或兄弟目录不存在。
 func TestE2EInitRejectsBrokenTestFile(t *testing.T) {
 	if testing.Short() {
@@ -150,8 +150,8 @@ func TestE2EInitRejectsBrokenTestFile(t *testing.T) {
 			t.Errorf("init 输出应含 %q，实际:\n%s", want, out)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(app, ".mooth-origin")); err != nil {
-		t.Errorf("自检未过时项目应保留（装自记录 .mooth-origin 应在盘），stat err=%v", err)
+	if _, err := os.Stat(filepath.Join(app, ".mooth", "origin")); err != nil {
+		t.Errorf("自检未过时项目应保留（装自记录 .mooth/origin 应在盘），stat err=%v", err)
 	}
 }
 

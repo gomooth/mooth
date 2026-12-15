@@ -5,16 +5,28 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // writeMetaFile 写临时市场仓根下的元数据文件。
 func writeMetaFile(t *testing.T, content string) string {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, metaFile), []byte(content), 0o644); err != nil {
+	writeFileAt(t, root, metaFile, content)
+	return root
+}
+
+// writeFileAt 仓根相对路径落文件（父目录按需创建——.mooth/ 收拢后路径带目录段）。
+func writeFileAt(t *testing.T, root, rel, content string) {
+	t.Helper()
+	path := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return root
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestParseMarketMeta(t *testing.T) {
@@ -103,13 +115,51 @@ func TestLoadMarketMetaMissing(t *testing.T) {
 	}
 }
 
+func TestLoadMarketMetaMatrix(t *testing.T) {
+	const src = "upstream = \"u\"\nbaseline = \"b\"\noverlay = []\n"
+
+	// 仅新落点 .mooth/market.toml
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, moothpaths.Dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, moothpaths.MetaFile), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := LoadMarketMeta(root)
+	if err != nil || meta == nil {
+		t.Fatalf("仅新落点应读得元数据: meta=%v err=%v", meta, err)
+	}
+	if meta.Upstream != "u" {
+		t.Errorf("新落点内容应解析: %+v", meta)
+	}
+
+	// 仅旧落点 .mooth-market.toml（未迁移市场仓——双读兜底）
+	root = t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, moothpaths.LegacyMetaFile), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	meta, err = LoadMarketMeta(root)
+	if err != nil || meta == nil {
+		t.Fatalf("仅旧落点应双读兜底: meta=%v err=%v", meta, err)
+	}
+	if meta.Baseline != "b" {
+		t.Errorf("旧落点内容应解析: %+v", meta)
+	}
+
+	// 均无 → (nil, nil)
+	root = t.TempDir()
+	meta, err = LoadMarketMeta(root)
+	if meta != nil || err != nil {
+		t.Fatalf("均无应返回 (nil, nil): meta=%v err=%v", meta, err)
+	}
+}
+
 func TestWriteMetaSurgical(t *testing.T) {
 	// 手术式重写：只动 baseline 行，注释与手写排版原样保留
 	root := t.TempDir()
 	src := "# 顶部注释（overlay 维护纪律）\nupstream = \"u\"\n\n# baseline 由 sync 推进\nbaseline = \"oldsha\"\noverlay = [\n    \"modules/rbac\",  # 模块树\n]\n"
-	if err := os.WriteFile(filepath.Join(root, metaFile), []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFileAt(t, root, metaFile, src)
 	if err := writeMeta(root, &MarketMeta{Upstream: "u", Overlay: []string{"modules/rbac"}}, "newsha"); err != nil {
 		t.Fatal(err)
 	}
@@ -134,9 +184,7 @@ func TestWriteMetaSurgicalDecoyRejected(t *testing.T) {
 	// 此为写路径对内容级诱饵的最后防线）
 	root := t.TempDir()
 	src := "upstream = \"\"\"\nu = x\nbaseline = \"decoy\"\n\"\"\"\nbaseline = \"real\"\noverlay = []\n"
-	if err := os.WriteFile(filepath.Join(root, metaFile), []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFileAt(t, root, metaFile, src)
 	err := writeMeta(root, &MarketMeta{}, "newsha")
 	if err == nil || !strings.Contains(err.Error(), "命中 2 处") {
 		t.Fatalf("诱饵形态应报错: %v", err)

@@ -12,11 +12,13 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
-// indexFile 市场仓根的目录索引落点（mooth list-modules 数据源；
-// 命名规则沿 .mooth-market.toml——结构化元数据带格式后缀）。
-const indexFile = ".mooth-index.toml"
+// indexFile 市场仓目录索引落点（mooth list-modules 数据源；.mooth/ 收拢，
+// 旧落点 .mooth-index.toml 经 Resolve 双读兜底）。命名规则沿
+// .mooth/market.toml——结构化元数据带格式后缀。
+const indexFile = moothpaths.IndexFile
 
 // ModuleEntry 市场目录单模块条目（--json 输出字段稳定，供 AI/脚本消费）。
 // version 键已退役：版本事实由各模块自己的 tag 承载（成品件 Version=最新
@@ -53,14 +55,15 @@ type indexFileData struct {
 	Module []ModuleEntry `toml:"module"`
 }
 
-// LoadIndex 读市场源目录索引并双向对拍：条目按 name 排序返回；
-// requires 逐条目从 modules/<name>/ 模块声明聚合（无声明=空，
-// 非错误）。缺索引文件报错指路（不静默降级扫树——降级会把漏登记
-// 伪装成正常输出）。
+// LoadIndex 读市场源目录索引（.mooth/index.toml，旧落点 .mooth-index.toml
+// 兜底）并双向对拍：条目按 name 排序返回；requires 逐条目从
+// modules/<name>/ 模块声明聚合（无声明=空，非错误）。缺索引文件报错指路
+// （不静默降级扫树——降级会把漏登记伪装成正常输出）。
 func LoadIndex(source string) ([]ModuleEntry, Drift, error) {
 	var drift Drift
 
-	data, err := os.ReadFile(filepath.Join(source, indexFile))
+	rel, _ := moothpaths.Resolve(source, moothpaths.IndexFile, moothpaths.LegacyIndexFile)
+	data, err := os.ReadFile(filepath.Join(source, rel))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, drift, fmt.Errorf("市场源 %s 缺 %s（索引是 list 数据源；换源或升级 mooth）", source, indexFile)

@@ -1,5 +1,5 @@
 // Package marketmod 市场仓基线同步：把市场仓（完整模板同构 clone）的
-// 基线推进到模板仓任意提交。包内四件事——元数据（.mooth-market.toml）
+// 基线推进到模板仓任意提交。包内四件事——元数据（.mooth/market.toml）
 // 解析、基线四分类集运算、git 操作层、Sync/Check 编排。
 package marketmod
 
@@ -10,12 +10,13 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
-// metaFile 市场仓根的基线元数据落点（mooth 独占维护）。
-// 命名规则：结构化元数据文档带格式后缀（编辑器/工具/AI 即识）；
-// 单值标记（如 .mooth-layout）不带。
-const metaFile = ".mooth-market.toml"
+// metaFile 市场仓基线元数据落点（.mooth/ 收拢，mooth 独占维护；旧落点
+// .mooth-market.toml 经 Resolve 双读兜底）。命名规则：结构化元数据文档
+// 带格式后缀（编辑器/工具/AI 即识）；单值标记（如 .mooth/layout）不带。
+const metaFile = moothpaths.MetaFile
 
 // MarketMeta 市场仓基线元数据。
 type MarketMeta struct {
@@ -24,10 +25,12 @@ type MarketMeta struct {
 	Overlay  []string `toml:"overlay"`  // 市场自有路径/目录前缀清单
 }
 
-// LoadMarketMeta 读市场仓根的元数据（无文件返回 nil 非错误——非市场仓
-// 形态的判定归 Sync 前置）。
+// LoadMarketMeta 读市场仓元数据（.mooth/market.toml，旧落点
+// .mooth-market.toml 兜底；均无返回 nil 非错误——非市场仓形态的判定
+// 归 Sync 前置）。
 func LoadMarketMeta(root string) (*MarketMeta, error) {
-	data, err := os.ReadFile(filepath.Join(root, metaFile))
+	rel, _ := moothpaths.Resolve(root, moothpaths.MetaFile, moothpaths.LegacyMetaFile)
+	data, err := os.ReadFile(filepath.Join(root, rel))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

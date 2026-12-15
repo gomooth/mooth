@@ -71,12 +71,36 @@ func TestBuildInvariants(t *testing.T) {
 	}
 
 	// 索引无 version 键
-	idx, err := os.ReadFile(dir + "/.mooth-index.toml")
+	idx, err := os.ReadFile(dir + "/.mooth/index.toml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(idx), "version") {
 		t.Errorf("索引不应含 version 键:\n%s", idx)
+	}
+
+	// .mooth/ 自留四件（新布局形态）：白名单内容精确、元数据 overlay
+	// 登记索引与白名单自身
+	for _, f := range []string{"layout", "index.toml", "market.toml", ".gitignore"} {
+		if _, err := os.Stat(dir + "/.mooth/" + f); err != nil {
+			t.Errorf(".mooth/%s 应在盘: %v", f, err)
+		}
+	}
+	gitignore, err := os.ReadFile(dir + "/.mooth/.gitignore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "*\n!.gitignore\n!layout\n!index.toml\n!market.toml\n"; string(gitignore) != want {
+		t.Errorf(".mooth/.gitignore 应精确五件: %q", string(gitignore))
+	}
+	meta, err := os.ReadFile(dir + "/.mooth/market.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`".mooth/index.toml"`, `".mooth/.gitignore"`} {
+		if !strings.Contains(string(meta), want) {
+			t.Errorf("元数据 overlay 应含 %s:\n%s", want, meta)
+		}
 	}
 
 	// rbac CHANGELOG 解析出两个版本节

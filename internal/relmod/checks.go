@@ -12,14 +12,15 @@ import (
 	"github.com/gomooth/mooth/internal/addmod"
 	"github.com/gomooth/mooth/internal/marketmod"
 	"github.com/gomooth/mooth/internal/modver"
+	"github.com/gomooth/mooth/internal/moothpaths"
 	"github.com/gomooth/mooth/internal/upmod"
 )
 
 // marketMetaFile 市场仓元数据落点（与 marketmod.metaFile 同名——该名未导出）。
-const marketMetaFile = ".mooth-market.toml"
+const marketMetaFile = moothpaths.MetaFile
 
 // marketIndexFile 市场目录索引落点（与 addmod.indexFile 同名——该名未导出）。
-const marketIndexFile = ".mooth-index.toml"
+const marketIndexFile = moothpaths.IndexFile
 
 // defaultToday 缺省发布日期：本地日期 YYYY-MM-DD。
 func defaultToday() string {

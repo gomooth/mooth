@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 func TestClassifyBaselineCopyDelete(t *testing.T) {
@@ -173,6 +175,25 @@ func TestClassifyMetaSelfExempt(t *testing.T) {
 	}
 }
 
+func TestClassifyExemptsLegacyMetaFromDeletions(t *testing.T) {
+	// 旧落点 .mooth-market.toml 在市场跟踪面、不在克隆面 → 与新落点同享
+	// 元数据豁免（未迁移市场仓跑 sync 不得误删元数据）
+	meta := &MarketMeta{Overlay: []string{"modules/rbac"}}
+	market := []string{"go.mod", moothpaths.LegacyMetaFile, "modules/rbac/module.go"}
+	clone := []string{"go.mod"}
+
+	plan, violations := Classify(market, clone, meta)
+	if len(violations) != 0 {
+		t.Fatalf("旧元数据豁免形态应零违例: %v", violations)
+	}
+	if slices.Contains(plan.Deletions, moothpaths.LegacyMetaFile) {
+		t.Errorf("%s 不得入删除集: %v", moothpaths.LegacyMetaFile, plan.Deletions)
+	}
+	if len(plan.Deletions) != 0 {
+		t.Errorf("本例删除集应为空: %v", plan.Deletions)
+	}
+}
+
 func TestClassifyOverlayDangling(t *testing.T) {
 	meta := &MarketMeta{Overlay: []string{"modules/ghost", "README.md"}}
 	market := []string{"README.md", "go.mod"}
@@ -225,4 +246,58 @@ func TestClassifyOverlayPrefixAndClassPrecedence(t *testing.T) {
 	if !slices.Equal(plan.Derived, []string{"go.mod", "go.sum"}) {
 		t.Errorf("overlay 误声明不得吞派生类: %v", plan.Derived)
 	}
+}
+
+func TestClassifyMoothGitignoreMarketOwned(t *testing.T) {
+	// .mooth/.gitignore 是市场自有件（白名单五件放行 index/market），不随
+	// overlay 时机摆动——旧布局市场迁移前 overlay 未列它，拷贝计划也绝不
+	// 触碰：上游带的模板版不得进 Copies，市场版不得进 Deletions
+	t.Run("上游侧模板版不入Copies", func(t *testing.T) {
+		meta := &MarketMeta{Overlay: []string{"modules/rbac"}}
+		clone := []string{"go.mod", "main.go", ".mooth/layout", gitignoreFile}
+		market := []string{"go.mod", "main.go", "modules/rbac/x.go"}
+
+		plan, violations := Classify(market, clone, meta)
+		if len(violations) != 0 {
+			t.Fatalf("应零违例: %v", violations)
+		}
+		if slices.Contains(plan.Copies, gitignoreFile) {
+			t.Errorf("市场自有 %s 不得入 Copies: %v", gitignoreFile, plan.Copies)
+		}
+		if !slices.Contains(plan.Copies, ".mooth/layout") {
+			t.Errorf("模板送达件 .mooth/layout 应照常入 Copies: %v", plan.Copies)
+		}
+	})
+
+	t.Run("市场侧自有版不入Deletions", func(t *testing.T) {
+		meta := &MarketMeta{Overlay: []string{}}
+		clone := []string{"go.mod", "main.go"}
+		market := []string{"go.mod", "main.go", gitignoreFile}
+
+		plan, violations := Classify(market, clone, meta)
+		if len(violations) != 0 {
+			t.Fatalf("应零违例: %v", violations)
+		}
+		if slices.Contains(plan.Deletions, gitignoreFile) {
+			t.Errorf("市场自有 %s 不得入 Deletions: %v", gitignoreFile, plan.Deletions)
+		}
+		if len(plan.Deletions) != 0 {
+			t.Errorf("本例删除集应为空: %v", plan.Deletions)
+		}
+	})
+
+	t.Run("overlay声明与否结论一致", func(t *testing.T) {
+		clone := []string{gitignoreFile}
+		market := []string{gitignoreFile}
+		for _, overlay := range [][]string{nil, {}, {gitignoreFile}} {
+			plan, violations := Classify(market, clone, &MarketMeta{Overlay: overlay})
+			if len(violations) != 0 {
+				t.Fatalf("overlay=%v 应零违例: %v", overlay, violations)
+			}
+			if slices.Contains(plan.Copies, gitignoreFile) || slices.Contains(plan.Deletions, gitignoreFile) {
+				t.Errorf("overlay=%v 时 %s 仍不得入计划: copies=%v deletions=%v",
+					overlay, gitignoreFile, plan.Copies, plan.Deletions)
+			}
+		}
+	})
 }

@@ -4,6 +4,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // 分类常量：生成物（清单恒走重生成）、派生物（拷贝后 tidy 适配）、
@@ -44,25 +46,29 @@ func Classify(marketTracked, cloneTracked []string, meta *MarketMeta) (plan Sync
 		return false
 	}
 
-	// Copies = cloneTracked − overlay 命中 − 生成 − 派生 − 排除
+	// Copies = cloneTracked − overlay 命中 − 生成 − 派生 − 排除 − 市场自有
+	//   （.mooth/.gitignore——见 marketOwnedExempt 注释）
 	for _, p := range cloneTracked {
 		if overlayHit(p) || slices.Contains(generatedPaths, p) ||
-			slices.Contains(derivedPaths, p) || slices.Contains(cloneExcluded, p) {
+			slices.Contains(derivedPaths, p) || slices.Contains(cloneExcluded, p) ||
+			marketOwnedExempt(p) {
 			continue
 		}
 		plan.Copies = append(plan.Copies, p)
 	}
 
 	// Deletions = marketTracked − cloneTracked − overlay 命中 − 生成 − 派生
-	//   − 元数据 − 排除；modules/ 前缀项两类：上游仍在的出厂模块目录内的
-	//   文件放行删除（上游自己删掉的基线内容），其余计违例
+	//   − 元数据（新旧两代落点——旧布局市场仓迁移前照常同步）− 排除 −
+	//   市场自有；modules/ 前缀项两类：上游仍在的出厂模块目录内的文件放行
+	//   删除（上游自己删掉的基线内容），其余计违例
 	upstreamModules := upstreamModuleDirs(cloneTracked)
 	for _, p := range marketTracked {
 		if slices.Contains(cloneTracked, p) {
 			continue
 		}
 		if overlayHit(p) || slices.Contains(generatedPaths, p) ||
-			slices.Contains(derivedPaths, p) || p == metaFile || slices.Contains(cloneExcluded, p) {
+			slices.Contains(derivedPaths, p) || p == metaFile || p == moothpaths.LegacyMetaFile ||
+			slices.Contains(cloneExcluded, p) || marketOwnedExempt(p) {
 			continue
 		}
 		if strings.HasPrefix(p, "modules/") {
@@ -106,6 +112,16 @@ func upstreamModuleDirs(cloneTracked []string) map[string]bool {
 		}
 	}
 	return dirs
+}
+
+// marketOwnedExempt 市场自有件的硬排除（拷贝与删除计划均不触碰）：.mooth/
+// .gitignore 白名单是市场侧财产，内容放行的是市场自留落点（index/market/
+// layout），与模板仓侧同名文件的放行面不同。排除不随 overlay 时机摆动——
+// 旧布局市场迁移前 overlay 还没补上这条目，此时分类若把它当基线文件拷贝，
+// 迁移刚落的市场白名单会被模板版覆盖，市场自留件反被忽略、迁移提交的
+// git add 直接被拒。
+func marketOwnedExempt(p string) bool {
+	return p == gitignoreFile
 }
 
 // moduleDirOf 删除候选所属的出厂模块目录名——仅当候选是 modules/<名>/

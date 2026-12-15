@@ -55,7 +55,7 @@ func buildMarket(t *testing.T) string {
 	// 免全局 git 配置在仓级写死。
 	gitOut(t, root, "config", "user.name", "mooth-relmod-test")
 	gitOut(t, root, "config", "user.email", "relmod@mooth.invalid")
-	writeFile(t, root, ".mooth-market.toml", fmt.Sprintf(
+	writeFile(t, root, ".mooth/market.toml", fmt.Sprintf(
 		"upstream = \"https://example.invalid/market.git\"\nbaseline = \"%s\"\noverlay = [\"modules/\"]\n", sha))
 	writeFile(t, root, "internal/registry/registry.go",
 		"package registry\n\nfunc RegisterAdminRoleCheck() {}\n\nfunc RegisterAdminLoginGate() {}\n")
@@ -201,7 +201,7 @@ func TestPrepareRejections(t *testing.T) {
 			name: "出厂模块",
 			setup: func(t *testing.T) Options {
 				root := bumpReady(t)
-				writeFile(t, root, ".mooth-index.toml",
+				writeFile(t, root, ".mooth/index.toml",
 					"# 市场模块目录索引\n[[module]]\nname = \"rbac\"\ndescription = \"合成\"\necode_segment = \"101000-101999\"\nfactory = true\n"+
 						"[[module]]\nname = \"notify\"\ndescription = \"合成\"\necode_segment = \"102000-102999\"\nfactory = false\n")
 				if err := synthmarket.Commit(root, "rbac 改出厂"); err != nil {

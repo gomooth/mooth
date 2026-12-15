@@ -1,8 +1,10 @@
 package marketmod
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -11,6 +13,12 @@ import (
 )
 
 const fixtureFeature = "func RegisterAdminRoleCheck"
+
+// templateMoothGitignore 模板仓侧 .mooth/.gitignore 白名单内容（平台自留件
+// 放行 origin/layout/engines 与 .gitignore 自身）。上游夹具必须带这份真形态
+// ——市场侧同名文件是市场自有件（白名单五件放行 index/market），拷贝计划
+// 不得触碰它，否则迁移落的市场白名单被模板版覆盖、市场自留件反被忽略。
+const templateMoothGitignore = "*\n!/.gitignore\n!/origin\n!/layout\n!/engines.toml\n"
 
 // buildFixturePair 双仓 fixture：upstream 两提交（c1 基线四文件；c2 新增
 // docs/x.md + 改 main.go），market 镜像 c1 + 市场自有三件（.mooth-market /
@@ -29,6 +37,7 @@ func buildFixturePair(t *testing.T, requires string) (string, string, string, st
 		"main.go":                       "package main\n\nfunc main() {}\n",
 		"internal/registry/registry.go": "package registry\n\n" + fixtureFeature + "(f func() {}) {}\n",
 		"modules/account/module.go":     "package account\n\nimport fwmod \"github.com/gomooth/framework/module\"\n\nvar Module fwmod.IModule\n",
+		".mooth/.gitignore":             templateMoothGitignore,
 	})
 	execGit(t, upstream, "add", "-A")
 	execGit(t, upstream, "commit", "-q", "-m", "c1")
@@ -77,6 +86,23 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// gitIgnoreExit git check-ignore -q 的退出码：0=被忽略、1=未被忽略
+// （execGit 遇非零即 Fatal，判定忽略态须自取退出码）。
+func gitIgnoreExit(t *testing.T, repo, rel string) int {
+	t.Helper()
+	cmd := exec.Command("git", "-C", repo, "check-ignore", "-q", rel)
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if err == nil {
+		return 0
+	}
+	if errors.As(err, &ee) {
+		return ee.ExitCode()
+	}
+	t.Fatalf("git check-ignore 执行失败: %v", err)
+	return -1
 }
 
 // logCount 提交计数。
@@ -286,6 +312,138 @@ func TestSyncDeletionPropagation(t *testing.T) {
 	}
 }
 
+func TestSyncMigratesLegacyLayout(t *testing.T) {
+	// upstream：模板新布局形态（.mooth/layout 由模板送达），单提交
+	upstream := t.TempDir()
+	execGit(t, upstream, "init", "-q")
+	execGit(t, upstream, "config", "user.email", "t@example.com")
+	execGit(t, upstream, "config", "user.name", "t")
+	writeTree(t, upstream, map[string]string{
+		"go.mod":                        "module server-api\n\ngo 1.27\n",
+		"main.go":                       "package main\n\nfunc main() {}\n",
+		"internal/registry/registry.go": "package registry\n\n" + fixtureFeature + "(f func() {}) {}\n",
+		"modules/account/module.go":     "package account\n\nimport fwmod \"github.com/gomooth/framework/module\"\n\nvar Module fwmod.IModule\n",
+		".mooth/layout":                 "TEMPLATE_LAYOUT_V6\n",
+		".mooth/.gitignore":             templateMoothGitignore,
+	})
+	execGit(t, upstream, "add", "-A")
+	execGit(t, upstream, "commit", "-q", "-m", "c1")
+	sha := strings.TrimSpace(execGit(t, upstream, "rev-parse", "HEAD"))
+
+	// market：旧布局三件在仓根（元数据/索引/布局标记），索引入 overlay
+	market := t.TempDir()
+	execGit(t, market, "init", "-q")
+	execGit(t, market, "config", "user.email", "t@example.com")
+	execGit(t, market, "config", "user.name", "t")
+	writeTree(t, market, map[string]string{
+		"go.mod":                        "module server-api\n\ngo 1.27\n",
+		"main.go":                       "package main\n\nfunc main() {}\n",
+		"internal/registry/registry.go": "package registry\n\n" + fixtureFeature + "(f func() {}) {}\n",
+		"modules/account/module.go":     "package account\n\nimport fwmod \"github.com/gomooth/framework/module\"\n\nvar Module fwmod.IModule\n",
+		".mooth-market.toml": "# 市场仓基线元数据（mooth sync-market 独占维护）\n" +
+			fmt.Sprintf("upstream = %q\nbaseline = %q\noverlay = [\n    \".mooth-index.toml\",  # 市场模块目录索引\n]\n", upstream, sha),
+		".mooth-index.toml": "# 市场模块目录索引\n[[module]]\nname = \"rbac\"\ndescription = \"合成\"\necode_segment = \"101000-101999\"\nfactory = false\n",
+		".mooth-layout":     "TEMPLATE_LAYOUT_V5\n",
+	})
+	execGit(t, market, "add", "-A")
+	execGit(t, market, "commit", "-q", "-m", "m1")
+
+	var buf strings.Builder
+	if err := Sync(syncOpts(market, &buf)); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+
+	// 仓根三旧件消失；.mooth/layout 由 Copies 到位
+	for _, p := range []string{".mooth-market.toml", ".mooth-index.toml", ".mooth-layout"} {
+		if _, err := os.Stat(filepath.Join(market, p)); !os.IsNotExist(err) {
+			t.Errorf("旧布局根件应消失: %s err=%v", p, err)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(market, ".mooth", "layout")); err != nil || string(data) != "TEMPLATE_LAYOUT_V6\n" {
+		t.Errorf(".mooth/layout 应随模板拷贝落位: err=%v content=%q", err, string(data))
+	}
+	// .mooth-layout 走同步计划的 Deletions（删除报告行可证），迁移函数不碰它
+	if !strings.Contains(out, "删除 .mooth-layout") {
+		t.Errorf("删除报告应含 .mooth-layout（证明走 Deletions 而非迁移函数）: %q", out)
+	}
+
+	// 元数据落新位：overlay 换名+追加、行尾注释与顶部注释保值、baseline 推进
+	data, err := os.ReadFile(filepath.Join(market, ".mooth", "market.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	metaSrc := string(data)
+	if !strings.Contains(metaSrc, `".mooth/index.toml",  # 市场模块目录索引`) {
+		t.Errorf("overlay 应换名且行尾注释保值: %q", metaSrc)
+	}
+	if !strings.Contains(metaSrc, `".mooth/.gitignore"`) {
+		t.Errorf("overlay 应追加 .mooth/.gitignore 条目: %q", metaSrc)
+	}
+	if !strings.Contains(metaSrc, "# 市场仓基线元数据（mooth sync-market 独占维护）") {
+		t.Errorf("顶部注释应保值: %q", metaSrc)
+	}
+	meta, err := LoadMarketMeta(market)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Baseline != sha {
+		t.Errorf("baseline 应为 %s: %s", sha, meta.Baseline)
+	}
+	if !slices.Equal(meta.Overlay, []string{".mooth/index.toml", ".mooth/.gitignore"}) {
+		t.Errorf("overlay 应为换名+追加后的清单: %v", meta.Overlay)
+	}
+
+	// 索引原样搬入；.mooth/.gitignore 白名单五件精确（模板侧白名单不得覆盖它
+	// ——覆盖后市场自留件反被忽略、迁移提交卡死）
+	if data, err = os.ReadFile(filepath.Join(market, ".mooth", "index.toml")); err != nil || !strings.Contains(string(data), `name = "rbac"`) {
+		t.Errorf("索引应搬入 .mooth/index.toml: err=%v content=%q", err, string(data))
+	}
+	gitignore, err := os.ReadFile(filepath.Join(market, ".mooth", ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "*\n!.gitignore\n!layout\n!index.toml\n!market.toml\n"; string(gitignore) != want {
+		t.Errorf(".mooth/.gitignore 应精确五件（市场自有，不被模板版覆盖）: %q", string(gitignore))
+	}
+
+	// 市场自留件被跟踪且未被忽略（白名单覆盖缺陷的直接后果即这两件丢失）
+	files, listErr := TrackedFiles(market)
+	if listErr != nil {
+		t.Fatal(listErr)
+	}
+	for _, p := range []string{".mooth/index.toml", ".mooth/market.toml", ".mooth/.gitignore", ".mooth/layout"} {
+		if !slices.Contains(files, p) {
+			t.Errorf("%s 应入跟踪集: %v", p, files)
+		}
+		if gitIgnoreExit(t, market, p) == 0 {
+			t.Errorf("%s 不得被 git 忽略", p)
+		}
+	}
+
+	// 迁移收编单提交；树干净；重跑幂等（无重复条目、无新增提交）
+	if logCount(t, market) != 2 {
+		t.Errorf("应恰一笔新提交: %d", logCount(t, market))
+	}
+	if clean, err := IsClean(market); err != nil || !clean {
+		t.Fatalf("迁移后树应干净: clean=%v err=%v", clean, err)
+	}
+	buf.Reset()
+	if err := Sync(syncOpts(market, &buf)); err != nil {
+		t.Fatal(err)
+	}
+	if logCount(t, market) != 2 {
+		t.Errorf("幂等重跑不得新增提交: %d", logCount(t, market))
+	}
+	if !strings.Contains(buf.String(), "已是该版本") {
+		t.Errorf("幂等出口应提示已是该版本: %q", buf.String())
+	}
+	data, _ = os.ReadFile(filepath.Join(market, ".mooth", "market.toml"))
+	if strings.Count(string(data), `".mooth/.gitignore"`) != 1 {
+		t.Errorf("幂等重跑不得重复追加条目: %q", string(data))
+	}
+}
+
 func TestSyncPreservesFileMode(t *testing.T) {
 	market, upstream, _, _ := buildFixturePair(t, "internal/registry/registry.go:"+fixtureFeature)
 	// 上游第三提交：新增可执行脚本 + 存量文件升可执行位（模式位变更）
@@ -309,5 +467,75 @@ func TestSyncPreservesFileMode(t *testing.T) {
 		if info.Mode().Perm() != 0o755 {
 			t.Errorf("%s 可执行位应随同步传播: %v", p, info.Mode().Perm())
 		}
+	}
+}
+
+// TestSyncMigrationMovedPathSkipsDeletion 旧索引不在 overlay 清单里的市场仓：
+// 迁移把 .mooth-index.toml 搬进 .mooth/ 之后，删除循环对旧落点的 os.Remove
+// 必落 NotExist——按已删除处理继续，不得中止整次同步。
+func TestSyncMigrationMovedPathSkipsDeletion(t *testing.T) {
+	// upstream：模板新布局真形态（.mooth/.gitignore + .mooth/layout），单提交
+	upstream := t.TempDir()
+	execGit(t, upstream, "init", "-q")
+	execGit(t, upstream, "config", "user.email", "t@example.com")
+	execGit(t, upstream, "config", "user.name", "t")
+	writeTree(t, upstream, map[string]string{
+		"go.mod":                        "module server-api\n\ngo 1.27\n",
+		"main.go":                       "package main\n\nfunc main() {}\n",
+		"internal/registry/registry.go": "package registry\n\n" + fixtureFeature + "(f func() {}) {}\n",
+		"modules/account/module.go":     "package account\n\nimport fwmod \"github.com/gomooth/framework/module\"\n\nvar Module fwmod.IModule\n",
+		".mooth/layout":                 "TEMPLATE_LAYOUT_V6\n",
+		".mooth/.gitignore":             templateMoothGitignore,
+	})
+	execGit(t, upstream, "add", "-A")
+	execGit(t, upstream, "commit", "-q", "-m", "c1")
+	sha := strings.TrimSpace(execGit(t, upstream, "rev-parse", "HEAD"))
+
+	// market：旧布局三件在仓根，overlay 未列旧索引（删除候选含已搬运路径）
+	market := t.TempDir()
+	execGit(t, market, "init", "-q")
+	execGit(t, market, "config", "user.email", "t@example.com")
+	execGit(t, market, "config", "user.name", "t")
+	writeTree(t, market, map[string]string{
+		"go.mod":                        "module server-api\n\ngo 1.27\n",
+		"main.go":                       "package main\n\nfunc main() {}\n",
+		"internal/registry/registry.go": "package registry\n\n" + fixtureFeature + "(f func() {}) {}\n",
+		"modules/account/module.go":     "package account\n\nimport fwmod \"github.com/gomooth/framework/module\"\n\nvar Module fwmod.IModule\n",
+		"modules/rbac/module.go":        "package rbac\n\nimport fwmod \"github.com/gomooth/framework/module\"\n\nvar Module fwmod.IModule\n",
+		".mooth-market.toml": "# 市场仓基线元数据（mooth sync-market 独占维护）\n" +
+			fmt.Sprintf("upstream = %q\nbaseline = %q\noverlay = [\n    \"modules/rbac\",  # 成品模块树\n]\n", upstream, sha),
+		".mooth-index.toml": "# 市场模块目录索引\n[[module]]\nname = \"rbac\"\ndescription = \"合成\"\necode_segment = \"101000-101999\"\nfactory = false\n",
+		".mooth-layout":     "TEMPLATE_LAYOUT_V5\n",
+	})
+	execGit(t, market, "add", "-A")
+	execGit(t, market, "commit", "-q", "-m", "m1")
+
+	var buf strings.Builder
+	if err := Sync(syncOpts(market, &buf)); err != nil {
+		t.Fatalf("迁移搬运的旧落点按已删除处理，同步不得中止: %v\n输出:\n%s", err, buf.String())
+	}
+	if !strings.Contains(buf.String(), ".mooth-index.toml 已不存在，跳过") {
+		t.Errorf("删除循环应跳过已搬运的旧落点: %q", buf.String())
+	}
+	if data, err := os.ReadFile(filepath.Join(market, ".mooth", "index.toml")); err != nil || !strings.Contains(string(data), `name = "rbac"`) {
+		t.Errorf("索引应已搬入 .mooth/index.toml: err=%v content=%q", err, string(data))
+	}
+	if logCount(t, market) != 2 {
+		t.Errorf("应恰一笔新提交: %d", logCount(t, market))
+	}
+	if clean, err := IsClean(market); err != nil || !clean {
+		t.Errorf("同步后树应干净: clean=%v err=%v", clean, err)
+	}
+}
+
+// TestSyncCommitPathsDeduped 提交路径清单去重：同一路径只进一次 git add
+// （拷贝计划与迁移新落点撞名的形态——如上游跟踪了 .mooth/market.toml——
+// 不得让 add 参数出现重复路径）。
+func TestSyncCommitPathsDeduped(t *testing.T) {
+	if got := uniquePaths([]string{"a.go", ".mooth/market.toml", "a.go", "b.go", ".mooth/market.toml"}); !slices.Equal(got, []string{"a.go", ".mooth/market.toml", "b.go"}) {
+		t.Errorf("应保序去重: %v", got)
+	}
+	if got := uniquePaths(nil); len(got) != 0 {
+		t.Errorf("空清单原样: %v", got)
 	}
 }
