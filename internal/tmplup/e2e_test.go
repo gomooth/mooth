@@ -177,13 +177,15 @@ func enginesGo() string {
 }
 
 // buildUpstreamWithEngines 两代上游（v0.1.1 → v0.2.0）：两代之间只有
-// internal/a.go 与 README.md 变化，引擎接线文件与其余文件内容不变。
+// internal/a.go 与 docs/guide.md 变化，引擎接线文件与其余文件内容不变。
+// 判脏样板文件用 docs/guide.md（平台权威）：README.md 是项目权威，所有权
+// 接线后永不判脏、--force/--merge 都碰不到它，演不了这个角色。
 func buildUpstreamWithEngines(t *testing.T) (up, baseHead string) {
 	t.Helper()
 	up = buildUpstream(t, 1)
 	mkTree(t, up, map[string]string{
 		"internal/server/queuer/engines.go": enginesGo(),
-		"README.md":                         fiveLineDoc("l4"),
+		"docs/guide.md":                     fiveLineDoc("l4"),
 	})
 	git(t, up, "add", "-A")
 	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "engines")
@@ -191,7 +193,7 @@ func buildUpstreamWithEngines(t *testing.T) (up, baseHead string) {
 	baseHead = gitHeadOf(t, up)
 	mkTree(t, up, map[string]string{
 		"internal/a.go": "package internal // v2\n",
-		"README.md":     fiveLineDoc("upstream"), // 上游改第 4 行
+		"docs/guide.md": fiveLineDoc("upstream"), // 上游改第 4 行
 	})
 	git(t, up, "add", "-A")
 	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "next")
@@ -202,13 +204,13 @@ func buildUpstreamWithEngines(t *testing.T) (up, baseHead string) {
 // localWiring 使用者自己接的引擎接线（本地版引擎接线文件的内容）。
 const localWiring = "// 本地接线：kafka\n"
 
-// localREADME 使用者版 README.md：改了第 2 行（上游改的是第 4 行，隔着
+// localGuide 使用者版 docs/guide.md：改了第 2 行（上游改的是第 4 行，隔着
 // 未改的行——本地与上游都改过，合并时无冲突）。
-const localREADME = "l1\nlocal\nl3\nl4\nl5\n"
+const localGuide = "l1\nlocal\nl3\nl4\nl5\n"
 
 // buildUserWithLocalWiring 使用者仓：装自 v0.1.1，改了两处——引擎接线文件
-// （上游两代都没动它，只有本地改过）与 README.md（上游也改了）；其余文件
-// 与基线相同。布局标记刻意留在旧落点仓根 .mooth-layout：它的上游是
+// （上游两代都没动它，只有本地改过）与 docs/guide.md（上游也改了）；其余
+// 文件与基线相同。布局标记刻意留在旧落点仓根 .mooth-layout：它的上游是
 // buildUpstream（升级测试的通用夹具，标记也在旧落点），升级对拍以基线树
 // 为锚、跟踪面逐文件对拍，两侧布局标记落点必须一致——一侧迁一侧未迁会
 // 产出「上游已删/上游新增 .mooth/layout」的假差异（Q4 跳过 / Q7 保留）。
@@ -220,7 +222,7 @@ func buildUserWithLocalWiring(t *testing.T, baseHead string) string {
 		"internal/a.go":                     "package internal\n",
 		"internal/old.go":                   "package internal\n",
 		"internal/server/queuer/engines.go": enginesGo() + localWiring,
-		"README.md":                         localREADME,
+		"docs/guide.md":                     localGuide,
 		"modules/account/module.go":         moduleGo("account"),
 		"modules/example/module.go":         moduleGo("example"),
 		"modules/modules.go":                "package modules\n",
@@ -233,31 +235,31 @@ func buildUserWithLocalWiring(t *testing.T, baseHead string) string {
 
 // TestE2EUpgradeLocalOnlyChangeNotDirty 只有本地改过的文件（上游未动）不判脏：
 // 默认、--force、--merge、--dry-run 四种模式下它的内容都不变，报告单列
-// 「本地改动保留」；判脏清单里只有双边都改过的 README.md，--force 与
+// 「本地改动保留」；判脏清单里只有双边都改过的 docs/guide.md，--force 与
 // --merge 只动它；上游真实变更照常接收，接收数即真实变更数。
 func TestE2EUpgradeLocalOnlyChangeNotDirty(t *testing.T) {
 	up, baseHead := buildUpstreamWithEngines(t)
 	wired := enginesGo() + localWiring
-	upstreamREADME := fiveLineDoc("upstream")
-	mergedREADME := "l1\nlocal\nl3\nupstream\nl5\n"
+	upstreamGuide := fiveLineDoc("upstream")
+	mergedGuide := "l1\nlocal\nl3\nupstream\nl5\n"
 
 	cases := []struct {
 		name string
 		opts Options
-		// README.md（双边都改过）在本模式下的结局
-		wantREADME string
-		// 计数行：接收数即真实变更数；判脏 1 即 README.md；本地改动保留单列，
-		// 同一个文件不计入「保留」
+		// docs/guide.md（双边都改过）在本模式下的结局
+		wantGuide string
+		// 计数行：接收数即真实变更数；判脏 1 即 docs/guide.md；本地改动保留
+		// 单列，同一个文件不计入「保留」
 		wantCount string
 	}{
-		// 默认跳过，README.md 保持本地版
-		{"默认", Options{}, localREADME, "接收 1 / 删除 0 / 判脏 1 / 跳过 0 / 保留 0"},
+		// 默认跳过，docs/guide.md 保持本地版
+		{"默认", Options{}, localGuide, "接收 1 / 删除 0 / 判脏 1 / 跳过 0 / 保留 0"},
 		// --force 覆盖为上游版，判脏文件改计入接收
-		{"force", Options{Force: true}, upstreamREADME, "接收 2 / 删除 0 / 判脏 1 / 跳过 0 / 保留 0"},
+		{"force", Options{Force: true}, upstreamGuide, "接收 2 / 删除 0 / 判脏 1 / 跳过 0 / 保留 0"},
 		// --merge 两边都保留；合并落盘的文件不计入接收
-		{"merge", Options{Merge: true}, mergedREADME, "接收 1 / 删除 0 / 判脏 1 / 跳过 0 / 保留 0"},
-		// 预演不写盘，README.md 保持本地版
-		{"dry-run", Options{DryRun: true}, localREADME, "接收 1 / 删除 0 / 判脏 1 / 跳过 0 / 保留 0"},
+		{"merge", Options{Merge: true}, mergedGuide, "接收 1 / 删除 0 / 判脏 1 / 跳过 0 / 保留 0"},
+		// 预演不写盘，docs/guide.md 保持本地版
+		{"dry-run", Options{DryRun: true}, localGuide, "接收 1 / 删除 0 / 判脏 1 / 跳过 0 / 保留 0"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -273,12 +275,12 @@ func TestE2EUpgradeLocalOnlyChangeNotDirty(t *testing.T) {
 			if got := tree["internal/server/queuer/engines.go"]; got != wired {
 				t.Fatalf("只有本地改过的文件不应被改动:\n%s", got)
 			}
-			if got := tree["README.md"]; got != c.wantREADME {
+			if got := tree["docs/guide.md"]; got != c.wantGuide {
 				t.Fatalf("双边都改过的文件在本模式下的结局不符, 实得 %q", got)
 			}
-			// 判脏清单只有 README.md（判脏 1 即它）：引擎接线文件不在其中
-			if !strings.Contains(out, "⚠️ 判脏 1 文件") || !strings.Contains(out, "\n  README.md\n") {
-				t.Fatalf("判脏清单应恰为双边都改过的 README.md:\n%s", out)
+			// 判脏清单只有 docs/guide.md（判脏 1 即它）：引擎接线文件不在其中
+			if !strings.Contains(out, "⚠️ 判脏 1 文件") || !strings.Contains(out, "\n  docs/guide.md\n") {
+				t.Fatalf("判脏清单应恰为双边都改过的 docs/guide.md:\n%s", out)
 			}
 			if !strings.Contains(out, "本地改动保留 1（相对上次升级的基线，") || !strings.Contains(out, "internal/server/queuer/engines.go") {
 				t.Fatalf("报告应单列本地改动保留及其文件:\n%s", out)
@@ -288,7 +290,7 @@ func TestE2EUpgradeLocalOnlyChangeNotDirty(t *testing.T) {
 			}
 			// --merge 干净合并的文件在报告里列出（「合并 1，其中冲突 0」后
 			// 跟空清单看不出 N 是哪些文件）
-			if c.opts.Merge && !c.opts.DryRun && !strings.Contains(out, "  README.md（干净合并）") {
+			if c.opts.Merge && !c.opts.DryRun && !strings.Contains(out, "  docs/guide.md（干净合并）") {
 				t.Fatalf("--merge 干净合并的文件应列出，实际:\n%s", out)
 			}
 			// 落盘的报告同样列明（预演之外都留痕）
@@ -971,5 +973,251 @@ func TestUpgradeWriteOriginFailureStillReports(t *testing.T) {
 	}
 	if got := readTree(t, repo)["docs/guide.md"]; got != fiveLineDoc("local") {
 		t.Fatalf("默认跳过的判脏文件应保持本地版, 实得 %q", got)
+	}
+}
+
+// gitignoreBase 追加友好测试共用的 .gitignore 基线内容（v0.1.0，两行）。
+const gitignoreBase = "bin/\n*.log\n"
+
+// buildUpstreamWithGitignore 两代上游：v0.1.0 基线带 .gitignore（gitignoreBase）
+// 与 CLAUDE.md；v0.2.0 把 .gitignore 改成 gen2Gitignore、internal/a.go 改版。
+// gen2 的 .gitignore 形态由调用方给：中段插入一行，与本地尾部追加合净；改
+// 第一行则与本地改同一行冲突（行级三方合并对双边同点追加判冲突，干净合并
+// 取「上游中段插入对本地尾部追加」的形态）。
+func buildUpstreamWithGitignore(t *testing.T, gen2Gitignore string) (up, head1 string) {
+	t.Helper()
+	up = t.TempDir()
+	git(t, up, "init", "-q", "-b", "main")
+	mkTree(t, up, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		".gitignore":    gitignoreBase,
+		"CLAUDE.md":     "# 模板说明\n",
+		"go.mod":        "module server-api\n\ngo 1.27\n",
+		"internal/a.go": "package internal\n",
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen1")
+	git(t, up, "tag", "v0.1.0")
+	head1 = gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{
+		".gitignore":    gen2Gitignore,
+		"internal/a.go": "package internal // v2\n",
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
+	git(t, up, "tag", "v0.2.0")
+	return up, head1
+}
+
+// localCLAUDEmd 项目权威测试共用的使用者版 CLAUDE.md（上游未改它）。
+const localCLAUDEmd = "# 项目说明（本地版）\n"
+
+// TestAutoMergeGitignoreClean 追加友好文件（.gitignore）双边修改的自动三方
+// 合并：本地在尾部追加、上游在中段插入 → 合净落盘（ActMerged），文件同时
+// 含两边内容；备份先于合并——备份树里的 .gitignore 是合并前的本地内容；
+// 报告列出自动合并段、合净的不再计判脏；项目权威的 CLAUDE.md 本地改动不进
+// 「本地改动保留」（applyOwnership 已接线）、文件保持本地版。
+func TestAutoMergeGitignoreClean(t *testing.T) {
+	up, head1 := buildUpstreamWithGitignore(t, "bin/\ndist/\n*.log\n")
+	localGitignore := gitignoreBase + "local-appended\n"
+	mergedGitignore := "bin/\ndist/\n*.log\nlocal-appended\n"
+
+	// 成功链：合净落盘，两边内容都在
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		".gitignore":    localGitignore,
+		"CLAUDE.md":     localCLAUDEmd,
+		"internal/a.go": "package internal\n",
+	})
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: &report}); err != nil {
+		t.Fatal(err)
+	}
+	out := report.String()
+	tree := readTree(t, repo)
+	if got := tree[".gitignore"]; got != mergedGitignore {
+		t.Fatalf("合净结果应同时含上游插入与本地追加, 实得:\n%s", got)
+	}
+	if !strings.Contains(out, "追加友好文件（.gitignore）自动三方合并：") || !strings.Contains(out, "\n  .gitignore（自动合并干净）\n") {
+		t.Fatalf("报告应列出自动合并干净的追加友好文件:\n%s", out)
+	}
+	if !strings.Contains(out, "/ 判脏 0 /") {
+		t.Fatalf("合净的追加友好文件不应再计判脏:\n%s", out)
+	}
+	// 所有权接线：CLAUDE.md 是项目权威——本地改动保留单列里没有它，
+	// 文件保持本地版
+	if strings.Contains(out, "本地改动保留") || strings.Contains(out, "\n  CLAUDE.md\n") {
+		t.Fatalf("项目权威的 CLAUDE.md 不应进「本地改动保留」:\n%s", out)
+	}
+	if got := tree["CLAUDE.md"]; got != localCLAUDEmd {
+		t.Fatalf("项目权威文件应保持本地版, 实得 %q", got)
+	}
+	if got := tree["internal/a.go"]; got != "package internal // v2\n" {
+		t.Fatalf("平台文件应照常接收, 实得 %q", got)
+	}
+
+	// 失败链：编译自检失败恢复后，备份树里的 .gitignore 是合并前的本地
+	// 内容（备份先于自动合并），本地文件也回到合并前
+	repo = buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		".gitignore":    localGitignore,
+		"CLAUDE.md":     localCLAUDEmd,
+		"internal/a.go": "package internal\n",
+	})
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: io.Discard, Verify: func() error {
+		return fmt.Errorf("编译失败（模拟）")
+	}}); err == nil {
+		t.Fatal("编译自检失败应报错")
+	}
+	backup := readTree(t, filepath.Join(repo, backupDirName))
+	if got := backup[backupTreeDir+"/.gitignore"]; got != localGitignore {
+		t.Fatalf("备份里的 .gitignore 应是合并前本地内容, 实得:\n%s", got)
+	}
+	if got := readTree(t, repo)[".gitignore"]; got != localGitignore {
+		t.Fatalf("恢复后 .gitignore 应回到合并前本地内容, 实得:\n%s", got)
+	}
+}
+
+// TestAutoMergeGitignoreConflict 追加友好文件双边改到同一行：自动合并不了，
+// 保持 ActDirty 交判脏出路——默认执行模式翻为保留（本地文件逐字节原样），
+// 报告列出冲突段、文件仍在判脏清单里；--force 下判脏的 .gitignore 照旧
+// 覆盖为上游版，而项目权威的 CLAUDE.md 仍保留本地（所有权裁决先于出路，
+// 覆盖翻不到它）。
+func TestAutoMergeGitignoreConflict(t *testing.T) {
+	up, head1 := buildUpstreamWithGitignore(t, "bin-upstream/\n*.log\n")
+	localGitignore := "bin-local/\n*.log\n"
+
+	// 默认执行模式：冲突未合净 → 保留本地
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		".gitignore":    localGitignore,
+		"CLAUDE.md":     localCLAUDEmd,
+		"internal/a.go": "package internal\n",
+	})
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: &report}); err != nil {
+		t.Fatal(err)
+	}
+	out := report.String()
+	if got := readTree(t, repo)[".gitignore"]; got != localGitignore {
+		t.Fatalf("冲突未合净应保留本地版, 实得:\n%s", got)
+	}
+	if !strings.Contains(out, "\n  .gitignore（双边改到同一处，按判脏出路处理）\n") {
+		t.Fatalf("报告应列出冲突的追加友好文件:\n%s", out)
+	}
+	// 仍按判脏计（冲突的留在判脏清单里，出路照旧给全）
+	if !strings.Contains(out, "/ 判脏 1 /") || !strings.Contains(out, "\n  .gitignore\n") {
+		t.Fatalf("冲突的追加友好文件应留在判脏清单:\n%s", out)
+	}
+
+	// --force：判脏的 .gitignore 照旧覆盖为上游版；项目权威的 CLAUDE.md
+	// 仍保留本地版
+	repo = buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		".gitignore":    localGitignore,
+		"CLAUDE.md":     localCLAUDEmd,
+		"internal/a.go": "package internal\n",
+	})
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Force: true, Out: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	tree := readTree(t, repo)
+	if got := tree[".gitignore"]; got != "bin-upstream/\n*.log\n" {
+		t.Fatalf("--force 判脏的追加友好文件应覆盖为上游版, 实得:\n%s", got)
+	}
+	if got := tree["CLAUDE.md"]; got != localCLAUDEmd {
+		t.Fatalf("--force 不应覆盖项目权威文件, 实得 %q", got)
+	}
+
+	// --merge：冲突标记留文件里交人工处理。自动合并先行试过一次（冲突标记
+	// 已从备份树拷回本地版），mergeDecisions 在干净本地版上重做合并——标记
+	// 只有一层，不是叠在旧标记上的两层
+	repo = buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		".gitignore":    localGitignore,
+		"CLAUDE.md":     localCLAUDEmd,
+		"internal/a.go": "package internal\n",
+	})
+	report.Reset()
+	err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Merge: true, Out: &report})
+	if !errors.Is(err, ErrMergeConflicts) {
+		t.Fatalf("追加友好文件合并冲突应以冲突结束, 实得 %v", err)
+	}
+	if got := readTree(t, repo)[".gitignore"]; !strings.Contains(got, "<<<<<<<") || strings.Count(got, "<<<<<<<") != 1 {
+		t.Fatalf("--merge 冲突标记应恰有一层, 实得:\n%s", got)
+	}
+	out = report.String()
+	if !strings.Contains(out, "\n  .gitignore（冲突标记已留在文件里，解决后再提交）\n") {
+		t.Fatalf("--merge 的冲突清单应列出该文件:\n%s", out)
+	}
+}
+
+// TestAutoMergeNoBaseKeepsLocal 首跑对拍的追加友好文件：本地与上游都有
+// .gitignore 且内容不同（Q6 差异接收）→ 不整文件覆盖本地，保留本地版并
+// 在报告提示无基线可比、手工对照上游同名文件；其余共有差异照常接收对齐。
+func TestAutoMergeNoBaseKeepsLocal(t *testing.T) {
+	up, _ := buildUpstreamWithGitignore(t, "bin/\ndist/\n*.log\n")
+	localGitignore := gitignoreBase + "local-appended\n"
+	repo := buildUser(t, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		".gitignore":    localGitignore,
+		"internal/a.go": "package internal\n",
+	})
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Yes: true, Out: &report}); err != nil {
+		t.Fatal(err)
+	}
+	out := report.String()
+	if got := readTree(t, repo)[".gitignore"]; got != localGitignore {
+		t.Fatalf("首跑对拍不应整文件覆盖本地 .gitignore, 实得:\n%s", got)
+	}
+	if !strings.Contains(out, "\n  .gitignore（上游有变化，无基线可比，保留本地版——请手工对照上游同名文件）\n") {
+		t.Fatalf("报告应提示无基线可比、保留本地版:\n%s", out)
+	}
+	if !strings.Contains(out, "接收 1 / 删除 0 / 判脏 0 / 跳过 1 / 保留 1") {
+		t.Fatalf("保留本地的 .gitignore 不计接收、计入保留（跳过 1 是项目权威的 CLAUDE.md，本地没有不复活）:\n%s", out)
+	}
+	if got := readTree(t, repo)["internal/a.go"]; got != "package internal // v2\n" {
+		t.Fatalf("首跑对拍的其它差异应照常接收, 实得 %q", got)
+	}
+}
+
+// TestAutoMergeDryRunWritesNothing 预演形态的追加友好自动合并：merge-file
+// -p 试算、零写盘——.gitignore 逐字节原样、git status 干净；报告段照常
+// 列出试算结果，判脏数与执行形态同口径（合净的不计判脏）。
+func TestAutoMergeDryRunWritesNothing(t *testing.T) {
+	up, head1 := buildUpstreamWithGitignore(t, "bin/\ndist/\n*.log\n")
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		".gitignore":    gitignoreBase + "local-appended\n",
+		"CLAUDE.md":     localCLAUDEmd,
+		"internal/a.go": "package internal\n",
+	})
+	before := worktreeFiles(t, repo)
+
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", DryRun: true, Out: &report}); err != nil {
+		t.Fatal(err)
+	}
+	out := report.String()
+	after := worktreeFiles(t, repo)
+	for p, want := range before {
+		if got := after[p]; got != want {
+			t.Fatalf("预演不得改写文件 %s:\nwant:\n%sgot:\n%s", p, want, got)
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			t.Fatalf("预演不应新增文件, 多出 %s", p)
+		}
+	}
+	if status, err := runGit(repo, "status", "--porcelain"); err != nil || strings.TrimSpace(status) != "" {
+		t.Fatalf("预演后 git status 应干净: out=%q err=%v", status, err)
+	}
+	if !strings.Contains(out, "追加友好文件（.gitignore）自动三方合并：") || !strings.Contains(out, "\n  .gitignore（自动合并干净）\n") {
+		t.Fatalf("预演报告应列出试算出的自动合并:\n%s", out)
+	}
+	if !strings.Contains(out, "/ 判脏 0 /") {
+		t.Fatalf("预演的判脏数应与执行形态同口径:\n%s", out)
 	}
 }

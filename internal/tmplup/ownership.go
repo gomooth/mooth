@@ -93,6 +93,65 @@ func applyOwnership(cls *Classification, base, ours, target map[string]string) {
 	cls.KeptLocal = dropOwned(cls.KeptLocal)
 }
 
+// autoMergeAppendFriendly 追加友好文件（.gitignore）的自动三方合并，执行
+// 形态排在备份之后、--merge 的判脏合并之前——备份留的是合并前的本地内容。
+// 逐个处理所有权为追加友好的争议决策：
+//   - ActDirty（双边都改过）：无 base 可比 → 保留本地并记 noBase（上游有
+//     变化但没有基线，合并不了）；有 base → mergeFile 三方合并，合净翻
+//     ActMerged 记 merged，冲突或失败保持 ActDirty 记 conflicted（交判脏
+//     出路处理）。
+//   - 自举（!hasBase）的 ActReceive（Q6 差异接收）：本地已有的追加友好
+//     文件不得被上游版整文件覆盖 → ActKeep 并记 noBase。
+//
+// dryRun 为真用 git merge-file -p 试算、零写盘。决策按路径有序，返回的
+// 三个清单亦有序，供报告段使用。
+func autoMergeAppendFriendly(repoRoot, baseDir, targetDir string, cls *Classification, dryRun bool, hasBase bool) (merged, conflicted, noBase []string) {
+	for i := range cls.Decisions {
+		d := &cls.Decisions[i]
+		if OwnershipOf(d.Path) != OwnAppend {
+			continue
+		}
+		switch {
+		case d.Action == ActDirty:
+			if !hasBase {
+				d.Action = ActKeep
+				noBase = append(noBase, d.Path)
+				continue
+			}
+			if c, err := mergeFile(repoRoot, baseDir, targetDir, d.Path, dryRun); err != nil || c > 0 {
+				conflicted = append(conflicted, d.Path) // 保持 ActDirty，交判脏出路
+				continue
+			}
+			d.Action = ActMerged
+			merged = append(merged, d.Path)
+		case !hasBase && d.Action == ActReceive && d.Q == Q6:
+			d.Action = ActKeep
+			noBase = append(noBase, d.Path)
+		}
+	}
+	return merged, conflicted, noBase
+}
+
+// dropAppendResolved 自动合并后修正判脏清单：合净（ActMerged）与无基线保留
+// 本地（ActKeep·noBase）的不再是判脏；冲突未合净的留在其中（判脏数与出路
+// 同其它判脏文件）。
+func dropAppendResolved(dirty, merged, noBase []string) []string {
+	resolved := map[string]bool{}
+	for _, p := range merged {
+		resolved[p] = true
+	}
+	for _, p := range noBase {
+		resolved[p] = true
+	}
+	out := make([]string, 0, len(dirty))
+	for _, f := range dirty {
+		if !resolved[f] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // appendIfAbsent 追加缺失项（去重）。
 func appendIfAbsent(list []string, p string) []string {
 	for _, v := range list {

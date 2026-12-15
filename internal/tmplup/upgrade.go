@@ -361,6 +361,10 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 
 	cls := Classify(base, ours, target, ClassifyOptions{Bootstrap: bootstrap})
 
+	// 所有权改写：项目权威路径只认使用者现状（保留本地/跳过不复活），先于
+	// 一切闸与出路——显式接收、判脏收集、判脏出路都在改写后的决策上运作
+	applyOwnership(&cls, base, ours, target)
+
 	// 显式接收：自举跳过的新模板模块 / 标准流程使用者已删的模块，经
 	// --receive-module 翻转为接收（死锁出路——自举跳过的模块二次升级
 	// 恒入不复活分支，不显式动作永远收不到）
@@ -416,7 +420,9 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 		}
 	} else if len(dirtyFiles) > 0 && !opts.Merge && !opts.DryRun {
 		for i, d := range cls.Decisions {
-			if d.Action == ActDirty {
+			// 追加友好文件（.gitignore）不在此翻转：留在 ActDirty 走备份后的
+			// 自动三方合并（autoMergeAppendFriendly）；--force 仍照旧覆盖
+			if d.Action == ActDirty && OwnershipOf(d.Path) != OwnAppend {
 				cls.Decisions[i].Action = ActKeep
 			}
 		}
@@ -424,7 +430,12 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 	}
 
 	if opts.DryRun {
-		rc := reportContext{bootstrap: bootstrap, dryRun: true, dirty: dirtyFiles}
+		// 追加友好文件（.gitignore）自动三方合并的预演：merge-file -p 试算、
+		// 零写盘，判脏数与执行形态同口径（合净的不计判脏）
+		appendMerged, appendConflict, appendNoBase := autoMergeAppendFriendly(repoRoot, baseDir, tgt.dir, &cls, true, !bootstrap)
+		dirtyFiles = dropAppendResolved(dirtyFiles, appendMerged, appendNoBase)
+		rc := reportContext{bootstrap: bootstrap, dryRun: true, dirty: dirtyFiles,
+			appendMerged: appendMerged, appendConflict: appendConflict, appendNoBase: appendNoBase}
 		if opts.Merge {
 			// 预演试算合并冲突：git merge-file -p 把合并结果打到 stdout
 			// 不落盘，冲突清单与执行形态同一来源（预演零写盘不破）
@@ -458,11 +469,36 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 		return err
 	}
 
+	// 追加友好文件（.gitignore）的自动三方合并：排在备份之后（备份留的是
+	// 合并前内容）、--merge 的判脏合并之前。合净的翻 ActMerged（Apply 不再
+	// 覆盖、不再计判脏）；冲突未合净的保持 ActDirty 交原有判脏出路——默认
+	// 模式保留本地版（同其它判脏文件），--merge 由 mergeDecisions 留冲突
+	// 标记，--force 已在前面翻成接收覆盖。
+	appendMerged, appendConflict, appendNoBase := autoMergeAppendFriendly(repoRoot, baseDir, tgt.dir, &cls, false, !bootstrap)
+	// 冲突未合净的：mergeFile 执行形态已把冲突标记写进本地文件，从备份树
+	// 拷回合并前的本地内容——默认模式下「保留本地」保的是真本地版；--merge
+	// 的留标记由 mergeDecisions 在干净本地版上重做
+	for _, p := range appendConflict {
+		src := filepath.Join(backupDir, backupTreeDir, filepath.FromSlash(p))
+		if err := copyFile(src, filepath.Join(repoRoot, filepath.FromSlash(p))); err != nil {
+			return fmt.Errorf("追加友好文件 %s 合并冲突，拷回本地版失败: %w（备份在 %s）", p, err, backupDir)
+		}
+	}
+	if !opts.Merge {
+		for i := range cls.Decisions {
+			if d := &cls.Decisions[i]; d.Action == ActDirty && OwnershipOf(d.Path) == OwnAppend {
+				d.Action = ActKeep // 冲突未合净：与其它判脏文件同出路（保留本地版）
+			}
+		}
+	}
+	dirtyFiles = dropAppendResolved(dirtyFiles, appendMerged, appendNoBase)
+
 	// --merge：判脏文件 git 三方合并就地写盘（用户行与上游行并存，冲突
 	// 留标记）；决策翻为 ActMerged——Apply 不再覆盖合并结果。
 	// 无 base 的撞名文件（本地与上游都新增、没有共同祖先基线）合并不了，
 	// 降级为跳过+报告（不中断整批）。
-	rc := reportContext{bootstrap: bootstrap, dirty: dirtyFiles}
+	rc := reportContext{bootstrap: bootstrap, dirty: dirtyFiles,
+		appendMerged: appendMerged, appendConflict: appendConflict, appendNoBase: appendNoBase}
 	if opts.Merge {
 		rc.merging = true
 		rc.conflicts, rc.degrades = mergeDecisions(repoRoot, baseDir, tgt.dir, &cls, false)
@@ -798,12 +834,15 @@ func runCmd(dir string, name string, args ...string) (string, error) {
 // reportContext 一次升级的报告输入里不在 Classification 与 ApplyResult 中的
 // 部分。终端报告与落盘报告取同一份——判脏数、冲突清单不会两处对不上。
 type reportContext struct {
-	bootstrap bool
-	dryRun    bool
-	dirty     []string        // 判脏闸下的文件（本地与上游都改过）
-	merging   bool            // 本次升级带 --merge
-	conflicts []mergeConflict // 没能自动合并干净的文件（留冲突标记的，或未合并的非文本文件）
-	degrades  []string        // 合并降级的文件与原因（无基线可比、合并失败——保留本地版）
+	bootstrap      bool
+	dryRun         bool
+	dirty          []string        // 判脏闸下的文件（本地与上游都改过）
+	merging        bool            // 本次升级带 --merge
+	conflicts      []mergeConflict // 没能自动合并干净的文件（留冲突标记的，或未合并的非文本文件）
+	degrades       []string        // 合并降级的文件与原因（无基线可比、合并失败——保留本地版）
+	appendMerged   []string        // 追加友好文件自动三方合并合净的（见 autoMergeAppendFriendly）
+	appendConflict []string        // 追加友好文件双边改到同一处、交判脏出路处理的
+	appendNoBase   []string        // 追加友好文件无基线可比、保留本地版的
 }
 
 // hasConflictMarkers 是否有文件留着冲突标记（这样的树编译必败）。
@@ -850,6 +889,20 @@ func writeReport(w io.Writer, cls Classification, res ApplyResult, rc reportCont
 		fmt.Fprintf(w, "本地改动保留 %d（相对上次升级的基线，上游未改这些文件，本地版本原样保留）：\n", n)
 		for _, p := range cls.KeptLocal {
 			fmt.Fprintf(w, "  %s\n", p)
+		}
+	}
+	// 追加友好文件（.gitignore）自动三方合并的结果段：合净的、冲突交判脏
+	// 出路的、无基线保留本地的三类各自列明；三类皆空不打印本段
+	if len(rc.appendMerged)+len(rc.appendConflict)+len(rc.appendNoBase) > 0 {
+		fmt.Fprintf(w, "追加友好文件（.gitignore）自动三方合并：\n")
+		for _, p := range rc.appendMerged {
+			fmt.Fprintf(w, "  %s（自动合并干净）\n", p)
+		}
+		for _, p := range rc.appendConflict {
+			fmt.Fprintf(w, "  %s（双边改到同一处，按判脏出路处理）\n", p)
+		}
+		for _, p := range rc.appendNoBase {
+			fmt.Fprintf(w, "  %s（上游有变化，无基线可比，保留本地版——请手工对照上游同名文件）\n", p)
 		}
 	}
 	// 合并结果：合并总数（已合并落盘的 + 未合并的非文本文件 + 降级保留本地

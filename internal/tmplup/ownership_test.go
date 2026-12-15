@@ -1,6 +1,9 @@
 package tmplup
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // assertStringSlice 断言字符串切片逐项相等（含顺序）。
 func assertStringSlice(t *testing.T, got, want []string, label string) {
@@ -131,6 +134,158 @@ func TestApplyOwnershipMatrix(t *testing.T) {
 		}
 		if d := decisionOf(t, cls, ".gitignore"); d.Action != ActReceive {
 			t.Fatalf(".gitignore action = %v, want 接收（追加友好不改写）", d.Action)
+		}
+	})
+}
+
+// goModFixture 矩阵测试三方树共用的 go.mod 内容（压掉噪声决策）。
+const goModFixture = "module server-api\n\ngo 1.27\n"
+
+// TestAutoMergeAppendFriendlyMatrix autoMergeAppendFriendly 的决策改写矩阵
+// （直接驱动，补端到端够不到的分支）：ActDirty 有 base 合净翻 ActMerged、
+// 冲突（含冲突数>0）保持 ActDirty；ActDirty 无 base 保留本地记 noBase；
+// 自举 Q6 差异接收不整文件覆盖本地（ActKeep+noBase）；自举 Q8 上游新增
+// 照常接收；非追加友好路径不触碰。
+func TestAutoMergeAppendFriendlyMatrix(t *testing.T) {
+	t.Run("有base合净", func(t *testing.T) {
+		repo := buildUser(t, map[string]string{".gitignore": "bin/\n*.log\nlocal\n"})
+		baseDir, targetDir := t.TempDir(), t.TempDir()
+		mkTree(t, baseDir, map[string]string{".gitignore": "bin/\n*.log\n", "go.mod": goModFixture})
+		mkTree(t, targetDir, map[string]string{".gitignore": "bin/\ndist/\n*.log\n", "go.mod": goModFixture})
+		cls := Classify(
+			map[string]string{".gitignore": "bin/\n*.log\n", "go.mod": goModFixture},
+			map[string]string{".gitignore": "bin/\n*.log\nlocal\n", "go.mod": goModFixture},
+			map[string]string{".gitignore": "bin/\ndist/\n*.log\n", "go.mod": goModFixture},
+			ClassifyOptions{},
+		)
+		merged, conflicted, noBase := autoMergeAppendFriendly(repo, baseDir, targetDir, &cls, false, true)
+		if d := decisionOf(t, cls, ".gitignore"); d.Action != ActMerged {
+			t.Fatalf(".gitignore action = %v, want 合并", d.Action)
+		}
+		assertStringSlice(t, merged, []string{".gitignore"}, "merged")
+		if len(conflicted)+len(noBase) > 0 {
+			t.Fatalf("合净不应有冲突或无基线记录: %v %v", conflicted, noBase)
+		}
+		if got := readTree(t, repo)[".gitignore"]; got != "bin/\ndist/\n*.log\nlocal\n" {
+			t.Fatalf("合并结果应两边都在, 实得:\n%s", got)
+		}
+	})
+
+	t.Run("有base冲突", func(t *testing.T) {
+		repo := buildUser(t, map[string]string{".gitignore": "bin-local/\n*.log\n"})
+		baseDir, targetDir := t.TempDir(), t.TempDir()
+		mkTree(t, baseDir, map[string]string{".gitignore": "bin/\n*.log\n", "go.mod": goModFixture})
+		mkTree(t, targetDir, map[string]string{".gitignore": "bin-upstream/\n*.log\n", "go.mod": goModFixture})
+		cls := Classify(
+			map[string]string{".gitignore": "bin/\n*.log\n", "go.mod": goModFixture},
+			map[string]string{".gitignore": "bin-local/\n*.log\n", "go.mod": goModFixture},
+			map[string]string{".gitignore": "bin-upstream/\n*.log\n", "go.mod": goModFixture},
+			ClassifyOptions{},
+		)
+		merged, conflicted, noBase := autoMergeAppendFriendly(repo, baseDir, targetDir, &cls, false, true)
+		if d := decisionOf(t, cls, ".gitignore"); d.Action != ActDirty {
+			t.Fatalf("冲突应保持判脏, 实得 %v", d.Action)
+		}
+		assertStringSlice(t, conflicted, []string{".gitignore"}, "conflicted")
+		if len(merged)+len(noBase) > 0 {
+			t.Fatalf("冲突不应有合净或无基线记录: %v %v", merged, noBase)
+		}
+		// mergeFile 执行形态把冲突标记就地写进本地文件（mergeFile 既有契约）；
+		// 拷回合并前本地版是编排层职责，端到端由 TestAutoMergeGitignoreConflict 实证
+		if got := readTree(t, repo)[".gitignore"]; !strings.Contains(got, "<<<<<<<") {
+			t.Fatalf("执行形态冲突应留标记在文件里, 实得:\n%s", got)
+		}
+	})
+
+	t.Run("无base判脏保留本地", func(t *testing.T) {
+		repo := buildUser(t, map[string]string{".gitignore": "local\n"})
+		cls := Classify(nil,
+			map[string]string{".gitignore": "local\n", "go.mod": goModFixture},
+			map[string]string{".gitignore": "up\n", "go.mod": goModFixture},
+			ClassifyOptions{Bootstrap: true},
+		)
+		// 防御分支：自举对拍产不出 ActDirty（Q6 是差异接收），手工构造
+		// base 缺位的判脏形态验证兜底
+		for i := range cls.Decisions {
+			if cls.Decisions[i].Path == ".gitignore" {
+				cls.Decisions[i].Action = ActDirty
+			}
+		}
+		merged, conflicted, noBase := autoMergeAppendFriendly(repo, "", t.TempDir(), &cls, false, false)
+		if d := decisionOf(t, cls, ".gitignore"); d.Action != ActKeep {
+			t.Fatalf("无 base 应保留本地, 实得 %v", d.Action)
+		}
+		assertStringSlice(t, noBase, []string{".gitignore"}, "noBase")
+		if len(merged)+len(conflicted) > 0 {
+			t.Fatalf("无 base 不应合并: %v %v", merged, conflicted)
+		}
+		if got := readTree(t, repo)[".gitignore"]; got != "local\n" {
+			t.Fatalf("文件应原样, 实得 %q", got)
+		}
+	})
+
+	t.Run("自举Q6不覆盖本地", func(t *testing.T) {
+		repo := buildUser(t, map[string]string{".gitignore": "local\n"})
+		cls := Classify(nil,
+			map[string]string{".gitignore": "local\n", "go.mod": goModFixture},
+			map[string]string{".gitignore": "up\n", "go.mod": goModFixture},
+			ClassifyOptions{Bootstrap: true},
+		)
+		if d := decisionOf(t, cls, ".gitignore"); d.Action != ActReceive || d.Q != Q6 {
+			t.Fatalf("夹具应产出 Q6 差异接收, 实得 %v %s", d.Action, d.Q)
+		}
+		merged, conflicted, noBase := autoMergeAppendFriendly(repo, "", t.TempDir(), &cls, false, false)
+		if d := decisionOf(t, cls, ".gitignore"); d.Action != ActKeep {
+			t.Fatalf("自举差异接收应保留本地, 实得 %v", d.Action)
+		}
+		assertStringSlice(t, noBase, []string{".gitignore"}, "noBase")
+		if len(merged)+len(conflicted) > 0 {
+			t.Fatalf("不应有合并: %v %v", merged, conflicted)
+		}
+		if got := readTree(t, repo)[".gitignore"]; got != "local\n" {
+			t.Fatalf("文件应原样, 实得 %q", got)
+		}
+	})
+
+	t.Run("自举Q8照常接收", func(t *testing.T) {
+		repo := buildUser(t, nil)
+		cls := Classify(nil,
+			map[string]string{"go.mod": goModFixture},
+			map[string]string{".gitignore": "up\n", "go.mod": goModFixture},
+			ClassifyOptions{Bootstrap: true},
+		)
+		if d := decisionOf(t, cls, ".gitignore"); d.Action != ActReceive || d.Q != Q8 {
+			t.Fatalf("夹具应产出 Q8 接收, 实得 %v %s", d.Action, d.Q)
+		}
+		merged, conflicted, noBase := autoMergeAppendFriendly(repo, "", t.TempDir(), &cls, false, false)
+		if d := decisionOf(t, cls, ".gitignore"); d.Action != ActReceive {
+			t.Fatalf("本地没有的上游新增应照常接收, 实得 %v", d.Action)
+		}
+		if len(merged)+len(conflicted)+len(noBase) > 0 {
+			t.Fatalf("Q8 不进任何清单: %v %v %v", merged, conflicted, noBase)
+		}
+	})
+
+	t.Run("非追加友好不触碰", func(t *testing.T) {
+		repo := buildUser(t, map[string]string{"Makefile": "local\n"})
+		baseDir, targetDir := t.TempDir(), t.TempDir()
+		mkTree(t, baseDir, map[string]string{"Makefile": "base\n", ".gitignore": "b\n", "go.mod": goModFixture})
+		mkTree(t, targetDir, map[string]string{"Makefile": "up\n", ".gitignore": "b2\n", "go.mod": goModFixture})
+		cls := Classify(
+			map[string]string{"Makefile": "base\n", ".gitignore": "b\n", "go.mod": goModFixture},
+			map[string]string{"Makefile": "local\n", ".gitignore": "b\n", "go.mod": goModFixture},
+			map[string]string{"Makefile": "up\n", ".gitignore": "b2\n", "go.mod": goModFixture},
+			ClassifyOptions{},
+		)
+		merged, conflicted, noBase := autoMergeAppendFriendly(repo, baseDir, targetDir, &cls, false, true)
+		if d := decisionOf(t, cls, "Makefile"); d.Action != ActDirty {
+			t.Fatalf("平台权威判脏不应被触碰, 实得 %v", d.Action)
+		}
+		if d := decisionOf(t, cls, ".gitignore"); d.Action != ActReceive {
+			t.Fatalf("本地未改的追加友好文件应照常接收, 实得 %v", d.Action)
+		}
+		if len(merged)+len(conflicted)+len(noBase) > 0 {
+			t.Fatalf("平台权威与接收动作不进任何清单: %v %v %v", merged, conflicted, noBase)
 		}
 	})
 }
