@@ -68,7 +68,8 @@ func writeMark(t *testing.T, dir, content string, newPath bool) {
 
 // TestReadLayoutMarkMatrix 双读矩阵：仅新/仅旧都读出 V6（旧落点兜底）；双存
 // 取新（两份内容不同以证明读的是哪份）；均无 ("", false, nil)（缺失语义
-// 不变）；新路径多行 → error（损坏判据照旧）。
+// 不变）；新路径多行 → error（损坏判据照旧）；仅旧落点损坏（空文件/两行）
+// 同样 error 且文案点名旧落点——兜底不吞损坏。
 func TestReadLayoutMarkMatrix(t *testing.T) {
 	t.Run("仅新", func(t *testing.T) {
 		dir := t.TempDir()
@@ -107,6 +108,24 @@ func TestReadLayoutMarkMatrix(t *testing.T) {
 		_, found, err := ReadLayoutMark(dir)
 		if !found || err == nil || !strings.Contains(err.Error(), moothpaths.LayoutFile) {
 			t.Fatalf("新路径多行应报损坏并点名 %s, 实得 found=%v err=%v", moothpaths.LayoutFile, found, err)
+		}
+	})
+	// 仅旧落点命中时损坏同样要报，且文案点名旧落点（读侧兜底不吞损坏：
+	// 缺失与损坏语义分开）
+	t.Run("仅旧空文件损坏", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMark(t, dir, "", false)
+		_, found, err := ReadLayoutMark(dir)
+		if !found || err == nil || !strings.Contains(err.Error(), moothpaths.LegacyLayoutFile) {
+			t.Fatalf("仅旧落点空文件应报损坏并点名 %s, 实得 found=%v err=%v", moothpaths.LegacyLayoutFile, found, err)
+		}
+	})
+	t.Run("仅旧两行损坏", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMark(t, dir, "TEMPLATE_LAYOUT_V6\nTEMPLATE_LAYOUT_V7\n", false)
+		_, found, err := ReadLayoutMark(dir)
+		if !found || err == nil || !strings.Contains(err.Error(), moothpaths.LegacyLayoutFile) {
+			t.Fatalf("仅旧落点两行应报损坏并点名 %s, 实得 found=%v err=%v", moothpaths.LegacyLayoutFile, found, err)
 		}
 	})
 }

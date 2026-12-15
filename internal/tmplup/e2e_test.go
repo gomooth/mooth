@@ -789,6 +789,146 @@ func TestUpgradeMergeDegradeCountedInReport(t *testing.T) {
 	}
 }
 
+// TestUpgradeMigratesLegacyMarkersAtTail 旧布局仓的成功收尾迁移：旧布局
+// 用户仓（根 .mooth-origin/.mooth-layout/.mooth-engines.toml）升到已迁新
+// 布局的上游——预演零写盘，三个根旧文件原样；真升级后 .mooth/origin 立新
+// 基线（TEMPLATE_REF <sha> <tag>）、三个根旧文件消失、.mooth/engines.toml
+// 与旧文件字节相同、.mooth/layout 在场。
+func TestUpgradeMigratesLegacyMarkersAtTail(t *testing.T) {
+	// 上游两代：v0.1.0 旧布局（buildUpstream 夹具，根 .mooth-layout），
+	// v0.2.0 迁新布局（.mooth/layout + .mooth/.gitignore，根标记删除）
+	up := buildUpstream(t, 1)
+	head1 := gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{
+		".mooth/layout":     "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore": dotMoothGitignore,
+	})
+	os.Remove(filepath.Join(up, ".mooth-layout"))
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "new layout")
+	git(t, up, "tag", "v0.2.0")
+	head2 := gitHeadOf(t, up)
+
+	legacyEngines := "[kafka]\nmodules = [\"billing\"]\n"
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout":       "TEMPLATE_LAYOUT_V6",
+		".mooth-engines.toml": legacyEngines,
+		"internal/a.go":       "package internal\n",
+	})
+	legacyRootFiles := []string{moothpaths.LegacyOriginFile, moothpaths.LegacyLayoutFile, moothpaths.LegacyEnginesFile}
+
+	// 预演：零写盘，三个根旧文件原样
+	var preview strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", DryRun: true, Out: &preview}); err != nil {
+		t.Fatalf("预演不应报错: %v", err)
+	}
+	for _, rel := range legacyRootFiles {
+		if _, err := os.Stat(filepath.Join(repo, rel)); err != nil {
+			t.Fatalf("预演后旧落点 %s 应原样保留: %v", rel, err)
+		}
+	}
+
+	// 真升级
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: &report}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(repo, moothpaths.OriginFile))
+	if err != nil {
+		t.Fatalf("新落点装自记录应存在: %v", err)
+	}
+	if got := string(data); got != fmt.Sprintf("TEMPLATE_REF %s v0.2.0", head2) {
+		t.Fatalf(".mooth/origin 应立 v0.2.0 新基线, 实得 %q", got)
+	}
+	for _, rel := range legacyRootFiles {
+		if _, err := os.Stat(filepath.Join(repo, rel)); !os.IsNotExist(err) {
+			t.Fatalf("升级后旧落点 %s 应消失: %v", rel, err)
+		}
+	}
+	got, err := os.ReadFile(filepath.Join(repo, moothpaths.EnginesFile))
+	if err != nil {
+		t.Fatalf(".mooth/engines.toml 应存在: %v", err)
+	}
+	if string(got) != legacyEngines {
+		t.Fatalf("迁移应逐字搬入, got:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(repo, moothpaths.LayoutFile)); err != nil {
+		t.Fatalf(".mooth/layout 应在场: %v", err)
+	}
+	if out := report.String(); !strings.Contains(out, "已迁移到 .mooth/：engines.toml") {
+		t.Fatalf("成功收尾应提示已迁移项:\n%s", out)
+	}
+}
+
+// TestBootstrapTailRemovesRootLayout 首跑自举的收尾删除：自举没有 base，
+// 根 .mooth-layout 按 Q7 保留在盘上；上游新布局的 .mooth/layout 送达后，
+// 成功收尾把根标记删掉（收到新布局才删——保留语义不被收尾越过）。
+func TestBootstrapTailRemovesRootLayout(t *testing.T) {
+	up := buildUpstreamWithMarket(t, 1) // 新布局上游（.mooth/layout + .mooth/.gitignore）
+	repo := buildUser(t, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		"internal/a.go": "package internal\n",
+	})
+
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Yes: true, Out: &report}); err != nil {
+		t.Fatalf("自举不应报错: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, moothpaths.LegacyLayoutFile)); !os.IsNotExist(err) {
+		t.Fatalf("自举收尾应删除根 .mooth-layout: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, moothpaths.LayoutFile)); err != nil {
+		t.Fatalf(".mooth/layout 应随自举送达: %v", err)
+	}
+	if out := report.String(); !strings.Contains(out, "已迁移到 .mooth/：layout") {
+		t.Fatalf("成功收尾应提示已迁移项:\n%s", out)
+	}
+	if _, found, err := ReadOrigin(repo); err != nil || !found {
+		t.Fatalf("自举应立基线: found=%v err=%v", found, err)
+	}
+}
+
+// TestUpgradeKeepsRootLayoutWhenUpstreamLegacy 目标仍是旧布局时不删根标记：
+// 旧布局用户仓升到同样是旧布局的上游（没有 .mooth/layout 可收）——收尾
+// 须先确认新布局标记在场才删，否则仓库两处均无布局标记，版本对拍退化为
+// 「缺失」警告放行；引擎归属文件照常迁移。
+func TestUpgradeKeepsRootLayoutWhenUpstreamLegacy(t *testing.T) {
+	up := buildUpstream(t, 1)
+	head1 := gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{"internal/a.go": "package internal // v2\n"})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
+	git(t, up, "tag", "v0.2.0")
+
+	legacyEngines := "[kafka]\nmodules = [\"billing\"]\n"
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth-layout":       "TEMPLATE_LAYOUT_V6",
+		".mooth-engines.toml": legacyEngines,
+		"internal/a.go":       "package internal\n",
+	})
+
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: &report}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, moothpaths.LegacyLayoutFile)); err != nil {
+		t.Fatalf("目标仍是旧布局时根 .mooth-layout 应保留: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, moothpaths.LayoutFile)); !os.IsNotExist(err) {
+		t.Fatalf("旧布局上游不应带来 .mooth/layout: %v", err)
+	}
+	out := report.String()
+	if !strings.Contains(out, "已迁移到 .mooth/：engines.toml") {
+		t.Fatalf("引擎归属文件应照常迁移并提示:\n%s", out)
+	}
+	if strings.Contains(out, "、layout") {
+		t.Fatalf("未收到新布局标记不得提示 layout 迁移项:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(repo, moothpaths.LegacyOriginFile)); !os.IsNotExist(err) {
+		t.Fatalf("根 .mooth-origin 应照常随装自记录写者迁走: %v", err)
+	}
+}
+
 // TestUpgradeWriteOriginFailureStillReports 写装自记录失败（记录文件只读）
 // 时报告已先于写记录打印：统计与冲突清单已在终端，失败路径同样提示备份
 // 目录位置；升级写盘照常完成（只差基线记录）。

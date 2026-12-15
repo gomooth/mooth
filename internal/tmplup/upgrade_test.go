@@ -1089,6 +1089,52 @@ func gitRevParse(t *testing.T, dir, rev string) string {
 	return strings.TrimSpace(out)
 }
 
+// TestMigrateLegacyLayoutWordingAndGuard 收尾迁移的措辞与守卫：新旧归属
+// 文件并存时只删旧（以新落点为准，不搬运），措辞是「已归一」而非「已迁移」；
+// layout 项仅在 .mooth/layout 在场时才删根标记并计入「已迁移」。
+func TestMigrateLegacyLayoutWordingAndGuard(t *testing.T) {
+	dir := t.TempDir()
+	legacyEngines := "[kafka]\nmodules = [\"billing\"]\n"
+	freshEngines := "[kafka]\nmodules = [\"other\"]\n"
+	if err := os.MkdirAll(filepath.Join(dir, moothpaths.Dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for rel, content := range map[string]string{
+		moothpaths.LegacyEnginesFile: legacyEngines,
+		moothpaths.EnginesFile:       freshEngines,
+		moothpaths.LayoutFile:        "TEMPLATE_LAYOUT_V6\n",
+		moothpaths.LegacyLayoutFile:  "TEMPLATE_LAYOUT_V6\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var out strings.Builder
+	if err := migrateLegacyLayout(dir, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, moothpaths.EnginesFile)); err != nil || string(got) != freshEngines {
+		t.Fatalf("新旧并存应以新落点为准（不搬运）, 实得 (%q, %v)", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, moothpaths.LegacyEnginesFile)); !os.IsNotExist(err) {
+		t.Fatalf("并存时旧落点应删除: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, moothpaths.LegacyLayoutFile)); !os.IsNotExist(err) {
+		t.Fatalf(".mooth/layout 在场时根标记应删除: %v", err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "已归一到 .mooth/：engines.toml") {
+		t.Fatalf("新旧并存的删旧应措辞为「已归一」:\n%s", text)
+	}
+	if !strings.Contains(text, "已迁移到 .mooth/：layout") {
+		t.Fatalf("删根布局标记应计入「已迁移」:\n%s", text)
+	}
+	if strings.Contains(text, "已迁移到 .mooth/：engines.toml") {
+		t.Fatalf("删旧不是搬运，不得对并存情形声称「已迁移」:\n%s", text)
+	}
+}
+
 // TestRefuseDowngradeUncomparable 两个提交无法比较先后（目标提交不在基线
 // 克隆的历史里）：报错并指路 --allow-downgrade，不静默放行。
 func TestRefuseDowngradeUncomparable(t *testing.T) {

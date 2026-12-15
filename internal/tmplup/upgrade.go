@@ -522,6 +522,10 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 		noteBackupDir(w, backupDir)
 		return fmt.Errorf("升级完成但写基线记录失败: %w（下次升级将走自举对拍）", err)
 	}
+	// 成功收尾顺带迁移旧布局落点（写者收尾删旧——本次升级就是迁移通道）
+	if err := migrateLegacyLayout(repoRoot, w); err != nil {
+		return fmt.Errorf("升级完成但迁移旧布局文件失败: %w（可重跑 upgrade-template 完成迁移）", err)
+	}
 	// 成功清理备份目录（失败路径保留作恢复证据，并提示位置；残留不阻断
 	// 下次升级——工作树闸对该目录豁免）
 	os.RemoveAll(backupDir)
@@ -532,6 +536,48 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 		fmt.Fprintf(w, "✅ 模板升级完成（--allow-downgrade 降级，基线更新到 %s）\n", tgt.ref)
 	} else {
 		fmt.Fprintf(w, "✅ 模板升级完成（基线推进到 %s）\n", tgt.ref)
+	}
+	return nil
+}
+
+// migrateLegacyLayout 升级成功收尾的旧布局迁移（旧布局仓的最后一棒）：
+// 装自记录已由 WriteOrigin 写入新落点并清理旧落点（不在此重复）；这里把
+// 仓根旧落点的引擎归属文件迁入 .mooth/engines.toml（新落点已在则只删旧、
+// 以新为准，措辞作「已归一」——删旧不是搬运），并在新布局标记 .mooth/
+// layout 在场时删掉仓根旧标记 .mooth-layout——自举流程里旧标记按 Q7 保留
+// 到收尾（没有 base 区分不出改动来源），标准流程里它多已随删除传播离场，
+// 此处兜底；目标仍是旧布局时（旧→旧升级、--allow-downgrade 到旧布局 tag、
+// 自举自旧布局源等）不删，仓库不能两处均无布局标记。迁移/归一了哪些项就
+// 提示哪些项（ℹ️ 一行；无迁移项不打印——全新布局仓的成功升级零提示）。
+func migrateLegacyLayout(repoRoot string, w io.Writer) error {
+	var moved, merged []string
+	if _, err := os.Stat(filepath.Join(repoRoot, moothpaths.LegacyEnginesFile)); err == nil {
+		_, freshErr := os.Stat(filepath.Join(repoRoot, moothpaths.EnginesFile))
+		if err := moothpaths.MigrateLegacy(repoRoot, moothpaths.EnginesFile, moothpaths.LegacyEnginesFile); err != nil {
+			return err
+		}
+		if freshErr == nil {
+			merged = append(merged, "engines.toml")
+		} else {
+			moved = append(moved, "engines.toml")
+		}
+	}
+	// 守卫：收到新布局标记才删根旧标记——目标仍是旧布局时根标记刚被写回
+	// 或保留，删掉会让仓库两处均无布局标记，版本对拍退化为「缺失」警告放行
+	if _, err := os.Stat(filepath.Join(repoRoot, moothpaths.LayoutFile)); err == nil {
+		if err := os.Remove(filepath.Join(repoRoot, moothpaths.LegacyLayoutFile)); err == nil {
+			moved = append(moved, "layout")
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if len(moved) > 0 {
+		fmt.Fprintf(w, "ℹ️ 已迁移到 .mooth/：%s\n", strings.Join(moved, "、"))
+	}
+	if len(merged) > 0 {
+		fmt.Fprintf(w, "ℹ️ 已归一到 .mooth/：%s（新旧并存，以新落点为准）\n", strings.Join(merged, "、"))
 	}
 	return nil
 }

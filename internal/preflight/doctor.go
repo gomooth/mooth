@@ -1,6 +1,6 @@
-// doctor 一键体检：七检查编排——mooth 自身 / 模板仓识别 / layout
+// doctor 一键体检：八检查编排——mooth 自身 / 模板仓识别 / layout
 // 对拍（复用甲）/ config 完整性 / 引擎接线一致性 / 编译（复用乙）/ 已装市场
-// 模块更新检查。只读零写入。
+// 模块更新检查 / 旧落点残留。只读零写入。
 // 分级总原则：运行时确定红 = fail；上手未完成 / 运行时可容错 = warn；检查
 // 无对象 = skip（doctor 不越权做配置校验器——启动报错归平台层）。退出码语义
 // （cmd 层落）：有 fail → 1，仅 warn/skip → 0。
@@ -16,6 +16,7 @@ import (
 	"github.com/gomooth/mooth/internal/addmod"
 	"github.com/gomooth/mooth/internal/engineenable"
 	"github.com/gomooth/mooth/internal/modver"
+	"github.com/gomooth/mooth/internal/moothpaths"
 	"github.com/gomooth/mooth/internal/newmod"
 )
 
@@ -79,10 +80,11 @@ type DoctorOptions struct {
 	Inspect func([]addmod.Installed, string) ([]modver.Status, []string)
 }
 
-// RunDoctor 在 repoRoot 跑七检查并返回报告（各检查自吞错转 fail/warn，
+// RunDoctor 在 repoRoot 跑八检查并返回报告（各检查自吞错转 fail/warn，
 // 顶层无 error）。检查顺序：mooth → repo 识别（失败则下游全 skip）→ layout →
 // config → engines（config 缺失时只核对依赖行与驱动钉版，不跳过）→ build →
-// modules（已装市场模块更新检查，永不 fail）。
+// modules（已装市场模块更新检查，永不 fail）→ legacy（旧落点与旧备份目录
+// 残留，永不 fail）。
 func RunDoctor(repoRoot string, opts DoctorOptions) Report {
 	rep := Report{Mooth: MoothInfo{
 		ModuleVersion: ResolveModuleVersion(),
@@ -95,7 +97,7 @@ func RunDoctor(repoRoot string, opts DoctorOptions) Report {
 	_, statErr := os.Stat(enginesPath)
 	if statErr != nil || modulePath(filepath.Join(repoRoot, "go.mod")) != qstModule {
 		rep.add("repo", StatusFail, "非模板仓根（找不到 internal/server/queuer/engines.go 或 go.mod module 名非 "+qstModule+"）——doctor 须在 quick-server-template 根目录执行")
-		for _, n := range []string{"layout", "config", "engines", "build", "modules"} {
+		for _, n := range []string{"layout", "config", "engines", "build", "modules", "legacy"} {
 			rep.add(n, StatusSkip, "依赖模板仓识别")
 		}
 		return rep
@@ -141,7 +143,76 @@ func RunDoctor(repoRoot string, opts DoctorOptions) Report {
 	// ⑥ 已装市场模块更新检查（doctor 在模板仓根执行，modules 目录即 repoRoot/modules）
 	st, detail = modulesCheck(filepath.Join(repoRoot, "modules"), opts)
 	rep.add("modules", st, detail)
+
+	// ⑦ 旧落点残留（只读零写入，永不 fail——迁移归 upgrade-template 的成功
+	// 收尾，doctor 只把状态摆上台面）
+	st, detail = legacyCheck(repoRoot)
+	rep.add("legacy", st, detail)
 	return rep
+}
+
+// legacyPairs 旧落点与 .mooth/ 新落点的成对清单（origin/layout/engines）。
+var legacyPairs = []struct{ legacy, fresh string }{
+	{moothpaths.LegacyOriginFile, moothpaths.OriginFile},
+	{moothpaths.LegacyLayoutFile, moothpaths.LayoutFile},
+	{moothpaths.LegacyEnginesFile, moothpaths.EnginesFile},
+}
+
+// legacyCheck 旧布局落点与旧备份目录残留检查（只读零写入，永不 fail——
+// 迁移归 upgrade-template 的成功收尾、删除归使用者，doctor 不越权）：
+//
+//   - 仓根旧落点存在（.mooth-origin/.mooth-layout/.mooth-engines.toml）→
+//     提示运行 mooth upgrade-template 迁移到 .mooth/；
+//   - 旧落点与 .mooth/ 新落点并存（迁移半途形态，新落点为准）→ 残留提示
+//     并点名两个路径；
+//   - 仓根残留旧版备份目录（.mooth-upgrade-backup/、.mooth-upgrade-backup-*/
+//     、.mooth-gen-backup/）→ 可删提示（不代删）。
+//
+// 均无 → skip（检查无对象）。
+func legacyCheck(repoRoot string) (Status, string) {
+	var legacyOnly, both []string
+	for _, p := range legacyPairs {
+		_, legacyErr := os.Stat(filepath.Join(repoRoot, p.legacy))
+		_, freshErr := os.Stat(filepath.Join(repoRoot, p.fresh))
+		switch {
+		case legacyErr == nil && freshErr == nil:
+			both = append(both, p.legacy+" 与 "+p.fresh+" 并存（新落点为准，可删除旧落点）")
+		case legacyErr == nil:
+			legacyOnly = append(legacyOnly, p.legacy)
+		}
+	}
+	var parts []string
+	if len(legacyOnly) > 0 {
+		parts = append(parts, "检测到旧落点: "+strings.Join(legacyOnly, "、")+"（运行 mooth upgrade-template 迁移到 .mooth/）")
+	}
+	if len(both) > 0 {
+		parts = append(parts, "新旧落点并存残留: "+strings.Join(both, "、"))
+	}
+	if dirs := legacyBackupDirs(repoRoot); len(dirs) > 0 {
+		parts = append(parts, "旧版备份目录残留，可删除: "+strings.Join(dirs, "、"))
+	}
+	if len(parts) == 0 {
+		return StatusSkip, "旧落点无残留"
+	}
+	return StatusWarn, strings.Join(parts, "；")
+}
+
+// legacyBackupDirs 仓根残留的旧版备份目录名（.mooth-upgrade-backup、
+// .mooth-upgrade-backup-*、.mooth-gen-backup；只列目录不列同名普通文件）。
+func legacyBackupDirs(repoRoot string) []string {
+	candidates := []string{moothpaths.LegacyBackupDir, moothpaths.LegacyGenBackupDir}
+	matches, _ := filepath.Glob(filepath.Join(repoRoot, moothpaths.LegacyModuleBackupPrefix+"*"))
+	for _, m := range matches {
+		candidates = append(candidates, filepath.Base(m))
+	}
+	var dirs []string
+	for _, name := range candidates {
+		if info, err := os.Stat(filepath.Join(repoRoot, name)); err == nil && info.IsDir() {
+			dirs = append(dirs, name)
+		}
+	}
+	slices.Sort(dirs)
+	return dirs
 }
 
 // modulesCheck 已装市场模块巡检（只读零写入，永不 fail——模块更新的处置归

@@ -721,6 +721,91 @@ func TestDoctorModulesOfflineShowsCorrupt(t *testing.T) {
 	}
 }
 
+// TestDoctorLegacyHints 旧落点提示（非失败级）：任一根旧落点存在 → warn
+// 提示运行 upgrade-template 迁移到 .mooth/；旧落点与 .mooth/ 新落点并存 →
+// 残留提示并点名两个路径；旧版备份目录残留 → 可删提示（不代删）；均无 →
+// skip 且不产生 fail。
+func TestDoctorLegacyHints(t *testing.T) {
+	t.Run("根旧落点存在提示迁移", func(t *testing.T) {
+		dir := copyFixture(t) // 夹具自带根 .mooth-layout
+		for _, rel := range []string{moothpaths.LegacyOriginFile, moothpaths.LegacyEnginesFile} {
+			if err := os.WriteFile(filepath.Join(dir, rel), []byte("x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rep := RunDoctor(dir, DoctorOptions{})
+		st, detail := statusOf(t, rep, "legacy")
+		if st != StatusWarn || !strings.Contains(detail, "运行 mooth upgrade-template 迁移到 .mooth/") {
+			t.Errorf("根旧落点应 warn 并提示迁移，实际 %s: %s", st, detail)
+		}
+		for _, rel := range []string{moothpaths.LegacyOriginFile, moothpaths.LegacyLayoutFile, moothpaths.LegacyEnginesFile} {
+			if !strings.Contains(detail, rel) {
+				t.Errorf("detail 应点名旧落点 %s，实际: %s", rel, detail)
+			}
+		}
+		if rep.HasFail() {
+			t.Error("旧落点提示不应产生 fail")
+		}
+	})
+
+	t.Run("新旧并存提示残留", func(t *testing.T) {
+		dir := copyFixture(t) // 根 .mooth-layout 已在
+		writeMark(t, dir, "TEMPLATE_LAYOUT_V6\n", true)
+		rep := RunDoctor(dir, DoctorOptions{})
+		st, detail := statusOf(t, rep, "legacy")
+		if st != StatusWarn {
+			t.Errorf("新旧落点并存应 warn，实际 %s: %s", st, detail)
+		}
+		if !strings.Contains(detail, moothpaths.LegacyLayoutFile) || !strings.Contains(detail, moothpaths.LayoutFile) {
+			t.Errorf("残留提示应点名两个路径，实际: %s", detail)
+		}
+		if strings.Contains(detail, "运行 mooth upgrade-template") {
+			t.Errorf("并存落点归残留提示，不应再提示整体迁移，实际: %s", detail)
+		}
+		if rep.HasFail() {
+			t.Error("残留提示不应产生 fail")
+		}
+	})
+
+	t.Run("旧备份目录残留提示可删", func(t *testing.T) {
+		dir := copyFixture(t)
+		legacyDirs := []string{moothpaths.LegacyBackupDir, moothpaths.LegacyModuleBackupPrefix + "rbac", moothpaths.LegacyGenBackupDir}
+		for _, name := range legacyDirs {
+			if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rep := RunDoctor(dir, DoctorOptions{})
+		st, detail := statusOf(t, rep, "legacy")
+		if st != StatusWarn || !strings.Contains(detail, "旧版备份目录残留，可删除") {
+			t.Errorf("旧备份目录应 warn 提示可删，实际 %s: %s", st, detail)
+		}
+		for _, name := range legacyDirs {
+			if !strings.Contains(detail, name) {
+				t.Errorf("detail 应点名残留目录 %s，实际: %s", name, detail)
+			}
+		}
+		if rep.HasFail() {
+			t.Error("旧备份目录提示不应产生 fail")
+		}
+	})
+
+	t.Run("均无残留为skip且无fail", func(t *testing.T) {
+		dir := copyFixture(t)
+		if err := os.Remove(filepath.Join(dir, moothpaths.LegacyLayoutFile)); err != nil {
+			t.Fatal(err)
+		}
+		rep := RunDoctor(dir, DoctorOptions{})
+		st, detail := statusOf(t, rep, "legacy")
+		if st != StatusSkip {
+			t.Errorf("无残留应 skip（检查无对象），实际 %s: %s", st, detail)
+		}
+		if rep.HasFail() {
+			t.Error("无残留不应产生 fail")
+		}
+	})
+}
+
 // TestDoctorModulesInspectWarnings 巡检警告（基线源归一失败等）进报告：
 // warn 状态且文案逐条点名，不静默丢弃。
 func TestDoctorModulesInspectWarnings(t *testing.T) {
