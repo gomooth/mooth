@@ -116,7 +116,8 @@ func cleanupTarget(target string, needCreate bool) {
 	}
 }
 
-// writeReport 收尾报告：就绪声明 + 下一步指引（remote 留白由使用者接入）。
+// writeReport 收尾报告：就绪声明 + 下一步指引（remote 留白由使用者接入），
+// 并说明模板 CHANGELOG 的去向与项目说明/规则落点。
 func writeReport(w io.Writer, target, refLabel string) {
 	fmt.Fprintf(w, `✅ 项目就绪：%s（装自 quick-server-template %s）
 
@@ -127,5 +128,7 @@ func writeReport(w io.Writer, target, refLabel string) {
   mooth new-module <名> --faces user,admin   # 第一个业务模块
   mooth doctor                               # 一键体检
   git remote add origin <你的仓库地址>       # remote 留白，由你接入
+  CHANGELOG.md 不随项目出生——模板的发版说明经 mooth upgrade-template 报告展示；本项目要自己的变更记录就自建 CHANGELOG.md，升级永不触碰
+  请改写 CLAUDE.md 的项目说明；项目专属规则放 .claude/rules/project/
 `, target, refLabel, target)
 }

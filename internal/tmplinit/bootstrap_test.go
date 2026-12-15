@@ -99,6 +99,43 @@ func TestSeedBaseline(t *testing.T) {
 	}
 }
 
+// TestSeedBaselineStripsChangelog 模板 CHANGELOG.md 不随项目出生：首提前
+// 剥离（跟踪面与磁盘都无）；模板本就无 CHANGELOG.md 时剥离步静默放行。
+func TestSeedBaselineStripsChangelog(t *testing.T) {
+	setGitIdent(t)
+
+	t.Run("夹具含CHANGELOG", func(t *testing.T) {
+		target := cloneFixture(t)
+		if err := os.WriteFile(filepath.Join(target, "CHANGELOG.md"), []byte("# v0.1.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sha, err := ResetGit(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := SeedBaseline(target, sha, "v0.1.0"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(target, "CHANGELOG.md")); !os.IsNotExist(err) {
+			t.Fatal("CHANGELOG.md 应在首提前从磁盘剥离")
+		}
+		if ls := gitOut(t, target, "ls-files"); strings.Contains(ls, "CHANGELOG.md") {
+			t.Fatalf("CHANGELOG.md 不应进首提跟踪面:\n%s", ls)
+		}
+	})
+
+	t.Run("夹具无CHANGELOG", func(t *testing.T) {
+		target := cloneFixture(t)
+		sha, err := ResetGit(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := SeedBaseline(target, sha, "v0.1.0"); err != nil {
+			t.Fatalf("模板无 CHANGELOG.md 时剥离步不应报错: %v", err)
+		}
+	})
+}
+
 // TestSeedBaselineNoExample 模板缺 example → 结构性报错（上游异常）。
 func TestSeedBaselineNoExample(t *testing.T) {
 	target := cloneFixture(t)
