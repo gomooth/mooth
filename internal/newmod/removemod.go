@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/gomooth/mooth/internal/engineenable"
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // StripModuleConfigSection 清理配置文件的 [modules.<name>] 段（段边界
@@ -67,8 +68,9 @@ type RemoveOptions struct {
 //
 // 引擎接线处置：该模块登记过使用方的引擎逐个释放归属，归属清空（没有别的
 // 模块在用）的引擎拆除接线（engineenable.Disable）；已接线但没有归属记录的
-// 引擎（手工接线或旧版 mooth 留下）不拆，报告列出与手工步骤。归属只认仓根
-// 的归属文件，不从配置或代码推断。归属文件读不懂，或待拆引擎的接线在
+// 引擎（手工接线或旧版 mooth 留下）不拆，报告列出与手工步骤。归属只认
+// .mooth/engines.toml（仓根旧落点 .mooth-engines.toml 兼容读），不从配置或
+// 代码推断。归属文件读不懂，或待拆引擎的接线在
 // engines.go 里定位不到注册块（文件语法非法、标记注释的位置不对）时，在删除
 // 任何东西之前报错——不留「模块已删、接线拆不了」的半成品。拆除到一半失败
 // 的引擎不回滚：报告写出原因与手工步骤，其余引擎照常处理，最后汇总报错。
@@ -387,6 +389,13 @@ func retireEngines(out io.Writer, rootDir, module string, owned []string, owners
 	}
 	switch len(failed) {
 	case 0:
+		// 退役成功收尾的写者迁移：仓根旧落点的归属文件迁入 .mooth/（读侧双读
+		// 兜底，命令成功时收编旧文件）。旧文件不在则无事；失败不回滚——模块与
+		// 接线都已处置完，只剩旧文件清理，报错指路手工删除。
+		if err := engineenable.MigrateLegacyOwners(rootDir); err != nil {
+			return fmt.Errorf("模块 %s 已删除且接线处置已完成，但旧归属文件（%s）迁入 %s 失败: %w（可手工删除 %s）",
+				module, moothpaths.LegacyEnginesFile, moothpaths.EnginesFile, err, moothpaths.LegacyEnginesFile)
+		}
 		return nil
 	case 1:
 		return fmt.Errorf("模块 %s 已删除，但引擎 %s 的接线拆除未完成: %w", module, failed[0], causes[0])

@@ -9,13 +9,17 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
-// OwnersFile 仓根的引擎接线归属文件（mooth 独占维护）：连带启用引擎时在这里
-// 登记「引擎 → 引入它的模块」，模块退役时据此判断接线是否还有模块在用。
-// 手工接线与旧版 mooth 留下的接线不在表内——归属只认这份文件，不从配置或
-// 代码推断。命名规则沿 .mooth-market.toml（结构化元数据带格式后缀）。
-const OwnersFile = ".mooth-engines.toml"
+// OwnersFile 引擎接线归属文件（mooth 独占维护）：连带启用引擎时在这里登记
+// 「引擎 → 引入它的模块」，模块退役时据此判断接线是否还有模块在用。手工接线
+// 与旧版 mooth 留下的接线不在表内——归属只认这份文件，不从配置或代码推断。
+// 落点在 .mooth/ 下；读侧对仓根旧落点 .mooth-engines.toml 双读兜底
+// （LoadOwners 经 moothpaths.Resolve），写侧只写新落点、命令成功收尾时经
+// MigrateLegacyOwners 收编旧文件。命名规则沿市场元数据（结构化元数据带格式
+// 后缀）。
+const OwnersFile = moothpaths.EnginesFile
 
 // engineMarkerText 注册块标记注释的正文前缀（不含注释符号）：mooth 写入的
 // 每个注册块上方都有这样一行，拆除时只认带标记的注册块。
@@ -50,11 +54,16 @@ func (o Owners) EnginesOf(module string) []string {
 	return engines
 }
 
-// LoadOwners 读仓根的归属表。没有归属文件（从未连带启用过引擎的项目）返回
-// 空表且不报错。严格解析：文件不是合法 TOML、含未知键、登记了不认识的引擎
-// 一律报错——归属表决定模块退役时拆不拆接线，读不懂就不动接线。
+// LoadOwners 读归属表，新落点 .mooth/engines.toml 优先、仓根旧落点
+// .mooth-engines.toml 兜底（双读）。两处都没有归属文件（从未连带启用过引擎
+// 的项目）返回空表且不报错。严格解析：文件不是合法 TOML、含未知键、登记了
+// 不认识的引擎一律报错——归属表决定模块退役时拆不拆接线，读不懂就不动接线。
 func LoadOwners(repoRoot string) (Owners, error) {
-	data, err := os.ReadFile(filepath.Join(repoRoot, OwnersFile))
+	rel, found := moothpaths.Resolve(repoRoot, moothpaths.EnginesFile, moothpaths.LegacyEnginesFile)
+	if !found {
+		return Owners{}, nil
+	}
+	data, err := os.ReadFile(filepath.Join(repoRoot, rel))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return Owners{}, nil
@@ -89,7 +98,10 @@ func parseOwners(src string) (Owners, error) {
 }
 
 // AddOwner 登记归属：把模块 module 记为引擎 engine 接线的使用方（已在表中
-// 则不重复）。redis 是模板自带的缺省引擎，没有连带启用，不登记。
+// 则不重复）。redis 是模板自带的缺省引擎，没有连带启用，不登记。登记成功后
+// 就地收编仓根旧落点的归属文件（写入的新表是旧文件内容的超集，删旧不会造成
+// 内容分歧）——迁移收在写者本身，「已接线只补登记」这类只走本函数的成功路径
+// 也不会漏。
 func AddOwner(repoRoot, engine, module string) error {
 	if err := validateOwner(engine, module); err != nil {
 		return err
@@ -101,7 +113,10 @@ func AddOwner(repoRoot, engine, module string) error {
 	if !slices.Contains(owners[engine], module) {
 		owners[engine] = append(owners[engine], module)
 	}
-	return writeOwners(repoRoot, owners)
+	if err := writeOwners(repoRoot, owners); err != nil {
+		return err
+	}
+	return MigrateLegacyOwners(repoRoot)
 }
 
 // ReleaseOwner 释放归属：把模块 module 从引擎 engine 的使用方里移除，返回
@@ -131,6 +146,13 @@ func ReleaseOwner(repoRoot, engine, module string) (remaining int, err error) {
 	return remaining, nil
 }
 
+// MigrateLegacyOwners 把仓根旧落点的归属文件（.mooth-engines.toml）迁入
+// .mooth/engines.toml：旧文件不在则无事；新文件已在则只删旧文件（以新为准）。
+// 在改写归属的命令成功收尾时调用——读侧双读兜底旧路径，写侧逐命令收编。
+func MigrateLegacyOwners(repoRoot string) error {
+	return moothpaths.MigrateLegacy(repoRoot, moothpaths.EnginesFile, moothpaths.LegacyEnginesFile)
+}
+
 // validateOwner 归属登记的参数：引擎须是可连带启用的引擎，模块名不能为空
 // （空模块名永远等不到释放，会让接线一直被认作有人在用）。
 func validateOwner(engine, module string) error {
@@ -144,14 +166,19 @@ func validateOwner(engine, module string) error {
 }
 
 // writeOwners 整文件重写归属表（引擎表按名排序，mooth 独占维护不留手写
-// 排版）；归属表为空时删除归属文件。
+// 排版），写新落点 .mooth/engines.toml（父目录一并创建）；归属表为空时与
+// 「没有归属文件」内容等价，新落点与仓根旧落点一并清掉。
 func writeOwners(repoRoot string, owners Owners) error {
-	target := filepath.Join(repoRoot, OwnersFile)
 	if len(owners) == 0 {
-		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("删除引擎接线归属文件失败: %w", err)
+		for _, rel := range []string{moothpaths.EnginesFile, moothpaths.LegacyEnginesFile} {
+			if err := os.Remove(filepath.Join(repoRoot, rel)); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("删除引擎接线归属文件失败: %w", err)
+			}
 		}
 		return nil
+	}
+	if err := os.MkdirAll(filepath.Join(repoRoot, moothpaths.Dir), 0o755); err != nil {
+		return fmt.Errorf("创建 %s 目录失败: %w", moothpaths.Dir, err)
 	}
 	entries := make(map[string]ownerEntry, len(owners))
 	for engine, modules := range owners {
@@ -162,7 +189,7 @@ func writeOwners(repoRoot string, owners Owners) error {
 	if err := toml.NewEncoder(&buf).Encode(entries); err != nil {
 		return fmt.Errorf("写引擎接线归属文件失败: %w", err)
 	}
-	if err := os.WriteFile(target, buf.Bytes(), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repoRoot, moothpaths.EnginesFile), buf.Bytes(), 0o644); err != nil {
 		return fmt.Errorf("写引擎接线归属文件失败: %w", err)
 	}
 	return nil

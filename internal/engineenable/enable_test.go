@@ -9,11 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // enginesV2Fixture 模板仓现行 engines.go（redis-only + 消费/生产双锚，
@@ -344,6 +347,47 @@ func TestEnableWritesPinnedVersion(t *testing.T) {
 	}
 	if got != drv.Version {
 		t.Errorf("启用后 go.mod 的 %s 版本为 %s，应等于钉版 %s", drv.Pkg, got, drv.Version)
+	}
+}
+
+// TestEnableWritesNewPathAndRemovesLegacy 旧布局仓上的写者迁移：仓根还留着
+// 旧落点 .mooth-engines.toml 时，Enable 成功后归属写入新落点 .mooth/engines.toml
+// （旧落点里的既有登记一并并入），旧落点消失（真跑 go get，需要模块缓存或代理）。
+func TestEnableWritesNewPathAndRemovesLegacy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short 模式跳过需要模块代理的启用验证")
+	}
+	dir := writeEnableFixture(t)
+	legacySrc := "[httpsqs]\nmodules = [\"oldmod\"]\n"
+	if err := os.WriteFile(filepath.Join(dir, moothpaths.LegacyEnginesFile), []byte(legacySrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	captureStdout(t, func() { err = Enable(dir, "kafka", "demo") })
+	if err != nil {
+		if networkFailure(err) {
+			t.Skipf("模块代理不可达，跳过: %v", err)
+		}
+		t.Fatalf("启用 kafka 失败: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(dir, moothpaths.EnginesFile))
+	if err != nil {
+		t.Fatalf("启用后新落点 %s 应存在: %v", moothpaths.EnginesFile, err)
+	}
+	if !strings.Contains(string(got), "[kafka]") || !strings.Contains(string(got), `modules = ["demo"]`) {
+		t.Errorf("新落点应含新登记 kafka→demo:\n%s", got)
+	}
+	owners, err := LoadOwners(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Owners{"httpsqs": {"oldmod"}, "kafka": {"demo"}}
+	if !reflect.DeepEqual(owners, want) {
+		t.Errorf("归属表应含新登记并保留旧落点的既有登记, got %v, 期望 %v", owners, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, moothpaths.LegacyEnginesFile)); !os.IsNotExist(err) {
+		t.Errorf("启用成功后旧落点 %s 应消失, stat err=%v", moothpaths.LegacyEnginesFile, err)
 	}
 }
 

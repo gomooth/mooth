@@ -29,7 +29,7 @@ var addConsumerCmd = &cobra.Command{
   mooth add-consumer order --topic order.created --engine kafka --kafka-group order-recorder
 
 引擎合法值: redis(缺省), kafka, httpsqs, rabbitmq（非 redis 引擎自动连带启用模板仓
-接线：go get + engines.go 注册块 + go mod tidy + 配置段，并在仓根 .mooth-engines.toml
+接线：go get + engines.go 注册块 + go mod tidy + 配置段，并在 .mooth/engines.toml
 登记归属——使用它的模块全部退役后，remove-module 自动拆除接线）；--kafka-group 需
 --engine kafka（名即规则：该参数仅 kafka 有效）。
 topic 只能含小写字母数字与 . _ -（如 demo.events）。

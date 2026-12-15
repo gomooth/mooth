@@ -158,8 +158,8 @@ func ConfigSections(engine string) string {
 
 // Enable 在模板仓根连带启用引擎，并登记引入它的模块（ownerModule）：
 //
-//	⓪ 归属校验先于一切改写：缺模块名、归属文件（.mooth-engines.toml）读不懂
-//	   都在这一步报错，模板仓零改动
+//	⓪ 归属校验先于一切改写：缺模块名、归属文件（.mooth/engines.toml，旧落点
+//	   .mooth-engines.toml 兼容读）读不懂都在这一步报错，模板仓零改动
 //	① go get <Pkg>@<Version>（cmd.Dir=repoRoot，stdout/stderr 合并透传进报错；
 //	   失败整体报错——②③④⑥未动，模板仓零改动）
 //	② 读 engines.go → InsertEngineBlocks（gofmt 校验）→ 写回（插块失败 engines.go
@@ -168,8 +168,9 @@ func ConfigSections(engine string) string {
 //	④ 配置段追加 storage/config/{config.example.toml,config.toml}（存在才动，
 //	   EOF 追加；段已存在跳过——幂等）
 //	⑤ 打印提醒：[consumer].engine / [producer].engine 为部署决策需自行切换
-//	⑥ 归属登记：仓根 .mooth-engines.toml 记下「引擎 → 模块」，模块退役时据此
-//	   拆除无人使用的接线（Disable 的逆操作与之对应）
+//	⑥ 归属登记：.mooth/engines.toml 记下「引擎 → 模块」，模块退役时据此
+//	   拆除无人使用的接线（Disable 的逆操作与之对应）；仓根旧落点的归属文件
+//	   由 AddOwner 就地收编（写者迁移，无需单列收尾步骤）
 //
 // engines.go 路径不存在报错「非模板仓根（cwd 须为模板仓根）」——先于 ①，避免在
 // 错误目录执行 go get。引擎先行、模块文件后写：本函数失败即中止，调用方（四命令
@@ -223,7 +224,9 @@ func Enable(repoRoot, engine, ownerModule string) error {
 	// ⑤ 部署决策提醒（引擎接线 ≠ 切引擎——[consumer].engine/[producer].engine 归部署）
 	fmt.Println("ℹ️  [consumer].engine / [producer].engine 为部署决策需自行切换（mooth 只接线引擎，不替你切引擎）")
 
-	// ⑥ 归属登记（接线已就位；登记失败时重跑同一命令即可补登记——已接线只补登记）
+	// ⑥ 归属登记（接线已就位；登记失败时重跑同一命令即可补登记——已接线只补
+	// 登记）。旧落点的收编收在 AddOwner 写者本身：登记落新路径后旧文件就地
+	// 迁走，本函数成功即完成写者迁移，不再单列收尾步骤
 	if err := AddOwner(repoRoot, engine, ownerModule); err != nil {
 		return fmt.Errorf("引擎 %s 接线已启用，但归属登记失败: %w（重跑同一命令可补登记）", engine, err)
 	}

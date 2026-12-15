@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // TestOwnersAddRelease 归属登记与释放：登记按引擎追加模块并去重；释放一个
@@ -121,9 +123,7 @@ func TestOwnersStrictUnknownKey(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, OwnersFile)
-			if err := os.WriteFile(path, []byte(c.src), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			writeFixtureFile(t, path, c.src)
 			if _, err := LoadOwners(dir); err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("LoadOwners 应报含 %q 的错误, got %v", c.want, err)
 			}
@@ -141,6 +141,135 @@ func TestOwnersStrictUnknownKey(t *testing.T) {
 				t.Errorf("归属文件损坏时不得改写文件, got:\n%s", got)
 			}
 		})
+	}
+}
+
+// TestLoadOwnersMatrix 归属文件双读矩阵：仅新落点（.mooth/engines.toml）与
+// 仅旧落点（仓根 .mooth-engines.toml）都读出归属表；新旧并存以新落点为准
+// （旧落点的差异登记忽略）；两者都无读出空表且不报错——从来没有归属文件的
+// 存量项目缺省语义不变。
+func TestLoadOwnersMatrix(t *testing.T) {
+	newSrc := "[kafka]\nmodules = [\"order\"]\n"
+	legacySrc := "[httpsqs]\nmodules = [\"order\"]\n"
+	cases := []struct {
+		name              string
+		newSrc, legacySrc string
+		want              Owners
+	}{
+		{"仅新落点", newSrc, "", Owners{"kafka": {"order"}}},
+		{"仅旧落点", "", legacySrc, Owners{"httpsqs": {"order"}}},
+		{"新旧并存取新", newSrc, legacySrc, Owners{"kafka": {"order"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if c.newSrc != "" {
+				writeFixtureFile(t, filepath.Join(dir, moothpaths.EnginesFile), c.newSrc)
+			}
+			if c.legacySrc != "" {
+				writeFixtureFile(t, filepath.Join(dir, moothpaths.LegacyEnginesFile), c.legacySrc)
+			}
+			owners, err := LoadOwners(dir)
+			if err != nil {
+				t.Fatalf("LoadOwners 不应报错: %v", err)
+			}
+			if !reflect.DeepEqual(owners, c.want) {
+				t.Fatalf("归属表 = %v, 期望 %v", owners, c.want)
+			}
+		})
+	}
+
+	// 均无：空表且不报错（存量项目从来没有归属文件的缺省语义）
+	dir := t.TempDir()
+	owners, err := LoadOwners(dir)
+	if err != nil || len(owners) != 0 {
+		t.Fatalf("均无归属文件应读出空表且不报错, got %v err %v", owners, err)
+	}
+}
+
+// TestMigrateLegacyOwners 旧落点迁移：仅旧落点时整文件搬入 .mooth/engines.toml
+// （内容逐字不变）且旧落点消失；新旧并存只删旧落点（以新落点为准，逐字不动）；
+// 两者都无则无事——连 .mooth/ 目录都不创建。
+func TestMigrateLegacyOwners(t *testing.T) {
+	legacySrc := "[httpsqs]\nmodules = [\"order\"]\n"
+	newSrc := "[kafka]\nmodules = [\"pay\"]\n"
+
+	t.Run("仅旧落点搬入新落点", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFixtureFile(t, filepath.Join(dir, moothpaths.LegacyEnginesFile), legacySrc)
+		if err := MigrateLegacyOwners(dir); err != nil {
+			t.Fatalf("迁移失败: %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, moothpaths.EnginesFile))
+		if err != nil {
+			t.Fatalf("迁移后新落点应存在: %v", err)
+		}
+		if string(got) != legacySrc {
+			t.Errorf("迁移应逐字搬入, got:\n%s", got)
+		}
+		if _, err := os.Stat(filepath.Join(dir, moothpaths.LegacyEnginesFile)); !os.IsNotExist(err) {
+			t.Errorf("迁移后旧落点应消失, stat err=%v", err)
+		}
+	})
+
+	t.Run("新旧并存只删旧", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFixtureFile(t, filepath.Join(dir, moothpaths.EnginesFile), newSrc)
+		writeFixtureFile(t, filepath.Join(dir, moothpaths.LegacyEnginesFile), legacySrc)
+		if err := MigrateLegacyOwners(dir); err != nil {
+			t.Fatalf("迁移失败: %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, moothpaths.EnginesFile))
+		if err != nil || string(got) != newSrc {
+			t.Errorf("新落点应逐字保留, got %q err %v", got, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, moothpaths.LegacyEnginesFile)); !os.IsNotExist(err) {
+			t.Errorf("旧落点应删除, stat err=%v", err)
+		}
+	})
+
+	t.Run("均无则无事", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := MigrateLegacyOwners(dir); err != nil {
+			t.Fatalf("无旧文件不应报错: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, moothpaths.Dir)); !os.IsNotExist(err) {
+			t.Errorf("均无时不得创建 %s 目录, stat err=%v", moothpaths.Dir, err)
+		}
+	})
+}
+
+// TestAddOwnerRemovesLegacy 补登记写者路径的旧落点收编：旧布局仓（仓根
+// .mooth-engines.toml 已有一条登记）上补登记另一模块，成功后新落点同时含
+// 既有登记与新登记，旧落点消失——「已接线只补登记」的成功路径不得留下
+// 新旧两份内容不一致的归属文件。
+func TestAddOwnerRemovesLegacy(t *testing.T) {
+	dir := t.TempDir()
+	writeFixtureFile(t, filepath.Join(dir, moothpaths.LegacyEnginesFile), "[kafka]\nmodules = [\"m1\"]\n")
+
+	if err := AddOwner(dir, "kafka", "m2"); err != nil {
+		t.Fatalf("补登记失败: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(dir, moothpaths.EnginesFile))
+	if err != nil {
+		t.Fatalf("补登记后新落点应存在: %v", err)
+	}
+	owners, err := LoadOwners(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Owners{"kafka": {"m1", "m2"}}
+	if !reflect.DeepEqual(owners, want) {
+		t.Errorf("新落点应同时含既有登记与新登记, got %v, 期望 %v", owners, want)
+	}
+	for _, m := range []string{"m1", "m2"} {
+		if !strings.Contains(string(got), m) {
+			t.Errorf("新落点应含登记 %s:\n%s", m, got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, moothpaths.LegacyEnginesFile)); !os.IsNotExist(err) {
+		t.Errorf("补登记成功后旧落点应消失, stat err=%v", err)
 	}
 }
 
@@ -269,9 +398,7 @@ func TestEnableValidatesOwnerFirst(t *testing.T) {
 	if err := Enable(dir, "kafka", ""); err == nil {
 		t.Error("缺模块名应报错")
 	}
-	if err := os.WriteFile(filepath.Join(dir, OwnersFile), []byte("[kafka]\ntopics = []\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFixtureFile(t, filepath.Join(dir, OwnersFile), "[kafka]\ntopics = []\n")
 	if err := Enable(dir, "kafka", "demo"); err == nil || !strings.Contains(err.Error(), "未知键") {
 		t.Errorf("归属文件损坏时应报错, got %v", err)
 	}

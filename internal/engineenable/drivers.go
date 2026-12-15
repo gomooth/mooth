@@ -1,8 +1,8 @@
 // Package engineenable 引擎连带启用：add-consumer/add-producer 传非 redis
 // 引擎时，把该引擎的 wiring 连带加进 quick-server-template 模板仓——go.mod 依赖
 // （go get）+ engines.go 注册块（锚前插入；块文本固定逐字写入，逐字性锚点见
-// enable_test.go 的 fixture 比对）+ go mod tidy + 配置段追加，并在仓根
-// .mooth-engines.toml 登记使用该引擎的模块——模块退役时据此拆除无人使用的
+// enable_test.go 的 fixture 比对）+ go mod tidy + 配置段追加，并在
+// .mooth/engines.toml 登记使用该引擎的模块——模块退役时据此拆除无人使用的
 // 接线。独立于 newmod：本包管模板仓平台文件（engines.go/config），非模块树。
 // 引擎先行、模块文件后写——启用失败中止时调用方模块侧未动。
 package engineenable
