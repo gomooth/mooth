@@ -434,8 +434,10 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 		// 零写盘，判脏数与执行形态同口径（合净的不计判脏）
 		appendMerged, appendConflict, appendNoBase := autoMergeAppendFriendly(repoRoot, baseDir, tgt.dir, &cls, true, !bootstrap)
 		dirtyFiles = dropAppendResolved(dirtyFiles, appendMerged, appendNoBase)
+		changelogBrief, changelogFull := changelogReport(baseDir, tgt.dir, true, tgt.ref)
 		rc := reportContext{bootstrap: bootstrap, dryRun: true, dirty: dirtyFiles,
-			appendMerged: appendMerged, appendConflict: appendConflict, appendNoBase: appendNoBase}
+			appendMerged: appendMerged, appendConflict: appendConflict, appendNoBase: appendNoBase,
+			changelogBrief: changelogBrief, changelogFull: changelogFull}
 		if opts.Merge {
 			// 预演试算合并冲突：git merge-file -p 把合并结果打到 stdout
 			// 不落盘，冲突清单与执行形态同一来源（预演零写盘不破）
@@ -497,8 +499,10 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 	// 留标记）；决策翻为 ActMerged——Apply 不再覆盖合并结果。
 	// 无 base 的撞名文件（本地与上游都新增、没有共同祖先基线）合并不了，
 	// 降级为跳过+报告（不中断整批）。
+	changelogBrief, changelogFull := changelogReport(baseDir, tgt.dir, false, tgt.ref)
 	rc := reportContext{bootstrap: bootstrap, dirty: dirtyFiles,
-		appendMerged: appendMerged, appendConflict: appendConflict, appendNoBase: appendNoBase}
+		appendMerged: appendMerged, appendConflict: appendConflict, appendNoBase: appendNoBase,
+		changelogBrief: changelogBrief, changelogFull: changelogFull}
 	if opts.Merge {
 		rc.merging = true
 		rc.conflicts, rc.degrades = mergeDecisions(repoRoot, baseDir, tgt.dir, &cls, false)
@@ -843,6 +847,8 @@ type reportContext struct {
 	appendMerged   []string        // 追加友好文件自动三方合并合净的（见 autoMergeAppendFriendly）
 	appendConflict []string        // 追加友好文件双边改到同一处、交判脏出路处理的
 	appendNoBase   []string        // 追加友好文件无基线可比、保留本地版的
+	changelogBrief string          // 上游变更说明概览（终端报告头部；破坏性变更单列）
+	changelogFull  string          // 上游变更说明全文（落盘报告同位置；见 changelogReport）
 }
 
 // hasConflictMarkers 是否有文件留着冲突标记（这样的树编译必败）。
@@ -867,6 +873,11 @@ func writeReport(w io.Writer, cls Classification, res ApplyResult, rc reportCont
 		title += "·预演"
 	}
 	fmt.Fprintf(w, "\n== %s ==\n", title)
+	if rc.changelogBrief != "" {
+		// 上游变更说明（增量）紧跟标题行、先于计数行——先讲上游改了什么，
+		// 再讲这次升级动了哪些文件
+		fmt.Fprint(w, rc.changelogBrief)
+	}
 	dirty := map[string]bool{}
 	for _, f := range rc.dirty {
 		dirty[f] = true
@@ -981,7 +992,11 @@ func writeReportFile(repoRoot string, cls Classification, res ApplyResult, rc re
 	}
 	name := fmt.Sprintf("upgrade-template-%s.log", time.Now().Format("20060102-150405"))
 	var sb strings.Builder
-	writeReport(&sb, cls, res, rc)
+	// 落盘报告同位置放全文形态：终端概览的指向行（「全文见落盘报告」）在
+	// 落盘件里没有意义，换成完整条目
+	fileRc := rc
+	fileRc.changelogBrief = rc.changelogFull
+	writeReport(&sb, cls, res, fileRc)
 	_ = os.WriteFile(filepath.Join(dir, name), []byte(sb.String()), 0o644)
 }
 
