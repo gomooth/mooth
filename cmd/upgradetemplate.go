@@ -52,8 +52,10 @@ var upgradeTemplateCmd = &cobra.Command{
                     （其余失败为 1：多数已恢复升级前状态；例外是写基线记录
                     失败——升级写入已完成、未回滚，按报错与落盘报告处置）
                     ——解决冲突后提交即可，下次升级不会再提示这些文件
-  --force           改用上游版，放弃这些文件的本地修改（已提交形态可事后
-                    cherry-pick 捞回）
+  --force           判脏文件改用上游版，放弃其本地修改（已提交形态可事后
+                    cherry-pick 捞回）——作用于平台权威与追加友好文件；项目
+                    权威文件（CHANGELOG.md/CLAUDE.md/README.md/LICENSE.md/
+                    .claude/rules/project/）不受影响
   默认              跳过并在报告中列明
 
 目标版本低于已装基线（.mooth/origin 记录的版本）时拒绝升级——上游删掉了
@@ -158,7 +160,7 @@ func init() {
 	upgradeTemplateCmd.Flags().StringVar(&upgradeTemplateBranch, "branch", "", "目标分支（首跑基线标注，缺省 main）")
 	upgradeTemplateCmd.Flags().StringSliceVar(&upgradeTemplateReceiveModule, "receive-module", nil, "首跑跳过的新模板模块显式接收（可多次）")
 	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateDryRun, "dry-run", false, "预演：只输出变更报告，不写任何文件（报告也不落盘；同样要求工作树无未提交改动）")
-	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateForce, "force", false, "判脏文件（本地与上游都改过）改用上游版、放弃其本地修改（破坏性——已提交形态可 cherry-pick 捞回；仅本地改过的文件不受影响）")
+	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateForce, "force", false, "判脏文件（本地与上游都改过）改用上游版——作用于平台权威与追加友好文件；项目权威文件（CHANGELOG.md/CLAUDE.md/README.md/LICENSE.md/.claude/rules/project/）不受影响")
 	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateMerge, "merge", false, "判脏文件（本地与上游都改过）走 git 三方合并（有冲突时标记留在文件里、基线照常推进、退出码 2；非文本文件不合并）")
 	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateYes, "yes", false, "首跑对拍的显式确认（无此旗标首跑仅报告不写盘）")
 	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateAllowDowngrade, "allow-downgrade", false, "允许降级：目标版本低于已装基线（.mooth/origin 记录的版本）时仍然升级，把模板平台退回到旧版本（缺省拒绝；上游删掉较高的 tag 后升级会落到较低的 tag，同样适用）")

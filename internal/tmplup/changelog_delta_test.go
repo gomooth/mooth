@@ -279,6 +279,46 @@ func TestUpgradeDryRunReportShowsChangelogBrief(t *testing.T) {
 	}
 }
 
+// TestChangelogReportNoBaselineHeader 无基线（自举首跑，baseDir 为空）时的
+// 头行标注：增量非空时头行必须是「无基线，仅展示最新一版」而非版本计数
+// ——此时的清单恒为最新一版，计数头行会误读成 N 版累积；有基线时维持
+// 「N 版」计数，无增量仍为空串。
+func TestChangelogReportNoBaselineHeader(t *testing.T) {
+	target := t.TempDir()
+	targetChangelog := "## v0.2.0（2026-12-02）\n\n### 新增\n\n- 上游新功能\n"
+	if err := os.WriteFile(filepath.Join(target, templateChangelogFile), []byte(targetChangelog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	brief, full := changelogReport("", target, false, "v0.2.0")
+	for label, got := range map[string]string{"终端概览": brief, "落盘全文": full} {
+		if !strings.Contains(got, "上游变更说明（无基线，仅展示最新一版）：") {
+			t.Fatalf("%s头行应带无基线标注:\n%s", label, got)
+		}
+		if strings.Contains(got, "上游变更说明（1 版）：") {
+			t.Fatalf("%s无基线形态不得用版本计数头行:\n%s", label, got)
+		}
+	}
+
+	// 有基线：头行维持版本计数
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, templateChangelogFile), []byte("## v0.1.0（2026-12-01）\n\n- 首版\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	brief, full = changelogReport(base, target, false, "v0.2.0")
+	if !strings.Contains(brief, "上游变更说明（1 版）：") || !strings.Contains(full, "上游变更说明（1 版）：") {
+		t.Fatalf("有基线形态头行应为版本计数:\n概览:\n%s\n全文:\n%s", brief, full)
+	}
+
+	// 无增量：仍为空串（无基线标注也不得造出空段）
+	if err := os.WriteFile(filepath.Join(base, templateChangelogFile), []byte(targetChangelog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if brief, _ = changelogReport(base, target, false, "v0.2.0"); brief != "" {
+		t.Fatalf("无增量应渲染空串: %q", brief)
+	}
+}
+
 // TestChangelogReportDegraded 上游变更记录非法（二级标题不合规）时升级不
 // 阻塞：报告降级为一行指路文案，Upgrade 返回 nil；落盘报告同一文案；
 // 上游的 CHANGELOG.md 是项目权威文件，不随升级送达使用者仓。

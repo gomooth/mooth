@@ -383,12 +383,27 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 	// 自举确认闸：共有差异是「未拒绝全接收」（含你提交过的本地修改——
 	// base 缺位区分不了改动来源），无 --yes 时仅报告不写盘
 	if bootstrap && !opts.DryRun && !opts.Yes {
-		fmt.Fprintf(w, "首跑对拍：接收 %d 个与上游不同的文件、保留 %d 个你独有的文件；新模板模块 %d 个默认跳过。\n",
-			countAction(cls, ActReceive), countAction(cls, ActKeep), len(cls.NewTemplateModules))
+		// 追加友好文件（.gitignore）首跑恒保留本地版（上游增量另行对照并入，
+		// 见 autoMergeAppendFriendly 的 noBase 分支）——不进「将接收」清单与
+		// 计数，单独列明去向。Q8（本地没有的上游新增）不在此列：那是真接收。
+		var receives, appendKeeps []string
 		for _, d := range cls.Decisions {
-			if d.Action == ActReceive {
-				fmt.Fprintf(w, "  将接收: %s\n", d.Path)
+			if d.Action != ActReceive {
+				continue
 			}
+			if OwnershipOf(d.Path) == OwnAppend && d.Q == Q6 {
+				appendKeeps = append(appendKeeps, d.Path)
+				continue
+			}
+			receives = append(receives, d.Path)
+		}
+		fmt.Fprintf(w, "首跑对拍：接收 %d 个与上游不同的文件、保留 %d 个你独有的文件；新模板模块 %d 个默认跳过。\n",
+			len(receives), countAction(cls, ActKeep), len(cls.NewTemplateModules))
+		for _, p := range receives {
+			fmt.Fprintf(w, "  将接收: %s\n", p)
+		}
+		if len(appendKeeps) > 0 {
+			fmt.Fprintf(w, "  追加友好保留: %s（本地版保留，上游增量请对照上游同名文件手工并入）\n", strings.Join(appendKeeps, ", "))
 		}
 		fmt.Fprintln(w, "确认接收请加 --yes（预演可 --dry-run；执行后可用 git 恢复）")
 		return nil
@@ -403,9 +418,18 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 			dirtyFiles = append(dirtyFiles, d.Path)
 		}
 	}
-	if len(dirtyFiles) > 0 {
-		fmt.Fprintf(w, "⚠️ 判脏 %d 文件（本地与上游都改过，处置见出路）\n", len(dirtyFiles))
-		for _, f := range dirtyFiles {
+	// 闸行按所有权口径计数：追加友好文件（.gitignore）随后走自动三方合并
+	// ——合净与无基线保留都不再是判脏，冲突的留在报告判脏清单与追加友好
+	// 段各归其位——不进闸行清单与计数，终端闸行与报告判脏数才是同一本账
+	gateDirty := make([]string, 0, len(dirtyFiles))
+	for _, f := range dirtyFiles {
+		if OwnershipOf(f) != OwnAppend {
+			gateDirty = append(gateDirty, f)
+		}
+	}
+	if len(gateDirty) > 0 {
+		fmt.Fprintf(w, "⚠️ 判脏 %d 文件（本地与上游都改过，处置见出路）\n", len(gateDirty))
+		for _, f := range gateDirty {
 			fmt.Fprintf(w, "  %s\n", f)
 		}
 	}
@@ -437,7 +461,12 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 		changelogBrief, changelogFull := changelogReport(baseDir, tgt.dir, true, tgt.ref)
 		rc := reportContext{bootstrap: bootstrap, dryRun: true, dirty: dirtyFiles,
 			appendMerged: appendMerged, appendConflict: appendConflict, appendNoBase: appendNoBase,
-			changelogBrief: changelogBrief, changelogFull: changelogFull}
+			changelogBrief: changelogBrief, changelogFull: changelogFull,
+			ref: tgt.ref, projectStale: cls.ProjectOwnedStale,
+			staleDiff: lineDiffOf(baseDir, tgt.dir, cls.ProjectOwnedStale),
+			// 预演零写盘：副本目录留空，报告指向上游 ref 的同名文件
+			upstreamCopyDir: "",
+			changelogHint:   changelogHintFor(repoRoot, baseDir)}
 		if opts.Merge {
 			// 预演试算合并冲突：git merge-file -p 把合并结果打到 stdout
 			// 不落盘，冲突清单与执行形态同一来源（预演零写盘不破）
@@ -502,7 +531,10 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 	changelogBrief, changelogFull := changelogReport(baseDir, tgt.dir, false, tgt.ref)
 	rc := reportContext{bootstrap: bootstrap, dirty: dirtyFiles,
 		appendMerged: appendMerged, appendConflict: appendConflict, appendNoBase: appendNoBase,
-		changelogBrief: changelogBrief, changelogFull: changelogFull}
+		changelogBrief: changelogBrief, changelogFull: changelogFull,
+		ref: tgt.ref, projectStale: cls.ProjectOwnedStale,
+		staleDiff:     lineDiffOf(baseDir, tgt.dir, cls.ProjectOwnedStale),
+		changelogHint: changelogHintFor(repoRoot, baseDir)}
 	if opts.Merge {
 		rc.merging = true
 		rc.conflicts, rc.degrades = mergeDecisions(repoRoot, baseDir, tgt.dir, &cls, false)
@@ -552,6 +584,16 @@ func executeUpgrade(repoRoot string, opts Options, baseDir string, tgt *targetRe
 		if err := opts.Verify(); err != nil {
 			return restore("编译自检", err)
 		}
+	}
+
+	// 上游副本：项目权威且上游本版改过的文件，把上游版落到 .mooth/upgrade/
+	// upstream/<ts>/ 供对照（报告点名路径）。排在报告之前——报告要点名一个
+	// 已经存在的路径；写入失败不阻断升级（报告还有行数差对照），副本目录
+	// 留空、报告改指上游 ref 的同名文件
+	if copyDir, err := writeUpstreamCopies(repoRoot, tgt.dir, cls.ProjectOwnedStale); err != nil {
+		fmt.Fprintf(w, "⚠️ 上游副本写入失败: %v（报告仍可用行数差对照）\n", err)
+	} else {
+		rc.upstreamCopyDir = copyDir
 	}
 
 	// 报告先于写基线记录打印：写记录失败时，冲突清单与统计已在终端与落盘
@@ -838,17 +880,22 @@ func runCmd(dir string, name string, args ...string) (string, error) {
 // reportContext 一次升级的报告输入里不在 Classification 与 ApplyResult 中的
 // 部分。终端报告与落盘报告取同一份——判脏数、冲突清单不会两处对不上。
 type reportContext struct {
-	bootstrap      bool
-	dryRun         bool
-	dirty          []string        // 判脏闸下的文件（本地与上游都改过）
-	merging        bool            // 本次升级带 --merge
-	conflicts      []mergeConflict // 没能自动合并干净的文件（留冲突标记的，或未合并的非文本文件）
-	degrades       []string        // 合并降级的文件与原因（无基线可比、合并失败——保留本地版）
-	appendMerged   []string        // 追加友好文件自动三方合并合净的（见 autoMergeAppendFriendly）
-	appendConflict []string        // 追加友好文件双边改到同一处、交判脏出路处理的
-	appendNoBase   []string        // 追加友好文件无基线可比、保留本地版的
-	changelogBrief string          // 上游变更说明概览（终端报告头部；破坏性变更单列）
-	changelogFull  string          // 上游变更说明全文（落盘报告同位置；见 changelogReport）
+	bootstrap       bool
+	dryRun          bool
+	dirty           []string          // 判脏闸下的文件（本地与上游都改过）
+	merging         bool              // 本次升级带 --merge
+	conflicts       []mergeConflict   // 没能自动合并干净的文件（留冲突标记的，或未合并的非文本文件）
+	degrades        []string          // 合并降级的文件与原因（无基线可比、合并失败——保留本地版）
+	appendMerged    []string          // 追加友好文件自动三方合并合净的（见 autoMergeAppendFriendly）
+	appendConflict  []string          // 追加友好文件双边改到同一处、交判脏出路处理的
+	appendNoBase    []string          // 追加友好文件无基线可比、保留本地版的
+	changelogBrief  string            // 上游变更说明概览（终端报告头部；破坏性变更单列）
+	changelogFull   string            // 上游变更说明全文（落盘报告同位置；见 changelogReport）
+	ref             string            // target 的 tag 名或 branch=<名>（stale 文件指向上游同名文件时点名）
+	projectStale    []string          // 项目权威且上游本版也改过的文件（= cls.ProjectOwnedStale，见 ownership.go）
+	staleDiff       map[string]string // stale 文件的行数差对照（路径 → 「+N −M」，见 lineDiff）
+	upstreamCopyDir string            // stale 文件上游副本目录（执行形态才有；预演为空）
+	changelogHint   string            // CHANGELOG.md 迁移提示（见 changelogMigrationHint；空串不打印）
 }
 
 // hasConflictMarkers 是否有文件留着冲突标记（这样的树编译必败）。
@@ -862,8 +909,11 @@ func (rc reportContext) hasConflictMarkers() bool {
 }
 
 // writeReport 报告主输出。判脏清单与 Q3/Q7 的「保留」分开计数（前者是闸、
-// 后者是删除传播/自有文件）；仅本地改过而上游未改的文件（KeptLocal）同样
-// 单列，不计入「保留」。
+// 后者是删除传播/自有文件）；仅本地改过而上游未改的文件（KeptLocal）与
+// 项目权威的保留（ProjectOwned——所有权裁决，不是八象限结论）同样不计入
+// 「保留」。判脏清单里平台权威的 .claude 树模板维护文件行尾带去向提示；
+// 项目权威且上游本版改过的文件（ProjectOwnedStale）单列对照去向；本地
+// CHANGELOG.md 滞留模板版本节时给出迁移提示。
 func writeReport(w io.Writer, cls Classification, res ApplyResult, rc reportContext) {
 	title := "模板升级报告"
 	if rc.bootstrap {
@@ -878,29 +928,68 @@ func writeReport(w io.Writer, cls Classification, res ApplyResult, rc reportCont
 		// 再讲这次升级动了哪些文件
 		fmt.Fprint(w, rc.changelogBrief)
 	}
-	dirty := map[string]bool{}
+	// 判脏清单滤掉项目权威路径：applyOwnership 把它们的决策改写为保留、
+	// 判脏收集发生在改写之后，生产路径进不来；这里再守一道——直驱
+	// writeReport 的输入（落盘报告、单测）同样按所有权口径过滤
+	dirtyList := make([]string, 0, len(rc.dirty))
 	for _, f := range rc.dirty {
+		if OwnershipOf(f) != OwnProject {
+			dirtyList = append(dirtyList, f)
+		}
+	}
+	dirty := map[string]bool{}
+	for _, f := range dirtyList {
 		dirty[f] = true
 	}
 	keptLocal := map[string]bool{}
 	for _, p := range cls.KeptLocal {
 		keptLocal[p] = true
 	}
+	projectOwned := map[string]bool{}
+	for _, p := range cls.ProjectOwned {
+		projectOwned[p] = true
+	}
 	keepCount := 0
 	for _, d := range cls.Decisions {
-		// 判脏翻转成的保留不计入「保留」（闸单独计）；本地改动保留单列
-		if d.Action == ActKeep && !dirty[d.Path] && !keptLocal[d.Path] {
+		// 判脏翻转成的保留不计入「保留」（闸单独计）；本地改动保留单列；
+		// 项目权威的保留是所有权裁决，同样不计入
+		if d.Action == ActKeep && !dirty[d.Path] && !keptLocal[d.Path] && !projectOwned[d.Path] {
 			keepCount++
 		}
 	}
 	fmt.Fprintf(w, "接收 %d / 删除 %d / 判脏 %d / 跳过 %d / 保留 %d\n",
 		countAction(cls, ActReceive), countAction(cls, ActDelete),
-		len(rc.dirty), countAction(cls, ActSkip), keepCount)
+		len(dirtyList), countAction(cls, ActSkip), keepCount)
+	// 判脏清单（落盘报告里唯一一份；终端在报告之前另有 ⚠️ 闸行）。模板
+	// 维护文件的判脏行尾带去向提示：正解是回流上游或迁入项目约定目录
+	if len(dirtyList) > 0 {
+		fmt.Fprintf(w, "判脏文件（本地与上游都改过）：\n")
+		for _, f := range dirtyList {
+			fmt.Fprintf(w, "  %s%s\n", f, dirtyHintSuffix(f))
+		}
+	}
 	if n := len(cls.KeptLocal); n > 0 {
 		fmt.Fprintf(w, "本地改动保留 %d（相对上次升级的基线，上游未改这些文件，本地版本原样保留）：\n", n)
 		for _, p := range cls.KeptLocal {
 			fmt.Fprintf(w, "  %s\n", p)
 		}
+	}
+	// 项目权威且上游本版也改过的文件：所有权裁决保留本地、不接收，列出
+	// 对照去向——执行形态指落好的上游副本，预演指上游 ref 的同名文件
+	if len(rc.projectStale) > 0 {
+		fmt.Fprintf(w, "项目权威文件（上游有更新，未接收）：\n")
+		for _, p := range rc.projectStale {
+			if rc.upstreamCopyDir != "" {
+				fmt.Fprintf(w, "  %s（%s）→ 副本 %s\n", p, rc.staleDiff[p],
+					filepath.Join(rc.upstreamCopyDir, filepath.FromSlash(p)))
+			} else {
+				fmt.Fprintf(w, "  %s（%s）→ 上游 %s 的同名文件\n", p, rc.staleDiff[p], rc.ref)
+			}
+		}
+	}
+	// CHANGELOG.md 迁移提示：本地件原样带着基线的模板版本节，可自行删除
+	if rc.changelogHint != "" {
+		fmt.Fprint(w, rc.changelogHint)
 	}
 	// 追加友好文件（.gitignore）自动三方合并的结果段：合净的、冲突交判脏
 	// 出路的、无基线保留本地的三类各自列明；三类皆空不打印本段

@@ -151,6 +151,13 @@ const changelogPointerLine = "  （其余条目全文见落盘报告）\n"
 // 只计数，末行指向全文位置；full=true 是落盘全文：全部小节全部条目原样。
 // 清单为空返回空串——上游没有增量时报告不留空段。
 func RenderChangelogDelta(rs []ChangelogRelease, full bool) string {
+	return renderChangelogDelta(rs, full, false)
+}
+
+// renderChangelogDelta 渲染内核。noBaseline 为真（自举首跑，没有装时基线
+// 可比）时头行改「无基线，仅展示最新一版」：此时的清单恒为最新一版，
+// 版本计数头行会让使用者误读成「N 版累积增量」。
+func renderChangelogDelta(rs []ChangelogRelease, full, noBaseline bool) string {
 	if len(rs) == 0 {
 		return ""
 	}
@@ -160,7 +167,11 @@ func RenderChangelogDelta(rs []ChangelogRelease, full bool) string {
 			sb.WriteString("    - " + item + "\n")
 		}
 	}
-	fmt.Fprintf(&sb, "上游变更说明（%d 版）：\n", len(rs))
+	if noBaseline {
+		fmt.Fprintf(&sb, "上游变更说明（无基线，仅展示最新一版）：\n")
+	} else {
+		fmt.Fprintf(&sb, "上游变更说明（%d 版）：\n", len(rs))
+	}
 	for _, r := range rs {
 		head := "  v" + r.Version
 		if r.Version == templateUnreleased {
@@ -219,7 +230,9 @@ func truncateHead(s string, n int) string {
 // changelogReport 升级报告的上游变更说明输入：解析上游树的变更记录、对照
 // 装时基线树算增量，brief 给终端报告（概览）、full 给落盘报告（全文）。
 // 上游树没有变更记录时两者皆空（报告不留空段）；任一步出错降级为一行指路
-// 文案，不阻塞升级。baseDir 为空（自举流程）或基线读取失败时按无基线处理。
+// 文案，不阻塞升级。baseDir 为空（自举流程）或基线读取失败时按无基线处理
+// ——头行标注只随前者：自举首跑显式标注「无基线，仅展示最新一版」，基线
+// 树缺变更记录只按空基线算增量、头行维持版本计数。
 func changelogReport(baseDir, targetDir string, dryRun bool, ref string) (brief, full string) {
 	targetData, err := os.ReadFile(filepath.Join(targetDir, templateChangelogFile))
 	if err != nil {
@@ -238,7 +251,8 @@ func changelogReport(baseDir, targetDir string, dryRun bool, ref string) (brief,
 	if err != nil {
 		return degradedChangelogBrief(err), degradedChangelogBrief(err)
 	}
-	brief, full = RenderChangelogDelta(delta, false), RenderChangelogDelta(delta, true)
+	noBaseline := baseDir == ""
+	brief, full = renderChangelogDelta(delta, false, noBaseline), renderChangelogDelta(delta, true, noBaseline)
 	if dryRun {
 		// 预演零写盘：指向行改指上游 ref 的 CHANGELOG.md
 		brief = strings.ReplaceAll(brief, changelogPointerLine,

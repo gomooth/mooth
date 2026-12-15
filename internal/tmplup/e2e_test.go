@@ -1182,6 +1182,84 @@ func TestAutoMergeNoBaseKeepsLocal(t *testing.T) {
 	}
 }
 
+// TestGateCountsFollowOwnership 闸行与确认闸按所有权口径计数：追加友好文件
+// （.gitignore）随后走自动三方合并（首跑恒保留本地版），不进判脏闸行的
+// 清单与计数、也不进首跑确认闸的「将接收」清单与计数——终端闸行与报告
+// 判脏数是同一本账，确认闸不再预告一个实际会被保留的「接收」。
+func TestGateCountsFollowOwnership(t *testing.T) {
+	// 上游：gen1 基线带 .gitignore 与 docs/guide.md；gen2 改 .gitignore
+	//（与本地尾部追加可合净的中段插入）与 docs/guide.md 第 4 行（双边同点）
+	up := t.TempDir()
+	git(t, up, "init", "-q", "-b", "main")
+	mkTree(t, up, map[string]string{
+		".mooth/layout": "TEMPLATE_LAYOUT_V6",
+		".gitignore":    gitignoreBase,
+		"docs/guide.md": fiveLineDoc("base"),
+		"CLAUDE.md":     "# 模板说明\n",
+		"go.mod":        "module server-api\n\ngo 1.27\n",
+		"internal/a.go": "package internal\n",
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen1")
+	git(t, up, "tag", "v0.1.0")
+	head1 := gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{
+		".gitignore":    "bin/\ndist/\n*.log\n",
+		"docs/guide.md": fiveLineDoc("upstream"),
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
+	git(t, up, "tag", "v0.2.0")
+
+	// 预演：判脏实为两件（.gitignore 与 docs/guide.md），闸行只列平台权威
+	// 的 docs/guide.md——.gitignore 由自动合并段收走（试算合净）
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth/layout": "TEMPLATE_LAYOUT_V6",
+		".gitignore":    gitignoreBase + "local-appended\n",
+		"docs/guide.md": fiveLineDoc("local"),
+		"CLAUDE.md":     localCLAUDEmd,
+		"internal/a.go": "package internal\n",
+	})
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", DryRun: true, Out: &report}); err != nil {
+		t.Fatal(err)
+	}
+	out := report.String()
+	if !strings.Contains(out, "⚠️ 判脏 1 文件") || !strings.Contains(out, "\n  docs/guide.md\n") {
+		t.Fatalf("判脏闸行应只列平台权威的 docs/guide.md:\n%s", out)
+	}
+	if strings.Count(out, "\n  .gitignore\n") != 0 {
+		t.Fatalf("追加友好文件不得进判脏闸行清单:\n%s", out)
+	}
+	if !strings.Contains(out, "追加友好文件（.gitignore）自动三方合并：") {
+		t.Fatalf("自动合并段应照常列出试算结果:\n%s", out)
+	}
+
+	// 首跑确认闸（无 --yes）：追加友好的共有差异不进「将接收」，单独列明
+	// 保留去向；接收计数只数真接收——internal/a.go 的共有差异（CLAUDE.md
+	// 是项目权威且本地没有，所有权裁决跳过不复活，不占接收数）
+	up2, _ := buildUpstreamWithGitignore(t, "bin/\ndist/\n*.log\n")
+	repo2 := buildUser(t, map[string]string{
+		".mooth-layout": "TEMPLATE_LAYOUT_V6",
+		".gitignore":    gitignoreBase + "local-appended\n",
+		"internal/a.go": "package internal\n",
+	})
+	var confirm strings.Builder
+	if err := Upgrade(repo2, Options{Source: up2, Out: &confirm}); err != nil {
+		t.Fatal(err)
+	}
+	cout := confirm.String()
+	if !strings.Contains(cout, "首跑对拍：接收 1 个与上游不同的文件") {
+		t.Fatalf("确认闸接收计数应只数真接收:\n%s", cout)
+	}
+	if strings.Contains(cout, "将接收: .gitignore") {
+		t.Fatalf("追加友好文件不得进「将接收」清单:\n%s", cout)
+	}
+	if !strings.Contains(cout, "追加友好保留: .gitignore（本地版保留") {
+		t.Fatalf("确认闸应单独列明追加友好保留:\n%s", cout)
+	}
+}
+
 // TestAutoMergeDryRunWritesNothing 预演形态的追加友好自动合并：merge-file
 // -p 试算、零写盘——.gitignore 逐字节原样、git status 干净；报告段照常
 // 列出试算结果，判脏数与执行形态同口径（合净的不计判脏）。
@@ -1219,5 +1297,205 @@ func TestAutoMergeDryRunWritesNothing(t *testing.T) {
 	}
 	if !strings.Contains(out, "/ 判脏 0 /") {
 		t.Fatalf("预演的判脏数应与执行形态同口径:\n%s", out)
+	}
+}
+
+// TestProjectOwnedStaleCopyOnlyAfterSuccess 项目权威且上游本版也改过的文件
+// （stale）：预演零写盘——不落副本目录，报告指向上游 ref 的同名文件；真
+// 升级后副本落在 .mooth/upgrade/upstream/<ts>/（内容等于上游版），报告
+// 点名副本路径；本地文件保持本地版（所有权裁决不被对照副本越过）。
+func TestProjectOwnedStaleCopyOnlyAfterSuccess(t *testing.T) {
+	up := t.TempDir()
+	git(t, up, "init", "-q", "-b", "main")
+	mkTree(t, up, map[string]string{
+		".mooth/layout":     "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore": dotMoothGitignore,
+		"go.mod":            "module server-api\n\ngo 1.27\n",
+		"CLAUDE.md":         "# 模板说明 v1\n",
+		"internal/a.go":     "package internal\n",
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen1")
+	git(t, up, "tag", "v0.1.0")
+	head1 := gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{
+		"CLAUDE.md":     "# 模板说明 v2\n",
+		"internal/a.go": "package internal // v2\n",
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
+	git(t, up, "tag", "v0.2.0")
+
+	upstreamClaude := "# 模板说明 v2\n"
+	localClaude := "# 项目说明（本地版）\n"
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth/layout":     "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore": dotMoothGitignore,
+		"CLAUDE.md":         localClaude,
+		"internal/a.go":     "package internal\n",
+	})
+	upstreamCopyRoot := filepath.Join(repo, moothpaths.UpstreamDir)
+
+	// 预演：零写盘——不建上游副本目录，报告指向上游同名文件
+	var preview strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", DryRun: true, Out: &preview}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(upstreamCopyRoot); !os.IsNotExist(err) {
+		t.Fatalf("预演不得创建上游副本目录: %v", err)
+	}
+	out := preview.String()
+	if !strings.Contains(out, "项目权威文件（上游有更新，未接收）：") ||
+		!strings.Contains(out, "  CLAUDE.md（+1 −1）→ 上游 v0.2.0 的同名文件") {
+		t.Fatalf("预演报告应指向上游同名文件:\n%s", out)
+	}
+	if got := readTree(t, repo)["CLAUDE.md"]; got != localClaude {
+		t.Fatalf("预演不得改写本地 CLAUDE.md, 实得 %q", got)
+	}
+
+	// 真升级：副本落 .mooth/upgrade/upstream/<ts>/，报告点名副本路径
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Out: &report}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(upstreamCopyRoot)
+	if err != nil {
+		t.Fatalf("升级后应有上游副本目录: %v", err)
+	}
+	var tsDir string
+	for _, e := range entries {
+		if e.IsDir() {
+			tsDir = e.Name()
+			break
+		}
+	}
+	if tsDir == "" {
+		t.Fatalf("上游副本目录下应有按时间戳的副本目录: %v", entries)
+	}
+	copied, err := os.ReadFile(filepath.Join(upstreamCopyRoot, tsDir, "CLAUDE.md"))
+	if err != nil {
+		t.Fatalf("副本应保留相对路径: %v", err)
+	}
+	if string(copied) != upstreamClaude {
+		t.Fatalf("副本内容应等于上游版, 实得 %q", copied)
+	}
+	if got := readTree(t, repo)["CLAUDE.md"]; got != localClaude {
+		t.Fatalf("升级后本地 CLAUDE.md 应保持本地版, 实得 %q", got)
+	}
+	wantCopyLine := "  CLAUDE.md（+1 −1）→ 副本 " + filepath.Join(upstreamCopyRoot, tsDir, "CLAUDE.md")
+	if !strings.Contains(report.String(), wantCopyLine) {
+		t.Fatalf("执行报告应点名副本路径:\n%s", report.String())
+	}
+}
+
+// TestForceDoesNotTouchProjectOwned --force 语义收窄：判脏覆盖只对平台权威
+// 文件生效；项目权威文件（CLAUDE.md/README.md/CHANGELOG.md/.claude/rules/
+// project/）即使本地与上游都改过也不被覆盖，平台权威的 Makefile 照旧覆盖。
+func TestForceDoesNotTouchProjectOwned(t *testing.T) {
+	up := t.TempDir()
+	git(t, up, "init", "-q", "-b", "main")
+	mkTree(t, up, map[string]string{
+		".mooth/layout":              "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore":          dotMoothGitignore,
+		"go.mod":                     "module server-api\n\ngo 1.27\n",
+		"CLAUDE.md":                  "# 模板说明 v1\n",
+		"README.md":                  "# 模板 README v1\n",
+		"CHANGELOG.md":               "# 变更记录\n\n## v0.1.0（2026-12-01）\n- 初始版本\n",
+		".claude/rules/project/x.md": "project rule v1\n",
+		"Makefile":                   "build v1\n",
+		"internal/a.go":              "package internal\n",
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen1")
+	git(t, up, "tag", "v0.1.0")
+	head1 := gitHeadOf(t, up)
+	mkTree(t, up, map[string]string{
+		"CLAUDE.md":                  "# 模板说明 v2\n",
+		"README.md":                  "# 模板 README v2\n",
+		"CHANGELOG.md":               "# 变更记录\n\n## 未发布\n- 新功能\n\n## v0.1.0（2026-12-01）\n- 初始版本\n",
+		".claude/rules/project/x.md": "project rule v2\n",
+		"Makefile":                   "build v2\n",
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen2")
+	git(t, up, "tag", "v0.2.0")
+
+	local := map[string]string{
+		"CLAUDE.md":                  "# 项目说明（本地版）\n",
+		"README.md":                  "# 项目 README（本地版）\n",
+		"CHANGELOG.md":               "# 变更记录（本项目）\n\n## v0.1.0（2026-12-01）\n- 本项目起步\n",
+		".claude/rules/project/x.md": "项目自己的规则\n",
+		"Makefile":                   "build local\n",
+	}
+	repo := buildUserWithOrigin(t, head1, map[string]string{
+		".mooth/layout":              "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore":          dotMoothGitignore,
+		"CLAUDE.md":                  local["CLAUDE.md"],
+		"README.md":                  local["README.md"],
+		"CHANGELOG.md":               local["CHANGELOG.md"],
+		".claude/rules/project/x.md": local[".claude/rules/project/x.md"],
+		"Makefile":                   local["Makefile"],
+		"internal/a.go":              "package internal\n",
+	})
+
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Tag: "v0.2.0", Force: true, Out: &report}); err != nil {
+		t.Fatal(err)
+	}
+	tree := readTree(t, repo)
+	for _, p := range []string{"CLAUDE.md", "README.md", "CHANGELOG.md", ".claude/rules/project/x.md"} {
+		if tree[p] != local[p] {
+			t.Fatalf("--force 不应覆盖项目权威文件 %s:\n本地版:\n%s\n实得:\n%s", p, local[p], tree[p])
+		}
+	}
+	if tree["Makefile"] != "build v2\n" {
+		t.Fatalf("--force 应覆盖平台权威的判脏文件 Makefile, 实得 %q", tree["Makefile"])
+	}
+}
+
+// TestBootstrapKeepsProjectOwned 首跑对拍保留项目权威文件：--yes 执行后
+// 本地的 CLAUDE.md 与 CHANGELOG.md 原样保留；自举没有基线、不产 stale——
+// 报告无「项目权威文件（上游有更新）」段，也不落上游副本目录。
+func TestBootstrapKeepsProjectOwned(t *testing.T) {
+	up := t.TempDir()
+	git(t, up, "init", "-q", "-b", "main")
+	mkTree(t, up, map[string]string{
+		".mooth/layout":     "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore": dotMoothGitignore,
+		"go.mod":            "module server-api\n\ngo 1.27\n",
+		"CLAUDE.md":         "# 模板说明\n",
+		"CHANGELOG.md":      "# 变更记录\n\n## v0.1.0（2026-12-01）\n- 初始版本\n",
+		"internal/a.go":     "package internal\n",
+	})
+	git(t, up, "add", "-A")
+	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen1")
+	git(t, up, "tag", "v0.1.0")
+
+	localClaude := "# 项目说明（本地版）\n"
+	localChangelog := "# 变更记录（本项目）\n\n## v0.1.0（2026-12-01）\n- 本项目起步\n"
+	repo := buildUser(t, map[string]string{
+		".mooth/layout":     "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore": dotMoothGitignore,
+		"CLAUDE.md":         localClaude,
+		"CHANGELOG.md":      localChangelog,
+		"internal/a.go":     "package internal\n",
+	})
+
+	var report strings.Builder
+	if err := Upgrade(repo, Options{Source: up, Yes: true, Out: &report}); err != nil {
+		t.Fatal(err)
+	}
+	tree := readTree(t, repo)
+	if tree["CLAUDE.md"] != localClaude {
+		t.Fatalf("首跑对拍不应覆盖本地 CLAUDE.md, 实得 %q", tree["CLAUDE.md"])
+	}
+	if tree["CHANGELOG.md"] != localChangelog {
+		t.Fatalf("首跑对拍不应覆盖本地 CHANGELOG.md, 实得 %q", tree["CHANGELOG.md"])
+	}
+	if strings.Contains(report.String(), "项目权威文件（上游有更新") {
+		t.Fatalf("自举没有基线，不应有 stale 段:\n%s", report.String())
+	}
+	if _, err := os.Stat(filepath.Join(repo, moothpaths.UpstreamDir)); !os.IsNotExist(err) {
+		t.Fatalf("自举无 stale 不应建上游副本目录: %v", err)
 	}
 }

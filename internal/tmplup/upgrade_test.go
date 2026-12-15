@@ -1232,3 +1232,59 @@ func TestResolveBaseTagFallbackCheckoutFullRef(t *testing.T) {
 		t.Fatalf("回退时应提示已改按 tag 取基线: %s", w.String())
 	}
 }
+
+// TestReportDirtyHintForPlatformRules 判脏清单的模板维护文件去向提示：
+// 平台权威的 .claude 树文件（顶层规则文件/技能/CLAUDE.md）判脏时行尾带
+// 去向提示——正解是回流上游或迁入项目约定目录；普通平台文件不带提示，
+// 项目权威路径则根本不进判脏清单（applyOwnership 改写在判脏收集之前，
+// writeReport 对直驱输入同样守这道口径）。
+func TestReportDirtyHintForPlatformRules(t *testing.T) {
+	cls := Classification{
+		Decisions: []FileDecision{
+			{".claude/rules/jwt.md", ActDirty, Q2},
+			{"Makefile", ActDirty, Q2},
+		},
+	}
+	var sb strings.Builder
+	writeReport(&sb, cls, ApplyResult{}, reportContext{dirty: []string{
+		".claude/rules/jwt.md", "Makefile", ".claude/rules/project/x.md",
+	}})
+	out := sb.String()
+	const wantHint = "  ← 模板维护文件，勿就地修改——平台规则修正请回流上游，项目约定迁入 .claude/rules/project/"
+	if !strings.Contains(out, "\n  .claude/rules/jwt.md"+wantHint+"\n") {
+		t.Fatalf("判脏的 .claude/rules 顶层文件应带去向提示:\n%s", out)
+	}
+	if !strings.Contains(out, "\n  Makefile\n") {
+		t.Fatalf("普通平台文件的判脏行不应带提示:\n%s", out)
+	}
+	if !strings.Contains(out, "判脏 2 ") {
+		t.Fatalf("判脏计数应按过滤后的清单（项目权威不占判脏数）:\n%s", out)
+	}
+	if strings.Contains(out, ".claude/rules/project/x.md") {
+		t.Fatalf("项目权威文件不应出现在判脏清单:\n%s", out)
+	}
+}
+
+// TestChangelogMigrationHint CHANGELOG.md 迁移提示：本地件原样带着基线的
+// 模板版本节标题时逐行列出、提示可自行删除；无重合或基线为空时不提示。
+func TestChangelogMigrationHint(t *testing.T) {
+	base := []byte("# 变更记录\n\n## v0.1.0（2026-12-01）\n- 初始版本\n\n## v0.2.0\n- 新功能\n")
+	ours := []byte("# 本项目变更记录\n\n## v0.1.0（2026-12-01）\n- 初始版本\n\n## 本项目 v1\n- 自己的记录\n")
+
+	hint := changelogMigrationHint(ours, base)
+	if !strings.Contains(hint, "检测到含模板的版本节 1 个（逐行）") ||
+		!strings.Contains(hint, "  ## v0.1.0（2026-12-01）\n") || !strings.Contains(hint, "可自行删除") {
+		t.Fatalf("含模板版本节时应逐行列出并可自行删除, 实得:\n%s", hint)
+	}
+	if strings.Contains(hint, "v0.2.0") {
+		t.Fatalf("ours 没有的版本节不应列出:\n%s", hint)
+	}
+	// ours 不含基线任何版本节标题 → 无提示
+	if got := changelogMigrationHint([]byte("# 本项目变更记录\n\n## 本项目 v1\n"), base); got != "" {
+		t.Fatalf("无重合版本节不应提示, 实得:\n%s", got)
+	}
+	// base 为空 → 无提示
+	if got := changelogMigrationHint(ours, nil); got != "" {
+		t.Fatalf("基线为空不应提示, 实得:\n%s", got)
+	}
+}
