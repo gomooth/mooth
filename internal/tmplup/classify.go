@@ -78,6 +78,8 @@ type Classification struct {
 	TemplateModules    []string // 模板模块（base ∪ target 同名并集）
 	NewTemplateModules []string // target 有 ours 无的模板模块（报告突出/自举跳过）
 	KeptLocal          []string // 本地改过而上游未改的文件（保留本地版，不判脏）
+	ProjectOwned       []string // 因项目权威而保留本地的路径（见 ownership.go）
+	ProjectOwnedStale  []string // 项目权威且上游本版也改过（不含 CHANGELOG.md）
 }
 
 // structuralPaths 结构化特例：不走字节级八象限（专用合并或重生成）。
