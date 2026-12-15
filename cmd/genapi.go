@@ -37,7 +37,7 @@ modules/<m>/internal/service/<face>/<domain>/，路由分组文件落面包。
   mooth gen-api -c user -m order -d product -e all --force
 
 重跑时，内容与生成结果不同的已有文件默认不覆盖（报错列出这些文件）：
-加 --force 覆盖（覆盖前原文件备份到 .mooth-gen-backup/<时间戳>/），或手工合并后重跑；
+加 --force 覆盖（覆盖前原文件备份到 .mooth/gen-backup/<时间戳>/），或手工合并后重跑；
 --dry-run 只列出将要写入与将会冲突的文件，不写入任何文件。
 交互式终端下逐个询问是否覆盖，非交互环境（stdin 非 TTY 或 --no-interactive）缺 --force 即拒绝。
 
@@ -120,7 +120,7 @@ func init() {
 	genAPICmd.Flags().StringVarP(&domain, "domain", "d", "", "业务域（modules/<m>/<face>/<domain>/；缺省与模块同名）")
 	genAPICmd.Flags().StringVarP(&endpoint, "endpoint", "e", "all", "端点类型: all/read/write")
 	genAPICmd.Flags().BoolVarP(&public, "public", "", false, "挂公开组（默认挂受保护组 protected——fail-secure 默认）")
-	genAPICmd.Flags().BoolVar(&forceOverwrite, "force", false, "用生成结果覆盖内容不同的已有文件（覆盖前原文件备份到 .mooth-gen-backup/）")
+	genAPICmd.Flags().BoolVar(&forceOverwrite, "force", false, "用生成结果覆盖内容不同的已有文件（覆盖前原文件备份到 .mooth/gen-backup/）")
 	genAPICmd.Flags().BoolVar(&genAPIDryRun, "dry-run", false, "只列出将要写入与将会冲突的文件，不写入任何文件")
 
 	// 不再标记为必填参数，因为有交互式模式
@@ -229,7 +229,7 @@ func overwriteConfirm() func(string) (bool, error) {
 		err := huh.NewForm(huh.NewGroup(
 			huh.NewConfirm().
 				Title(fmt.Sprintf("%s 与生成结果不同，用生成结果覆盖？", path)).
-				Description("选「是」：原文件先备份到 .mooth-gen-backup/ 再覆盖；选「否」：保持原文件").
+				Description("选「是」：原文件先备份到 .mooth/gen-backup/ 再覆盖；选「否」：保持原文件").
 				Affirmative("是").
 				Negative("否").
 				Value(&yes),

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 域文件相对路径（覆盖保护用例的落点与清单断言）。
@@ -98,7 +99,7 @@ func readTree(t *testing.T, root string) map[string]string {
 	return tree
 }
 
-// backupSubdirs .mooth-gen-backup/ 下的子目录名（按名序）。
+// backupSubdirs .mooth/gen-backup/ 下的子目录名（按名序）。
 func backupSubdirs(t *testing.T, root string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(root, backupRootDir))
@@ -215,7 +216,7 @@ func TestGenerateAPISameContentIsNoop(t *testing.T) {
 }
 
 // TestGenerateAPIForceBacksUp Force 覆盖：被覆盖文件先复制到
-// .mooth-gen-backup/<时间戳>/（保持相对路径）再写入；再次覆盖得到新的备份目录，
+// .mooth/gen-backup/<时间戳>/（保持相对路径）再写入；再次覆盖得到新的备份目录，
 // 先前的备份保留。
 func TestGenerateAPIForceBacksUp(t *testing.T) {
 	root := setupOverwriteProject(t)
@@ -263,6 +264,53 @@ func TestGenerateAPIForceBacksUp(t *testing.T) {
 	}
 	if !backups[firstHandWritten] || !backups[secondHandWritten] {
 		t.Errorf("两次覆盖前的内容应各有一份备份，实际备份目录: %v", subs)
+	}
+}
+
+// TestForceBackupUnderDotMooth Force 覆盖的备份迁入 .mooth/gen-backup/<时间戳>/：
+// 备份保持 <原相对路径> 镜像布局、备份根自带 .gitignore；仓根不再散落
+// .mooth-gen-backup（旧落点退役）。
+func TestForceBackupUnderDotMooth(t *testing.T) {
+	root := setupOverwriteProject(t)
+	if err := GenerateAPI(genInfo()); err != nil {
+		t.Fatalf("首次生成失败: %v", err)
+	}
+	handWritten := rewriteService(t, root, "覆盖前")
+	force := genInfo()
+	force.Force = true
+	if err := GenerateAPI(force); err != nil {
+		t.Fatalf("Force 覆盖应成功，实际: %v", err)
+	}
+
+	entries, err := os.ReadDir(filepath.Join(root, ".mooth", "gen-backup"))
+	if err != nil {
+		t.Fatalf("Force 覆盖后 .mooth/gen-backup 应存在: %v", err)
+	}
+	var stamps []string
+	for _, e := range entries {
+		if e.IsDir() {
+			stamps = append(stamps, e.Name())
+		}
+	}
+	if len(stamps) != 1 {
+		t.Fatalf(".mooth/gen-backup 下应恰有一个时间戳子目录，实际: %v", stamps)
+	}
+	if _, perr := time.Parse(backupTimeLayout, stamps[0]); perr != nil {
+		t.Errorf("备份子目录应为时间戳形态（%s），实际 %q: %v", backupTimeLayout, stamps[0], perr)
+	}
+	// 备份保持 <原相对路径> 镜像布局
+	if got := readProjectFile(t, root, filepath.Join(".mooth", "gen-backup", stamps[0], serviceFileRel)); got != handWritten {
+		t.Errorf("备份应是覆盖前的手写内容，实际:\n%s", got)
+	}
+	ignore, err := os.ReadFile(filepath.Join(root, ".mooth", "gen-backup", ".gitignore"))
+	if err != nil {
+		t.Fatalf(".mooth/gen-backup 应自带 .gitignore: %v", err)
+	}
+	if string(ignore) != "*" {
+		t.Errorf("备份目录 .gitignore 内容应为 *，实际 %q", ignore)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".mooth-gen-backup")); !os.IsNotExist(err) {
+		t.Errorf("仓根不应再散落 .mooth-gen-backup（旧落点退役）: %v", err)
 	}
 }
 

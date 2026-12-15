@@ -336,7 +336,7 @@ func TestUpgradeRestoreOnBadTarget(t *testing.T) {
 	if !strings.Contains(cfg, "strict = false") {
 		t.Fatalf("配置段应恢复原文（含用户值）:\n%s", cfg)
 	}
-	if _, statErr := os.Stat(filepath.Join(target, ".mooth-upgrade-backup-rbac")); statErr == nil {
+	if _, statErr := os.Stat(filepath.Join(target, ".mooth", "upgrade", "backup-rbac")); statErr == nil {
 		t.Fatal("备份目录不应残留")
 	}
 }
@@ -376,13 +376,17 @@ func TestUpgradeInvalidName(t *testing.T) {
 // 根级 .gitignore 已在备份根时，保留提示的忽略规则写入跳过——覆盖成 * 会
 // 毁掉模块自带的忽略规则。
 func TestNoteKeptBackupKeepsModuleGitignore(t *testing.T) {
-	backupDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(backupDir, ".gitignore"), []byte("build/\n"), 0o644); err != nil {
+	backupRoot, backupRel := t.TempDir(), "backup-rbac"
+	// 生产形态备份目录已存在（模块整树 rename 落位）
+	if err := os.MkdirAll(filepath.Join(backupRoot, backupRel), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backupRoot, backupRel, ".gitignore"), []byte("build/\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	noteKeptBackup(io.Discard, backupDir)
-	got, err := os.ReadFile(filepath.Join(backupDir, ".gitignore"))
+	noteKeptBackup(io.Discard, backupRoot, backupRel)
+	got, err := os.ReadFile(filepath.Join(backupRoot, backupRel, ".gitignore"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,9 +398,9 @@ func TestNoteKeptBackupKeepsModuleGitignore(t *testing.T) {
 // TestNoteKeptBackupWritesGitignore 没有自带 .gitignore 的模块：保留提示
 // 写入内容为 * 的 .gitignore（备份不出现在 git status 里）。
 func TestNoteKeptBackupWritesGitignore(t *testing.T) {
-	backupDir := t.TempDir()
-	noteKeptBackup(io.Discard, backupDir)
-	got, err := os.ReadFile(filepath.Join(backupDir, ".gitignore"))
+	backupRoot, backupRel := t.TempDir(), "backup-rbac"
+	noteKeptBackup(io.Discard, backupRoot, backupRel)
+	got, err := os.ReadFile(filepath.Join(backupRoot, backupRel, ".gitignore"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -903,4 +907,68 @@ func TestUpgradeDryRunHeadTargetShowsHeadForm(t *testing.T) {
 	if !strings.Contains(buf.String(), "（目标为主干当前内容，无途经版本）") {
 		t.Errorf("HEAD 目标应说明无途经版本:\n%s", buf.String())
 	}
+}
+
+// TestModuleBackupUnderDotMooth 模块升级备份迁入 .mooth/upgrade/backup-<模块>/：
+// 中断残留的备份在归还指引里点名新路径；--merge 留冲突而保留的备份落同一新路径、
+// 自带内容为 * 的 .gitignore（不出现在 git status 里），输出也写明它的位置。
+func TestModuleBackupUnderDotMooth(t *testing.T) {
+	backupRel := filepath.Join(".mooth", "upgrade", "backup-rbac")
+
+	t.Run("中断残留的归还指引点名新路径", func(t *testing.T) {
+		market, target, cache := buildFxFixture(t)
+		fxInstall(t, market, target, cache, "0.1.0")
+		// 残留形态：备份父目录在上次升级时已建立
+		if err := os.MkdirAll(filepath.Join(target, ".mooth", "upgrade"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(target, "modules", "rbac"),
+			filepath.Join(target, backupRel)); err != nil {
+			t.Fatal(err)
+		}
+		err := Upgrade(fxUpgradeOpts(market, target, cache, "0.2.0"))
+		if err == nil {
+			t.Fatal("模块缺失应拒绝")
+		}
+		if !strings.Contains(err.Error(), backupRel) {
+			t.Fatalf("归还指引应点名新路径 %s: %v", backupRel, err)
+		}
+	})
+
+	t.Run("留冲突保留的备份落新路径且自带 .gitignore", func(t *testing.T) {
+		market, target, cache := buildFxFixture(t)
+		fxInstall(t, market, target, cache, "0.1.0")
+		fxInitTargetRepo(t, target)
+
+		svc := "package rbac\n\nfunc Hello() string { return \"user\" }\n"
+		fxWrite(t, target, "modules/rbac/service.go", svc)
+		fxCommit(t, target, "local change")
+
+		opts := fxUpgradeOpts(market, target, cache, "0.2.0")
+		opts.Merge = true
+		var buf bytes.Buffer
+		opts.Out = &buf
+		if err := Upgrade(opts); !errors.Is(err, ErrMergeConflicts) {
+			t.Fatalf("应为合并冲突，实得: %v", err)
+		}
+
+		backup := filepath.Join(target, backupRel)
+		if _, err := os.Stat(backup); err != nil {
+			t.Fatalf("备份目录应保留在 %s: %v", backupRel, err)
+		}
+		// 备份里是升级前的工作区：本地版本原样在，不是合并结果
+		if got := fxRead(t, filepath.Join(backup, "service.go")); got != svc {
+			t.Fatalf("备份里应是升级前的本地版本:\n%s", got)
+		}
+		if ignore := fxRead(t, filepath.Join(backup, ".gitignore")); ignore != "*\n" {
+			t.Errorf("备份目录应自带内容为 * 的 .gitignore，实际 %q", ignore)
+		}
+		if out := buf.String(); !strings.Contains(out, backupRel) {
+			t.Errorf("输出应写明备份目录的位置 %s:\n%s", backupRel, out)
+		}
+		// 备份目录不出现在 git status 里：不会被连同升级结果一并提交
+		if status := fxGitOut(t, target, "status", "--porcelain"); strings.Contains(status, backupRel) {
+			t.Errorf("备份目录不应出现在 git status 里:\n%s", status)
+		}
+	})
 }

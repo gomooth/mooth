@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gomooth/mooth/internal/importfmt"
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // templateFS 模板资产内嵌（随二进制分发——安装产物不依赖源码磁盘路径）。
@@ -32,7 +33,7 @@ type APIInfo struct {
 	ModuleTitle  string          // 域首字母大写（自动生成）
 	FaceDir      string          // 面目录名（user→userapi 等，自动生成）
 	Public       bool            // --public：显式公开（挂面壳公开组 public，模块命名空间下无 guard；缺省 false=挂受保护组 protected——fail-secure）
-	Force        bool            // --force：用生成结果覆盖内容不同的文件（覆盖前原文件先备份到 .mooth-gen-backup/）
+	Force        bool            // --force：用生成结果覆盖内容不同的文件（覆盖前原文件先备份到 .mooth/gen-backup/）
 	DryRun       bool            // --dry-run：只列出将要写入与将会冲突的文件，不写入任何文件或目录
 	// ConfirmOverwrite 未加 Force 时逐文件询问是否覆盖（交互形态由命令层注入）：
 	// 返回 true 表示同意覆盖该文件（同样先备份）；返回错误表示确认被中止
@@ -63,12 +64,12 @@ var faceDirs = map[string]string{
 	"openapi": "openapi",
 }
 
-// 备份目录：被覆盖文件的原件复制到 <项目根>/.mooth-gen-backup/<YYYYMMDD-HHMMSS>/<原相对路径>。
+// 备份目录：被覆盖文件的原件复制到 <项目根>/.mooth/gen-backup/<YYYYMMDD-HHMMSS>/<原相对路径>。
 // 目录自带内容为 * 的 .gitignore——整个目录不出现在 git status 里，不会被
 // 连同生成结果一并提交，也不挡 upgrade-template 的工作树干净闸（未跟踪项
 // 按未提交改动拒绝升级）。
 const (
-	backupRootDir    = ".mooth-gen-backup"
+	backupRootDir    = moothpaths.GenBackupDir
 	backupTimeLayout = "20060102-150405"
 )
 
@@ -80,7 +81,7 @@ const (
 // 生成前逐个目标文件与磁盘现状比对：文件不存在或内容相同才会写入或跳过；内容
 // 不同的文件默认不覆盖——未加 Force 且未逐文件确认时报错，列出文件与出路
 // （加 Force 覆盖，或手工合并后重跑）；逐文件确认全部不同意时同样零写盘。
-// 确认覆盖的文件（Force 或逐文件同意）先把原文件备份到 .mooth-gen-backup/
+// 确认覆盖的文件（Force 或逐文件同意）先把原文件备份到 .mooth/gen-backup/
 // 再写入。DryRun 只列清单，不写盘。
 func GenerateAPI(info APIInfo) error {
 	_, err := GenerateAPIWithReport(info)
@@ -441,7 +442,7 @@ func readFiles(paths []string) map[string]string {
 }
 
 // backupFiles 覆盖前备份：把 rels（相对项目根）复制到
-// .mooth-gen-backup/<YYYYMMDD-HHMMSS>/<原相对路径>，返回本次备份目录（相对
+// .mooth/gen-backup/<YYYYMMDD-HHMMSS>/<原相对路径>，返回本次备份目录（相对
 // 项目根）。没有文件需要备份时不创建任何目录；全部复制成功后才返回，
 // 调用方随即才可以覆盖。
 func backupFiles(projectRoot string, rels []string) (string, error) {

@@ -67,8 +67,12 @@ func TestUpgradeFlagMutexWithDryRun(t *testing.T) {
 func TestUpgradeCrashRecoveryGuidance(t *testing.T) {
 	market, target, cache := buildFxFixture(t)
 	fxInstall(t, market, target, cache, "0.1.0")
+	// 残留形态：备份父目录在上次升级时已建立
+	if err := os.MkdirAll(filepath.Join(target, ".mooth", "upgrade"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Rename(filepath.Join(target, "modules", "rbac"),
-		filepath.Join(target, ".mooth-upgrade-backup-rbac")); err != nil {
+		filepath.Join(target, ".mooth", "upgrade", "backup-rbac")); err != nil {
 		t.Fatal(err)
 	}
 	err := Upgrade(fxUpgradeOpts(market, target, cache, "0.2.0"))

@@ -18,7 +18,7 @@ import (
 // modulesDir 为模块目录（自身树与清单排除的对象，支持 RemoveOptions.ModulesDir
 // 覆盖语义——基名非 modules 亦正确）。排除被扫模块自身树
 // （modulesDir/<moduleName>，树内引用随树消失）与 rootDir 之下点开头的目录
-// （.git、gen-api 的备份目录 .mooth-gen-backup 等——与 go 工具对 ./... 的约定
+// （.git、gen-api 的备份目录 .mooth/gen-backup 等——与 go 工具对 ./... 的约定
 // 一致：其中的文件不参与编译，不是依赖）。
 // AST 级而非文本 grep：字符串字面量与注释中的模块路径不误报（模板仓
 // guard_test/testhelper 实测存在该场景）。

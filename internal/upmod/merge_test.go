@@ -346,7 +346,7 @@ func TestUpgradeMergeCommittedChange(t *testing.T) {
 	if list := fxStashList(t, target); len(list) != 0 {
 		t.Fatalf("merge 不应产生 stash 条目: %v", list)
 	}
-	if _, err := os.Stat(filepath.Join(target, ".mooth-upgrade-backup-rbac")); err == nil {
+	if _, err := os.Stat(filepath.Join(target, ".mooth", "upgrade", "backup-rbac")); err == nil {
 		t.Fatal("升级成功后备份目录不应残留")
 	}
 }
@@ -399,7 +399,7 @@ func TestUpgradeMergeConflict(t *testing.T) {
 		t.Errorf("有冲突标记时收尾提示应先解决冲突，不应建议直接提交:\n%s", out)
 	}
 	// 冲突留给使用者处理，升级不回滚：备份目录保留（位置与内容见下一个用例）
-	if _, err := os.Stat(filepath.Join(target, ".mooth-upgrade-backup-rbac")); err != nil {
+	if _, err := os.Stat(filepath.Join(target, ".mooth", "upgrade", "backup-rbac")); err != nil {
 		t.Fatalf("冲突留给使用者处理，备份目录应保留: %v", err)
 	}
 }
@@ -427,7 +427,7 @@ func TestUpgradeMergeConflictKeepsBackup(t *testing.T) {
 		t.Fatalf("应为合并冲突，实得: %v", err)
 	}
 
-	backup := filepath.Join(target, ".mooth-upgrade-backup-rbac")
+	backup := filepath.Join(target, ".mooth", "upgrade", "backup-rbac")
 	if _, err := os.Stat(backup); err != nil {
 		t.Fatalf("有冲突标记时应保留备份目录: %v", err)
 	}
@@ -455,7 +455,7 @@ func TestUpgradeMergeConflictKeepsBackup(t *testing.T) {
 		t.Errorf("留有冲突标记时命令以非零退出码结束，不应再报升级完成:\n%s", out)
 	}
 	// 备份目录不出现在 git status 里：不会被连同升级结果一并提交
-	if status := fxGitOut(t, target, "status", "--porcelain"); strings.Contains(status, ".mooth-upgrade-backup-rbac") {
+	if status := fxGitOut(t, target, "status", "--porcelain"); strings.Contains(status, ".mooth/upgrade/backup-rbac") {
 		t.Errorf("备份目录不应出现在 git status 里:\n%s", status)
 	}
 }
@@ -488,7 +488,7 @@ func TestUpgradeMergeManualHandlingWithoutMarkers(t *testing.T) {
 	if strings.Contains(out, "升级完成") {
 		t.Errorf("命令以非零退出码结束，不应再报升级完成:\n%s", out)
 	}
-	if _, err := os.Stat(filepath.Join(target, ".mooth-upgrade-backup-rbac")); err == nil {
+	if _, err := os.Stat(filepath.Join(target, ".mooth", "upgrade", "backup-rbac")); err == nil {
 		t.Fatal("没有冲突标记时备份目录照常清理")
 	}
 }
@@ -623,7 +623,7 @@ func TestUpgradeMergeMissingBaseAborts(t *testing.T) {
 			if b := fxLoadBaseline(t, target); b.Version != "0.1.0" {
 				t.Fatalf("被拒绝时基线不应推进，实得 %s", b.Version)
 			}
-			if _, err := os.Stat(filepath.Join(target, ".mooth-upgrade-backup-rbac")); err == nil {
+			if _, err := os.Stat(filepath.Join(target, ".mooth", "upgrade", "backup-rbac")); err == nil {
 				t.Fatal("写盘之前拒绝，不应留下备份目录")
 			}
 		})
@@ -868,7 +868,7 @@ func TestUpgradeMergeRestoreKeepsUncommittedChange(t *testing.T) {
 	if status := fxGitOut(t, target, "status", "--porcelain", "--", "modules/rbac/internal/model/thing.go"); status != " M modules/rbac/internal/model/thing.go" {
 		t.Fatalf("恢复后未提交的修改应仍在工作区，git status 实得 %q", status)
 	}
-	if _, err := os.Stat(filepath.Join(target, ".mooth-upgrade-backup-rbac")); err == nil {
+	if _, err := os.Stat(filepath.Join(target, ".mooth", "upgrade", "backup-rbac")); err == nil {
 		t.Fatal("恢复成功后备份目录不应残留")
 	}
 }

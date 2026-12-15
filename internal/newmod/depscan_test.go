@@ -129,14 +129,14 @@ func TestScanModuleRefsIgnoresManifest(t *testing.T) {
 }
 
 // TestScanModuleRefsSkipsDotDirs 点开头的目录不参与扫描（与 go 工具对 ./...
-// 的约定一致）：gen-api 覆盖前的备份目录 .mooth-gen-backup 在项目根下镜像了
+// 的约定一致）：gen-api 覆盖前的备份目录 .mooth/gen-backup 在项目根下镜像了
 // 模块的相对路径, 其中的引用不是编译依赖；点开头目录里的坏文件也不该让
 // 扫描报错。普通目录里的引用照常被扫到。
 func TestScanModuleRefsSkipsDotDirs(t *testing.T) {
 	root := t.TempDir()
 	writeGoFile(t, filepath.Join(root, "modules", "example", "module.go"), v4StubSrc("example"))
 	// 备份目录里的 controller.go 原件（镜像 modules/<m>/... 相对路径）
-	writeGoFile(t, filepath.Join(root, ".mooth-gen-backup", "20261209-160008", "modules", "example",
+	writeGoFile(t, filepath.Join(root, ".mooth", "gen-backup", "20261209-160008", "modules", "example",
 		"userapi", "product", "controller.go"),
 		impSrc("product", "server-api/modules/example/internal/service/user/product"))
 	writeGoFile(t, filepath.Join(root, ".scratch", "ref.go"), impSrc("scratch", "server-api/modules/example"))

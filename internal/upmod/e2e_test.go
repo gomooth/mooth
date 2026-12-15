@@ -411,7 +411,7 @@ func TestE2EUpgradeRestoreOnBadTarget(t *testing.T) {
 	if !strings.Contains(string(cfg), "strict = false") {
 		t.Fatalf("配置应恢复原文:\n%s", cfg)
 	}
-	if _, statErr := os.Stat(filepath.Join(app, ".mooth-upgrade-backup-rbac")); statErr == nil {
+	if _, statErr := os.Stat(filepath.Join(app, ".mooth", "upgrade", "backup-rbac")); statErr == nil {
 		t.Fatal("备份目录不应残留")
 	}
 }

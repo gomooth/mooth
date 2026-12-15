@@ -13,6 +13,7 @@ import (
 
 	"github.com/gomooth/mooth/internal/addmod"
 	"github.com/gomooth/mooth/internal/modver"
+	"github.com/gomooth/mooth/internal/moothpaths"
 	"github.com/gomooth/mooth/internal/newmod"
 )
 
@@ -64,10 +65,11 @@ func Upgrade(opts Options) error {
 
 	// 1. 模块不在标准位：非安装器管辖形态（中断残留备份给归还指引）
 	if _, err := os.Stat(moduleRoot); err != nil {
-		backup := filepath.Join(targetRoot, ".mooth-upgrade-backup-"+opts.Name)
+		backupRel := moothpaths.ModuleBackupPrefix + opts.Name
+		backup := filepath.Join(targetRoot, backupRel)
 		if _, berr := os.Stat(backup); berr == nil {
-			return fmt.Errorf("模块 %s 不存在，但仓根存在升级中断的备份（%s）——先移回: mv %s %s，再执行 mooth regen-manifest 修复清单，然后重试升级",
-				opts.Name, backup, backup, moduleRoot)
+			return fmt.Errorf("模块 %s 不存在，但 %s 存在升级中断的备份（%s）——先移回: mv %s %s，再执行 mooth regen-manifest 修复清单，然后重试升级",
+				opts.Name, backupRel, backup, backup, moduleRoot)
 		}
 		return fmt.Errorf("模块 %s 不存在（升级只管辖 add-module 装出的形态，modules/ 下未见该目录）: %w", opts.Name, err)
 	}
@@ -305,7 +307,15 @@ func executeUpgrade(out io.Writer, opts Options, res addmod.Resolved, moduleRoot
 
 	// 备份位：modules/ 之外（防清单重生成把备份树当模块扫进 modules.go——
 	// 备份内含 module.go 标记）；同卷 rename 原子
-	backupDir := filepath.Join(filepath.Dir(modulesDir), ".mooth-upgrade-backup-"+opts.Name)
+	backupRoot := filepath.Dir(modulesDir)
+	backupRel := moothpaths.ModuleBackupPrefix + opts.Name
+	backupDir := filepath.Join(backupRoot, backupRel)
+	// .mooth/upgrade/ 先于 rename 建立（rename 需要目标父目录在盘上）；目录自身
+	// 不留 .gitignore——升级收尾备份被清掉后不残留任何文件，git 忽略规则由
+	// 保留形态的备份目录自带（见 noteKeptBackup）
+	if err := os.MkdirAll(filepath.Join(backupRoot, moothpaths.UpgradeDir), 0o755); err != nil {
+		return fmt.Errorf("创建备份目录失败: %w", err)
+	}
 	_ = os.RemoveAll(backupDir) // 上次异常残留防御
 	if err := os.Rename(moduleRoot, backupDir); err != nil {
 		return fmt.Errorf("备份旧模块树失败: %w", err)
@@ -381,7 +391,7 @@ func executeUpgrade(out io.Writer, opts Options, res addmod.Resolved, moduleRoot
 		// 备份目录里是升级前的工作区原样（含未提交的修改）。文件里留着冲突标记时
 		// 保留它：处理冲突期间可以据此找回升级前的内容
 		fmt.Fprintf(out, "ℹ️  模块 %s 已升到新版，有 %d 个文件留有冲突标记，待处理\n", opts.Name, lm.markerCount())
-		noteKeptBackup(out, backupDir)
+		noteKeptBackup(out, backupRoot, backupRel)
 		fmt.Fprintf(out, "🎉 收尾: 解决合并冲突 → 重启服务（AutoMigrate 补列）→ 跑 %s 自举命令（如 sync-permissions）→ 提交一次获得新基线\n", opts.Name)
 	case len(lm.conflicted) > 0:
 		_ = os.RemoveAll(backupDir)
@@ -396,14 +406,16 @@ func executeUpgrade(out io.Writer, opts Options, res addmod.Resolved, moduleRoot
 	return nil
 }
 
-// noteKeptBackup 备份目录保留下来时提示它的位置。目录里写入内容为 * 的 .gitignore：
+// noteKeptBackup 备份目录保留下来时提示它的位置。目录的 .gitignore 经
+// moothpaths.EnsureIgnoredDir 写入内容为 * 的忽略规则（已有文件不覆盖）：
 // 备份不出现在 git status 里，不会被连同升级结果一并提交。备份是模块整树
-// rename——模块自带根级 .gitignore 已在备份根时跳过写入，覆盖会毁掉它
-// 自带的忽略规则（此时目录内容是否被 git 忽略以模块自己的规则为准）。
-func noteKeptBackup(out io.Writer, backupDir string) {
+// rename——模块自带根级 .gitignore 已在备份根时保持原样（此时目录内容是否
+// 被 git 忽略以模块自己的规则为准）。
+func noteKeptBackup(out io.Writer, backupRoot, backupRel string) {
+	backupDir := filepath.Join(backupRoot, backupRel)
 	gitignore := filepath.Join(backupDir, ".gitignore")
 	if _, err := os.Stat(gitignore); err != nil {
-		if err := os.WriteFile(gitignore, []byte("*\n"), 0o644); err != nil {
+		if err := moothpaths.EnsureIgnoredDir(backupRoot, backupRel); err != nil {
 			fmt.Fprintf(out, "ℹ️  升级前的工作区备份在 %s（含未提交的修改；不要提交这个目录，确认不再需要后可删除）\n", backupDir)
 			return
 		}
