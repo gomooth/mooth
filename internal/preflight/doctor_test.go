@@ -12,6 +12,7 @@ import (
 	"github.com/gomooth/mooth/internal/addmod"
 	"github.com/gomooth/mooth/internal/engineenable"
 	"github.com/gomooth/mooth/internal/modver"
+	"github.com/gomooth/mooth/internal/moothpaths"
 	"github.com/gomooth/mooth/internal/newmod"
 )
 
@@ -534,7 +535,8 @@ func TestDoctorNotQstRoot(t *testing.T) {
 // 重装指令全串。
 func TestDoctorLayoutDrift(t *testing.T) {
 	dir := copyFixture(t)
-	if err := os.WriteFile(filepath.Join(dir, markFile), []byte("TEMPLATE_LAYOUT_V7\n"), 0o644); err != nil {
+	// 夹具是旧布局（仓根 .mooth-layout），漂移标记写同一落点（双读取旧的兜底面）
+	if err := os.WriteFile(filepath.Join(dir, moothpaths.LegacyLayoutFile), []byte("TEMPLATE_LAYOUT_V7\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rep := RunDoctor(dir, DoctorOptions{})

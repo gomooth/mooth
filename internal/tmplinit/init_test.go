@@ -68,7 +68,7 @@ func TestRunDirForm(t *testing.T) {
 	assertBornRepo(t, target, "v0.1.0")
 	// 树内容与 tag 树逐文件对拍（fixture 全文件）
 	for _, rel := range []string{
-		".mooth-layout", "go.mod", "internal/a.go", "storage/.gitignore",
+		".mooth/layout", "go.mod", "internal/a.go", "storage/.gitignore",
 		"storage/config/config.example.toml", "modules/account/module.go",
 	} {
 		if _, err := os.Stat(filepath.Join(target, filepath.FromSlash(rel))); err != nil {
@@ -139,7 +139,7 @@ func TestRunNonEmptyRejected(t *testing.T) {
 func TestRunLayoutMismatch(t *testing.T) {
 	setGitIdent(t)
 	up := buildTemplateRepo(t)
-	mkTree(t, up, map[string]string{".mooth-layout": "TEMPLATE_LAYOUT_V9\n"})
+	mkTree(t, up, map[string]string{".mooth/layout": "TEMPLATE_LAYOUT_V9\n"})
 	git(t, up, "add", "-A")
 	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "v9")
 	git(t, up, "tag", "v0.2.0")
@@ -158,7 +158,7 @@ func TestRunLayoutMismatch(t *testing.T) {
 func TestRunLayoutOlderWarns(t *testing.T) {
 	setGitIdent(t)
 	up := buildTemplateRepo(t)
-	mkTree(t, up, map[string]string{".mooth-layout": "TEMPLATE_LAYOUT_V4\n"})
+	mkTree(t, up, map[string]string{".mooth/layout": "TEMPLATE_LAYOUT_V4\n"})
 	git(t, up, "add", "-A")
 	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "v4")
 	git(t, up, "tag", "v0.2.0")

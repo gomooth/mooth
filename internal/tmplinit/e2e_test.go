@@ -23,6 +23,35 @@ func siblingRepo(t *testing.T, name string) string {
 	return filepath.Join(filepath.Dir(moothRoot), name)
 }
 
+// TestInitBornRepoUsesDotMoothLayout 出生仓落新布局：.mooth/origin 与
+// .mooth/layout 随首提入库（首提含 .mooth/origin），旧落点 .mooth-origin 与
+// .mooth-layout 不再出现在跟踪面。
+func TestInitBornRepoUsesDotMoothLayout(t *testing.T) {
+	setGitIdent(t)
+	up := buildTemplateRepo(t)
+	work := t.TempDir()
+
+	if _, err := runIn(t, work, "app", Options{Source: up}); err != nil {
+		t.Fatalf("init 应完成: %v", err)
+	}
+	target := filepath.Join(work, "app")
+	ls := gitOut(t, target, "ls-files")
+	for _, want := range []string{".mooth/origin", ".mooth/layout"} {
+		if !strings.Contains(ls, want) {
+			t.Fatalf("出生仓跟踪面缺 %s:\n%s", want, ls)
+		}
+	}
+	for _, gone := range []string{".mooth-origin", ".mooth-layout"} {
+		if strings.Contains(ls, gone) {
+			t.Fatalf("出生仓跟踪面不应再含旧落点 %s:\n%s", gone, ls)
+		}
+	}
+	first := gitOut(t, target, "show", "--name-only", "--format=")
+	if !strings.Contains(first, ".mooth/origin") {
+		t.Fatalf("首提应含 .mooth/origin:\n%s", first)
+	}
+}
+
 // TestE2EInitFromRealTemplate 真实模板仓端到端真验：init 全链（含真编译
 // 自检）。跳过档：-short 或兄弟目录无模板仓（独立 clone 形态）。依赖
 // 本机 module cache（go build 拉依赖）；CI 的 -short 档天然跳过。

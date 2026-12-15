@@ -38,7 +38,7 @@ func TestResetGit(t *testing.T) {
 	if out, err := runGit(target, "rev-parse", "HEAD"); err == nil {
 		t.Fatalf("重立后不应有提交，got HEAD=%s", strings.TrimSpace(out))
 	}
-	if _, err := os.Stat(filepath.Join(target, ".mooth-layout")); err != nil {
+	if _, err := os.Stat(filepath.Join(target, ".mooth", "layout")); err != nil {
 		t.Fatalf("工作树文件应原样在盘: %v", err)
 	}
 }
@@ -55,7 +55,7 @@ func TestSeedBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. .mooth-origin 写入且可读回
+	// 1. .mooth/origin 写入且可读回
 	o, found, err := tmplup.ReadOrigin(target)
 	if err != nil || !found {
 		t.Fatalf("origin 应写入: found=%v err=%v", found, err)
@@ -78,7 +78,7 @@ func TestSeedBaseline(t *testing.T) {
 	if strings.Contains(ls, "config.toml") {
 		t.Fatalf("config.toml 不应被跟踪:\n%s", ls)
 	}
-	for _, want := range []string{"config.example.toml", ".mooth-origin"} {
+	for _, want := range []string{"config.example.toml", ".mooth/origin"} {
 		if !strings.Contains(ls, want) {
 			t.Fatalf("跟踪面缺 %s:\n%s", want, ls)
 		}

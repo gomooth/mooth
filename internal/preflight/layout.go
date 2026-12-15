@@ -1,9 +1,10 @@
 // Package preflight 实现 mooth 生成命令的执行环境检查：模板仓结构版本对拍
 // （前置）与收尾编译自检，doctor 体检编排复用两者。
-// 版本对拍的契约：模板仓根 check-in 静态标记文件 .mooth-layout（单行
-// TEMPLATE_LAYOUT_V<n>），mooth 只读不写——它表达的才是「模板仓结构版本」
-// 而非「上次跑 mooth 的版本」（modules/modules.go 由 mooth 独占整文件重写，
-// 标记放那会被重写成 mooth 自身版本，检测失效）。
+// 版本对拍的契约：模板仓 check-in 静态标记文件（单行 TEMPLATE_LAYOUT_V<n>），
+// 新落点 .mooth/layout、旧落点仓根 .mooth-layout（双读回退），mooth 只读
+// 不写——它表达的才是「模板仓结构版本」而非「上次跑 mooth 的版本」
+// （modules/modules.go 由 mooth 独占整文件重写，标记放那会被重写成 mooth
+// 自身版本，检测失效）。
 package preflight
 
 import (
@@ -13,11 +14,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gomooth/mooth/internal/moothpaths"
 	"github.com/gomooth/mooth/internal/newmod"
 )
-
-// markFile 模板仓根的 layout 标记文件名。
-const markFile = ".mooth-layout"
 
 // layoutPrefix 版本串前缀（尾段为十进制数字）。
 const layoutPrefix = "TEMPLATE_LAYOUT_V"
@@ -26,21 +25,24 @@ const layoutPrefix = "TEMPLATE_LAYOUT_V"
 // doctor layout 检查共用——报错示例里的可粘贴代码必须有测试锁定）。
 const InstallHint = "go install github.com/gomooth/mooth@latest"
 
-// ReadLayoutMark 读模板仓根的 .mooth-layout：返回 trim 后的版本串与是否
-// 存在；文件不存在返回 ("", false, nil)（缺失是警告语义，不是错误）；
-// 存在但 trim 后为空或含换行（多行）返回 error——损坏 ≠ 缺失，语义分开。
-// 版本格式（前缀/尾数数字）的校验归 parseLayoutNum，在对拍阶段报。
+// ReadLayoutMark 读模板布局标记。双读：新落点 .mooth/layout 优先，旧落点
+// 仓根 .mooth-layout 兜底（尚未迁移的既有模板仓照常可读）。返回 trim 后的
+// 版本串与是否找到；两处都不存在返回 ("", false, nil)（缺失是警告语义，
+// 不是错误）；找到但 trim 后为空或含换行（多行）返回 error——损坏 ≠ 缺失，
+// 语义分开，错误点名实际命中的落点。版本格式（前缀/尾数数字）的校验归
+// parseLayoutNum，在对拍阶段报。
 func ReadLayoutMark(repoRoot string) (string, bool, error) {
-	data, err := os.ReadFile(filepath.Join(repoRoot, markFile))
-	if os.IsNotExist(err) {
+	rel, found := moothpaths.Resolve(repoRoot, moothpaths.LayoutFile, moothpaths.LegacyLayoutFile)
+	if !found {
 		return "", false, nil
 	}
+	data, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel)))
 	if err != nil {
 		return "", true, err
 	}
 	v := strings.TrimSpace(string(data))
 	if v == "" || strings.ContainsAny(v, "\r\n") {
-		return "", true, fmt.Errorf("%s 损坏（应为单行 %s<n>）: %q", markFile, layoutPrefix, string(data))
+		return "", true, fmt.Errorf("%s 损坏（应为单行 %s<n>）: %q", rel, layoutPrefix, string(data))
 	}
 	return v, true, nil
 }
@@ -77,7 +79,7 @@ func EnsureLayoutCompatible(repoRoot string) (string, error) {
 		return "", err
 	}
 	if !found {
-		return fmt.Sprintf("未找到 %s，跳过版本对拍（模板仓过旧或 cwd 非模板仓根），编译收尾将兜底", markFile), nil
+		return fmt.Sprintf("未找到 %s，跳过版本对拍（模板仓过旧或 cwd 非模板仓根），编译收尾将兜底", moothpaths.LayoutFile), nil
 	}
 	tmplNum, err := parseLayoutNum(mark)
 	if err != nil {

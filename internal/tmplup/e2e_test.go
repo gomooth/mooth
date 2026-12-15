@@ -14,6 +14,11 @@ import (
 	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
+// dotMoothGitignore 新模板布局 .mooth/.gitignore 夹具内容：整目录忽略，
+// mooth 自留文件白名单放行（origin/layout/engines 与 .gitignore 自身；
+// 与 tmplinit 夹具同款）。
+const dotMoothGitignore = "*\n!/.gitignore\n!/origin\n!/layout\n!/engines.toml\n"
+
 // buildUpstreamWithMarket 两代上游（含与使用者市场模块撞名的 rbac）。
 // gen2：rbac 模块内容变更（撞名——使用者市场标记优先，永不触碰）、
 // internal/a.go 演化、example 删除、notify 新增。
@@ -22,7 +27,8 @@ func buildUpstreamWithMarket(t *testing.T, gen int) string {
 	dir := t.TempDir()
 	git(t, dir, "init", "-q", "-b", "main")
 	files := map[string]string{
-		".mooth-layout":             "TEMPLATE_LAYOUT_V6",
+		".mooth/layout":             "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore":         dotMoothGitignore,
 		"go.mod":                    "module server-api\n\ngo 1.27\n",
 		"internal/a.go":             "package internal\n",
 		"modules/account/module.go": moduleGo("account"),
@@ -47,7 +53,8 @@ func buildUpstreamWithMarket(t *testing.T, gen int) string {
 func buildUserWithMarket(t *testing.T, up string, baseHead string) string {
 	t.Helper()
 	dir := buildUser(t, map[string]string{
-		".mooth-layout":                       "TEMPLATE_LAYOUT_V6",
+		".mooth/layout":                       "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore":                   dotMoothGitignore,
 		"internal/a.go":                       "package internal // user-modified\n",
 		"modules/account/module.go":           moduleGo("account"),
 		"modules/example/module.go":           moduleGo("example"),
@@ -201,7 +208,11 @@ const localREADME = "l1\nlocal\nl3\nl4\nl5\n"
 
 // buildUserWithLocalWiring 使用者仓：装自 v0.1.1，改了两处——引擎接线文件
 // （上游两代都没动它，只有本地改过）与 README.md（上游也改了）；其余文件
-// 与基线相同。
+// 与基线相同。布局标记刻意留在旧落点仓根 .mooth-layout：它的上游是
+// buildUpstream（升级测试的通用夹具，标记也在旧落点），升级对拍以基线树
+// 为锚、跟踪面逐文件对拍，两侧布局标记落点必须一致——一侧迁一侧未迁会
+// 产出「上游已删/上游新增 .mooth/layout」的假差异（Q4 跳过 / Q7 保留）。
+// 这对夹具因此保留旧布局形态，兼作双读回退的实证面。
 func buildUserWithLocalWiring(t *testing.T, baseHead string) string {
 	t.Helper()
 	repo := buildUser(t, map[string]string{
@@ -373,11 +384,12 @@ func buildUpstreamWithGuide(t *testing.T) (up, head1 string) {
 	up = t.TempDir()
 	git(t, up, "init", "-q", "-b", "main")
 	mkTree(t, up, map[string]string{
-		".mooth-layout":   "TEMPLATE_LAYOUT_V6",
-		"go.mod":          "module server-api\n\ngo 1.27\n",
-		"docs/guide.md":   fiveLineDoc("l4"),
-		"assets/logo.bin": "PNG\x00base\n",
-		"internal/a.go":   "package internal\n",
+		".mooth/layout":     "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore": dotMoothGitignore,
+		"go.mod":            "module server-api\n\ngo 1.27\n",
+		"docs/guide.md":     fiveLineDoc("l4"),
+		"assets/logo.bin":   "PNG\x00base\n",
+		"internal/a.go":     "package internal\n",
 	})
 	git(t, up, "add", "-A")
 	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen1")
@@ -421,9 +433,10 @@ func buildUserWithOrigin(t *testing.T, head1 string, files map[string]string) st
 func TestUpgradeMergeReportsConflicts(t *testing.T) {
 	up, head1 := buildUpstreamWithGuide(t)
 	repo := buildUserWithOrigin(t, head1, map[string]string{
-		".mooth-layout": "TEMPLATE_LAYOUT_V6",
-		"docs/guide.md": fiveLineDoc("local"), // 与上游改在同一行
-		"internal/a.go": "package internal\n",
+		".mooth/layout":     "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore": dotMoothGitignore,
+		"docs/guide.md":     fiveLineDoc("local"), // 与上游改在同一行
+		"internal/a.go":     "package internal\n",
 	})
 	head2 := gitHeadOf(t, up)
 
@@ -509,9 +522,10 @@ func TestUpgradeMergeSkipsBinary(t *testing.T) {
 	up, head1 := buildUpstreamWithGuide(t)
 	localLogo := "PNG\x00local\n"
 	repo := buildUserWithOrigin(t, head1, map[string]string{
-		".mooth-layout":   "TEMPLATE_LAYOUT_V6",
-		"docs/guide.md":   "l1-local\nl2\nl3\nl4\nl5\n", // 与上游改不在同一行
-		"assets/logo.bin": localLogo,
+		".mooth/layout":     "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore": dotMoothGitignore,
+		"docs/guide.md":     "l1-local\nl2\nl3\nl4\nl5\n", // 与上游改不在同一行
+		"assets/logo.bin":   localLogo,
 	})
 
 	// 没有文件留冲突标记，树可以编译——编译自检照常执行
@@ -568,7 +582,8 @@ func buildUpstreamWithConfig(t *testing.T) (up, head1 string) {
 	up = t.TempDir()
 	git(t, up, "init", "-q", "-b", "main")
 	mkTree(t, up, map[string]string{
-		".mooth-layout":                      "TEMPLATE_LAYOUT_V6",
+		".mooth/layout":                      "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore":                  dotMoothGitignore,
 		"go.mod":                             "module server-api\n\ngo 1.27\n",
 		"internal/a.go":                      "package internal\n",
 		"storage/.gitignore":                 storageGitignore,
@@ -593,7 +608,8 @@ func buildUpstreamWithConfig(t *testing.T) (up, head1 string) {
 func buildUserWithConfig(t *testing.T, head1 string) string {
 	t.Helper()
 	repo := buildUserWithOrigin(t, head1, map[string]string{
-		".mooth-layout":                      "TEMPLATE_LAYOUT_V6",
+		".mooth/layout":                      "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore":                  dotMoothGitignore,
 		"internal/a.go":                      "package internal\n",
 		"storage/.gitignore":                 storageGitignore,
 		"storage/config/config.example.toml": exampleConfig(""),
@@ -673,10 +689,11 @@ func buildMergeTrialFixture(t *testing.T) (up, head1 string) {
 	up = t.TempDir()
 	git(t, up, "init", "-q", "-b", "main")
 	mkTree(t, up, map[string]string{
-		".mooth-layout": "TEMPLATE_LAYOUT_V6",
-		"go.mod":        "module server-api\n\ngo 1.27\n",
-		"docs/guide.md": fiveLineDoc("l4"),
-		"internal/a.go": "package internal\n",
+		".mooth/layout":     "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore": dotMoothGitignore,
+		"go.mod":            "module server-api\n\ngo 1.27\n",
+		"docs/guide.md":     fiveLineDoc("l4"),
+		"internal/a.go":     "package internal\n",
 	})
 	git(t, up, "add", "-A")
 	git(t, up, "-c", "user.name=t", "-c", "user.email=t@e.c", "commit", "-q", "-m", "gen1")
@@ -698,10 +715,11 @@ func buildMergeTrialFixture(t *testing.T) (up, head1 string) {
 func TestUpgradeMergeDryRunTrialsConflicts(t *testing.T) {
 	up, head1 := buildMergeTrialFixture(t)
 	repo := buildUserWithOrigin(t, head1, map[string]string{
-		".mooth-layout": "TEMPLATE_LAYOUT_V6",
-		"docs/guide.md": fiveLineDoc("local"),
-		"docs/extra.md": "local extra\n",
-		"internal/a.go": "package internal\n",
+		".mooth/layout":     "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore": dotMoothGitignore,
+		"docs/guide.md":     fiveLineDoc("local"),
+		"docs/extra.md":     "local extra\n",
+		"internal/a.go":     "package internal\n",
 	})
 
 	var report strings.Builder
@@ -735,10 +753,11 @@ func TestUpgradeMergeDryRunTrialsConflicts(t *testing.T) {
 func TestUpgradeMergeDegradeCountedInReport(t *testing.T) {
 	up, head1 := buildMergeTrialFixture(t)
 	repo := buildUserWithOrigin(t, head1, map[string]string{
-		".mooth-layout": "TEMPLATE_LAYOUT_V6",
-		"docs/guide.md": fiveLineDoc("local"),
-		"docs/extra.md": "local extra\n",
-		"internal/a.go": "package internal\n",
+		".mooth/layout":     "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore": dotMoothGitignore,
+		"docs/guide.md":     fiveLineDoc("local"),
+		"docs/extra.md":     "local extra\n",
+		"internal/a.go":     "package internal\n",
 	})
 
 	var report strings.Builder
@@ -776,9 +795,10 @@ func TestUpgradeMergeDegradeCountedInReport(t *testing.T) {
 func TestUpgradeWriteOriginFailureStillReports(t *testing.T) {
 	up, head1 := buildUpstreamWithGuide(t)
 	repo := buildUserWithOrigin(t, head1, map[string]string{
-		".mooth-layout": "TEMPLATE_LAYOUT_V6",
-		"docs/guide.md": fiveLineDoc("local"),
-		"internal/a.go": "package internal\n",
+		".mooth/layout":     "TEMPLATE_LAYOUT_V6",
+		".mooth/.gitignore": dotMoothGitignore,
+		"docs/guide.md":     fiveLineDoc("local"),
+		"internal/a.go":     "package internal\n",
 	})
 	// 新落点预置同基线并设为只读：升级读它作基线（双读取新），收尾写装自
 	// 记录时写失败（记录文件只读；旧落点 .mooth-origin 随夹具仍在，不拦写）

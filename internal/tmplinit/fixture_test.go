@@ -71,14 +71,20 @@ var Module fwmod.IModule = &module{}
 `
 }
 
+// dotMoothGitignore 新模板布局 .mooth/.gitignore 夹具内容：整目录忽略，
+// mooth 自留文件白名单放行（origin/layout/engines 与 .gitignore 自身）。
+const dotMoothGitignore = "*\n!/.gitignore\n!/origin\n!/layout\n!/engines.toml\n"
+
 // buildTemplateRepo 合成模板仓：v0.1.0 基线。结构对齐真实模板的必要面：
-// layout 标记 / server-api 模块名 / storage 配置白名单面 / 模块树。
+// layout 标记（新落点 .mooth/layout）/ server-api 模块名 / storage 配置
+// 白名单面 / 模块树。
 func buildTemplateRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	git(t, dir, "init", "-q", "-b", "main")
 	mkTree(t, dir, map[string]string{
-		".mooth-layout":                      "TEMPLATE_LAYOUT_V6\n",
+		".mooth/layout":                      "TEMPLATE_LAYOUT_V6\n",
+		".mooth/.gitignore":                  dotMoothGitignore,
 		"go.mod":                             "module server-api\n\ngo 1.27\n",
 		"internal/a.go":                      "package internal\n",
 		"storage/.gitignore":                 "*\n!.gitignore\n!config\n!config/*.example.*\n",

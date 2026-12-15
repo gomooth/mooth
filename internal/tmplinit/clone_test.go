@@ -67,7 +67,7 @@ func TestCloneLocalPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rel := range []string{
-		".mooth-layout", "go.mod", "internal/a.go",
+		".mooth/layout", "go.mod", "internal/a.go",
 		"storage/.gitignore", "storage/config/config.example.toml",
 		"modules/account/module.go",
 	} {
@@ -90,8 +90,8 @@ func TestCloneURL(t *testing.T) {
 	if gitHeadOf(t, target) != gitHeadOf(t, up) {
 		t.Fatal("浅克隆 --branch tag 后 HEAD 应等于 tag 提交")
 	}
-	if _, err := os.Stat(filepath.Join(target, ".mooth-layout")); err != nil {
-		t.Fatalf("浅克隆树缺 .mooth-layout: %v", err)
+	if _, err := os.Stat(filepath.Join(target, ".mooth", "layout")); err != nil {
+		t.Fatalf("浅克隆树缺 .mooth/layout: %v", err)
 	}
 }
 

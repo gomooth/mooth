@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gomooth/mooth/internal/moothpaths"
 )
 
 // TestReadLayoutMark 标记读取三态：正常（trim 容错）/ 文件不存在（found=false 非
@@ -27,9 +29,7 @@ func TestReadLayoutMark(t *testing.T) {
 	}
 	for _, tc := range cases {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, markFile), []byte(tc.content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeMark(t, dir, tc.content, true)
 		got, found, err := ReadLayoutMark(dir)
 		if tc.wantErr != (err != nil) {
 			t.Errorf("%s: wantErr=%v 实际 err=%v", tc.name, tc.wantErr, err)
@@ -47,6 +47,68 @@ func TestReadLayoutMark(t *testing.T) {
 	if found || err != nil || got != "" {
 		t.Errorf("不存在: want (\"\",false,nil) got (%q,%v,%v)", got, found, err)
 	}
+}
+
+// writeMark 写布局标记到 dir（newPath 为真写新落点 .mooth/layout，否则写旧
+// 落点仓根 .mooth-layout）。父目录按需创建。
+func writeMark(t *testing.T, dir, content string, newPath bool) {
+	t.Helper()
+	rel := moothpaths.LayoutFile
+	if !newPath {
+		rel = moothpaths.LegacyLayoutFile
+	}
+	path := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestReadLayoutMarkMatrix 双读矩阵：仅新/仅旧都读出 V6（旧落点兜底）；双存
+// 取新（两份内容不同以证明读的是哪份）；均无 ("", false, nil)（缺失语义
+// 不变）；新路径多行 → error（损坏判据照旧）。
+func TestReadLayoutMarkMatrix(t *testing.T) {
+	t.Run("仅新", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMark(t, dir, "TEMPLATE_LAYOUT_V6\n", true)
+		got, found, err := ReadLayoutMark(dir)
+		if err != nil || !found || got != "TEMPLATE_LAYOUT_V6" {
+			t.Fatalf("仅新落点应读出 V6, 实得 (%q, %v, %v)", got, found, err)
+		}
+	})
+	t.Run("仅旧", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMark(t, dir, "TEMPLATE_LAYOUT_V6\n", false)
+		got, found, err := ReadLayoutMark(dir)
+		if err != nil || !found || got != "TEMPLATE_LAYOUT_V6" {
+			t.Fatalf("仅旧落点应兜底读出 V6, 实得 (%q, %v, %v)", got, found, err)
+		}
+	})
+	t.Run("双存取新", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMark(t, dir, "TEMPLATE_LAYOUT_V6\n", true)
+		writeMark(t, dir, "TEMPLATE_LAYOUT_V5\n", false)
+		got, found, err := ReadLayoutMark(dir)
+		if err != nil || !found || got != "TEMPLATE_LAYOUT_V6" {
+			t.Fatalf("双存应取新落点 V6（而非旧 V5）, 实得 (%q, %v, %v)", got, found, err)
+		}
+	})
+	t.Run("均无", func(t *testing.T) {
+		got, found, err := ReadLayoutMark(t.TempDir())
+		if found || err != nil || got != "" {
+			t.Fatalf(`均无应得 ("", false, nil), 实得 (%q, %v, %v)`, got, found, err)
+		}
+	})
+	t.Run("新路径多行损坏", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMark(t, dir, "TEMPLATE_LAYOUT_V6\nTEMPLATE_LAYOUT_V7\n", true)
+		_, found, err := ReadLayoutMark(dir)
+		if !found || err == nil || !strings.Contains(err.Error(), moothpaths.LayoutFile) {
+			t.Fatalf("新路径多行应报损坏并点名 %s, 实得 found=%v err=%v", moothpaths.LayoutFile, found, err)
+		}
+	})
 }
 
 // TestParseLayoutNum 版本数值解析：V 尾数必须十进制数字；前缀不符即损坏。
@@ -100,16 +162,14 @@ func TestEnsureLayoutCompatible(t *testing.T) {
 		// 降级方向（模板 < mooth）：警告放行
 		{"模板旧于mooth", "TEMPLATE_LAYOUT_V4\n", "", "git pull"},
 		// 标记缺失：警告放行（静默跳过是反目标）
-		{"标记缺失", "", "", ".mooth-layout"},
+		{"标记缺失", "", "", ".mooth/layout"},
 		// 损坏：对拍报损坏 error（读阶段已拒，但此处防御性覆盖）
 		{"损坏标记", "TEMPLATE_LAYOUT_VX\n", "损坏", ""},
 	}
 	for _, tc := range cases {
 		dir := t.TempDir()
 		if tc.mark != "" {
-			if err := os.WriteFile(filepath.Join(dir, markFile), []byte(tc.mark), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			writeMark(t, dir, tc.mark, true)
 		}
 		warning, err := EnsureLayoutCompatible(dir)
 		if tc.wantErr == "" && err != nil {
