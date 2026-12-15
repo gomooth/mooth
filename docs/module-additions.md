@@ -6,7 +6,7 @@
 
 ## 通用行为（v0.2.0 起）
 
-每条命令执行前置对拍仓根 `.mooth-layout`（版本漂移第一秒硬报错并给可粘贴重装指令
+每条命令执行前置对拍仓根 `.mooth/layout`（版本漂移第一秒硬报错并给可粘贴重装指令
 `go install github.com/gomooth/mooth@latest`，模板仓零改动）；产物写盘后收尾自动
 依次执行 `go build ./...` 与 `go vet ./...`（失败不回滚、输出透传、
 指路 `mooth doctor`）。静态检查会把测试文件一并编译，耗时取决于构建缓存：
@@ -44,7 +44,7 @@ topic 常量（已存在复用）、模块根 `Register()` 的 `RegisterConsumer
 接线执行——非法参数不会改写模板仓。
 
 **归属登记**：连带启用与「引擎已接线、只是新模块也要用」两种情况，都会把当前
-模块登记为该引擎接线的使用方——仓根 `.mooth-engines.toml` 记下
+模块登记为该引擎接线的使用方——`.mooth/engines.toml` 记下
 `[<引擎>]` 表下的 `modules = ["<模块>", …]`（已登记不重复），`engines.go` 里写入的
 每个注册块上方带一行 `// mooth:engine <引擎>` 注释。使用某引擎的模块全部退役后，
 [remove-module](./new-module.md#引擎接线) 自动拆除该引擎的接线；仍有模块在用则

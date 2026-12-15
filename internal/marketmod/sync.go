@@ -15,7 +15,7 @@ import (
 
 // Options 基线同步参数。
 type Options struct {
-	Remote     string                  // 上游远端；空 = .mooth-market 的 upstream
+	Remote     string                  // 上游远端；空 = .mooth/market.toml 的 upstream
 	Ref        string                  // 分支/tag；空 = 默认分支
 	MarketRoot string                  // 市场仓根；空 = cwd
 	Verify     func(root string) error // 验证器；nil = DefaultVerify（tidy+build+test）

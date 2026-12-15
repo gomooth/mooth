@@ -28,7 +28,7 @@ var releaseModuleCmd = &cobra.Command{
 落一笔发布提交并打附注 tag（<模块>/v<版本>，含模板基线留痕，未推送）。
 写盘前失败自动恢复原状；提交成功而打 tag 失败时给出补救命令。
 
-须在市场仓根目录执行（根下有 .mooth-market.toml 元数据）。
+须在市场仓根目录执行（仓内有 .mooth/market.toml 元数据）。
 --bump 与 --version 必须且只能给其一；首个版本必须 --version。
 
 示例:

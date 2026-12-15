@@ -27,10 +27,10 @@ func ResetGit(dir string) (headSHA string, err error) {
 }
 
 // SeedBaseline 基线三件（init 声明写盘面之一）：
-//  1. 写 .mooth-origin（TEMPLATE_REF <sha> <refLabel>，tmplup 契约复用）；
+//  1. 写 .mooth/origin（TEMPLATE_REF <sha> <refLabel>，tmplup 契约复用）；
 //  2. 拷 storage/config/config.example.toml → config.toml（本地配置，
 //     storage/.gitignore 白名单面天然不跟踪——真实凭据防入库是模板既有约定）；
-//  3. git add -A + 首提（含 .mooth-origin；不含 config.toml）。
+//  3. git add -A + 首提（含 .mooth/origin；不含 config.toml）。
 func SeedBaseline(dir, headSHA, refLabel string) error {
 	if err := tmplup.WriteOrigin(dir, tmplup.Origin{SHA: headSHA, Ref: refLabel}); err != nil {
 		return fmt.Errorf("写装自记录失败: %w", err)

@@ -5,7 +5,7 @@ quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V6`）：
 
 ## 通用行为（v0.2.0 起）
 
-每条命令执行前置对拍仓根 `.mooth-layout`（版本漂移第一秒硬报错并给可粘贴重装指令
+每条命令执行前置对拍仓根 `.mooth/layout`（版本漂移第一秒硬报错并给可粘贴重装指令
 `go install github.com/gomooth/mooth@latest`，模板仓零改动）；产物写盘后收尾自动
 依次执行 `go build ./...` 与 `go vet ./...`（失败不回滚、输出透传、
 指路 `mooth doctor`）。静态检查会把测试文件一并编译，耗时取决于构建缓存：
@@ -90,10 +90,10 @@ modules/order/
   命令以非零退出码结束，并列出这些文件与两条出路：确认后加 `--force` 覆盖，
   或手工合并后重跑
 
-- `--force`：被覆盖文件先复制到项目根 `.mooth-gen-backup/<YYYYMMDD-HHMMSS>/<原相对路径>`，
+- `--force`：被覆盖文件先复制到项目根 `.mooth/gen-backup/<YYYYMMDD-HHMMSS>/<原相对路径>`，
   再写入。每次覆盖各占一个时间戳目录；同一秒内再次覆盖时目录名追加 `-2`、`-3`，
   先前的备份不会被覆盖。备份目录**仅供找回**：不参与 `go build ./...`，确认后可
-  删除；不要提交（`git add -A` 前先删除，或把 `.mooth-gen-backup/` 加入 `.gitignore`）
+  删除；不要提交（`git add -A` 前先删除，或把 `.mooth/gen-backup/` 加入 `.gitignore`）
 - `--dry-run`：打印「将要写入的文件」与「将会冲突的文件」两类清单，不创建任何
   文件或目录（错误码、词条与面壳挂载三项联动也不执行）。与 `--force` 同时给出时，
   冲突文件按「将覆盖」列出

@@ -10,7 +10,7 @@ import (
 
 // ResolveRef 版本锚解析：tag 与 branch 二选一（同给报错）；双空取上游
 // 最新 tag（语义版本序，复用 tmplup.LatestTag）。refLabel 是装自记录的
-// 可读标注：tag 原样；分支走 branch=<名> 形态（对齐 .mooth-origin 契约）。
+// 可读标注：tag 原样；分支走 branch=<名> 形态（对齐 .mooth/origin 契约）。
 func ResolveRef(source, tag, branch string) (ref string, refLabel string, err error) {
 	if tag != "" && branch != "" {
 		return "", "", fmt.Errorf("--tag 与 --branch 互斥，二选一")

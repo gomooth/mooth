@@ -175,7 +175,7 @@ func cloneTarget(source, tag string) (*targetRef, error) {
 // standardUpgrade 标准流程：三方八象限合并。
 func standardUpgrade(repoRoot string, opts Options, origin Origin) error {
 	if opts.Branch != "" {
-		return fmt.Errorf("--branch 仅适用于首跑基线（无 .mooth-origin 时）；标准升级以 tag 为 target，请用 --tag")
+		return fmt.Errorf("--branch 仅适用于首跑基线（无 .mooth/origin 时）；标准升级以 tag 为 target，请用 --tag")
 	}
 	tgt, err := resolveTargetByTag(opts.Source, opts.Tag)
 	if err != nil {

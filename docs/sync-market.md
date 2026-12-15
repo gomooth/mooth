@@ -8,13 +8,13 @@ clone：安装器从中抽取 `modules/<name>` 子树零重写落位，它同时
 ## 使用
 
 ```bash
-# 在市场仓根目录执行（根下有 .mooth-market.toml 元数据）
+# 在市场仓根目录执行（仓内有 .mooth/market.toml 元数据）
 mooth sync-market             # 推进至上游默认分支 HEAD
 mooth sync-market --dry-run   # 预演：输出覆盖/删除/生成三类清单，零写盘
 mooth sync-market --check     # 漂移守护（只读）：基线纪律对拍 + 落后报告
 
 mooth sync-market --ref <分支或tag>    # 指定上游 ref（缺省=默认分支）
-mooth sync-market --remote <url>       # 覆写上游远端（缺省取 .mooth-market.toml）
+mooth sync-market --remote <url>       # 覆写上游远端（缺省取 .mooth/market.toml）
 ```
 
 ## 同步闭环
@@ -23,7 +23,8 @@ mooth sync-market --remote <url>       # 覆写上游远端（缺省取 .mooth-m
 `modules/modules.go` 清单重生成 → `go mod tidy` + `go build` + `go test`
 全量验证 → 锚自检（各模块 `.mooth-module` 的能力声明对拍自身树）→
 **全绿才落一笔提交**（`feat(sync): 基线推进至 <短sha>`，同时推进
-`.mooth-market.toml` 的 baseline）。
+`.mooth/market.toml` 的 baseline）。旧布局的市场仓（元数据与索引还散在仓根：
+`.mooth-market.toml` / `.mooth-index.toml`）会在同一笔提交里迁入 `.mooth/`。
 
 - 验证或锚自检失败：文件已落盘**保留现场**、不落提交——修复后重跑；或
   重置现场 `git clean -fd && git checkout -- .`（前者清未跟踪落盘、后者
@@ -55,9 +56,9 @@ mooth sync-market --remote <url>       # 覆写上游远端（缺省取 .mooth-m
 - **新鲜度**（对上游 HEAD）：落后提交数与变更文件清单——落后是待办不是
   违例，报告不红
 
-## .mooth-market.toml 字段
+## .mooth/market.toml 字段
 
-市场仓根的元数据（本命令独占维护）。标准 TOML——**注释支持且保值**：
+市场仓 `.mooth/` 下的元数据（本命令独占维护）。标准 TOML——**注释支持且保值**：
 同步对 baseline 做行级替换（手术式重写），你写在文件里的注释与排版
 原样保留：
 

@@ -29,7 +29,7 @@ type listOptions struct {
 var listModulesCmd = &cobra.Command{
 	Use:   "list-modules",
 	Short: "列出市场仓可安装模块（读目录索引，双向对拍防漂移）",
-	Long: `读取市场仓根的 .mooth-index.toml 目录索引并与 modules/ 树双向对拍：
+	Long: `读取市场仓的 .mooth/index.toml 目录索引并与 modules/ 树双向对拍：
 条目含名称/描述/版本/号段/出厂标记，依赖面从各模块 .mooth-module 实时
 聚合（索引不复述——单一权威）。索引与树不一致即红（树有索引无=漏登记；
 索引有树无=索引幻觉），退出码 1。版本事实由各模块自己的 tag 承载：

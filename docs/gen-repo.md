@@ -5,7 +5,7 @@ quick-server-template 的新模块结构（`TEMPLATE_LAYOUT_V6`）：
 
 ## 通用行为（v0.2.0 起）
 
-每条命令执行前置对拍仓根 `.mooth-layout`（版本漂移第一秒硬报错并给可粘贴重装指令
+每条命令执行前置对拍仓根 `.mooth/layout`（版本漂移第一秒硬报错并给可粘贴重装指令
 `go install github.com/gomooth/mooth@latest`，模板仓零改动）；产物写盘后收尾自动
 依次执行 `go build ./...` 与 `go vet ./...`（失败不回滚、输出透传、
 指路 `mooth doctor`）。静态检查会把测试文件一并编译，耗时取决于构建缓存：

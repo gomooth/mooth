@@ -17,13 +17,13 @@ var (
 
 // initCmd 项目初始化：把官方模板仓克隆成可开发的新项目。mooth 生命周期
 // 起点（init → 生成命令族生长 → upgrade-template 升级）。仓外命令——无
-// preflight（无 .mooth-layout 可对拍），目标空目录由闸保证。
+// preflight（无 .mooth/layout 可对拍），目标空目录由闸保证。
 var initCmd = &cobra.Command{
 	Use:   "init [<目录>]",
 	Short: "初始化模板项目（克隆官方模板仓并立装自基线）",
 	Long: `把模板仓克隆成可开发的 Go 项目，一条命令完成：
 克隆（缺省最新 tag，--tag 钉版 / --branch 走分支）→ 剥离模板 .git 并重立
-（分支 main）→ 写装自基线 .mooth-origin（升级通道免自举）→ 拷贝
+（分支 main）→ 写装自基线 .mooth/origin（升级通道免自举）→ 拷贝
 config.example.toml 为 config.toml（本地配置，不入 git）→ 首次提交 →
 编译自检 → 下一步指引。
 

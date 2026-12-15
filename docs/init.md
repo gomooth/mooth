@@ -3,8 +3,9 @@
 把官方模板仓（[gomooth/quick-server-template](https://github.com/gomooth/quick-server-template)）克隆成
 可开发的 Go 项目，一条命令完成从零到可编译：
 
-克隆（缺省最新 tag）→ 剥离模板 `.git` 并重立（分支 main）→ 写装自基线
-`.mooth-origin`（首次 `upgrade-template` 直接走标准升级、无需确认）→
+克隆（缺省最新 tag；结构标记 `.mooth/layout` 随模板树送达）→ 剥离模板 `.git`
+并重立（分支 main）→ 写装自基线 `.mooth/origin`（首次 `upgrade-template`
+直接走标准升级、无需确认）→
 拷贝 `config.example.toml` 为 `config.toml`（本地配置，不入 git）→ 首次提交
 → 编译自检 → 下一步指引。
 

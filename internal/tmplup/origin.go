@@ -35,7 +35,7 @@ type Origin struct {
 // ReadOrigin 读装自记录。双读：新落点 .mooth/origin 优先，旧落点
 // .mooth-origin 兜底（尚未迁移的既有仓照常可读）。三态：缺失
 // (zero,false,nil)——首次使用，调用方走自举；损坏 error（多行/缺前缀/
-// 段数不足/sha 非十六进制）——损坏≠缺失，语义分开（对齐 .mooth-layout
+// 段数不足/sha 非十六进制）——损坏≠缺失，语义分开（对齐 .mooth/layout
 // 先例）；合法 (origin,true,nil)。
 func ReadOrigin(repoRoot string) (Origin, bool, error) {
 	rel, found := moothpaths.Resolve(repoRoot, moothpaths.OriginFile, moothpaths.LegacyOriginFile)

@@ -39,7 +39,8 @@ var upgradeTemplateCmd = &cobra.Command{
 「本地改动保留」。接收数只统计上游真实变更的文件；备份以会被改写的文件
 为主，go.mod、go.sum 与模块清单恒入备份。
 
-首跑（无 .mooth-origin 基线记录）：全量对拍上游 HEAD 并列出接收清单，
+首跑（无 .mooth/origin 基线记录；旧布局仓的根 .mooth-origin 同样认作基线，
+升级成功时自动迁入新落点）：全量对拍上游 HEAD 并列出接收清单，
 加 --yes 确认后执行（共有差异全量对齐——含你提交过的本地修改，确认前
 零写盘）；新模板模块默认跳过（--receive-module <名> 显式接收，
 后续升级同样可用该旗标接收）。
@@ -55,7 +56,7 @@ var upgradeTemplateCmd = &cobra.Command{
                     cherry-pick 捞回）
   默认              跳过并在报告中列明
 
-目标版本低于已装基线（.mooth-origin 记录的版本）时拒绝升级——上游删掉了
+目标版本低于已装基线（.mooth/origin 记录的版本）时拒绝升级——上游删掉了
 较高的 tag，或 --tag 指向了旧版本；升级不做降级，确认要回到旧版本才加
 --allow-downgrade（--dry-run 同样受这项检查）。
 
@@ -160,6 +161,6 @@ func init() {
 	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateForce, "force", false, "判脏文件（本地与上游都改过）改用上游版、放弃其本地修改（破坏性——已提交形态可 cherry-pick 捞回；仅本地改过的文件不受影响）")
 	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateMerge, "merge", false, "判脏文件（本地与上游都改过）走 git 三方合并（有冲突时标记留在文件里、基线照常推进、退出码 2；非文本文件不合并）")
 	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateYes, "yes", false, "首跑对拍的显式确认（无此旗标首跑仅报告不写盘）")
-	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateAllowDowngrade, "allow-downgrade", false, "允许降级：目标版本低于已装基线（.mooth-origin 记录的版本）时仍然升级，把模板平台退回到旧版本（缺省拒绝；上游删掉较高的 tag 后升级会落到较低的 tag，同样适用）")
+	upgradeTemplateCmd.Flags().BoolVar(&upgradeTemplateAllowDowngrade, "allow-downgrade", false, "允许降级：目标版本低于已装基线（.mooth/origin 记录的版本）时仍然升级，把模板平台退回到旧版本（缺省拒绝；上游删掉较高的 tag 后升级会落到较低的 tag，同样适用）")
 	rootCmd.AddCommand(upgradeTemplateCmd)
 }

@@ -8,7 +8,7 @@
 ## 用法
 
 ```bash
-# 在市场仓根目录执行（根下有 .mooth-market.toml 元数据）
+# 在市场仓根目录执行（仓内有 .mooth/market.toml 元数据）
 mooth release-module rbac --bump minor           # 自动推导：patch/minor/major
 mooth release-module rbac --version 1.0.0        # 显式目标版本
 mooth release-module rbac --version 0.1.0 --dry-run   # 预演：只输出发布计划，零写盘
@@ -37,8 +37,8 @@ git push origin <分支名> && git push origin rbac/v0.3.0
 
 以下全部通过才写盘（预演同样跑完整条链），任一步失败即报错退出、零写盘：
 
-1. 市场仓形态（根下有 `.mooth-market.toml`）且工作树干净
-2. 模块在 `.mooth-index.toml` 目录索引中、且非出厂模块
+1. 市场仓形态（仓内有 `.mooth/market.toml`）且工作树干净
+2. 模块在 `.mooth/index.toml` 目录索引中、且非出厂模块
 3. 版本合法：目标版本大于已有全部版本；`--bump` 按变更分级推导
 4. 子树自上一版 tag 以来确有变更（无变更报「已是最新发布版」，退出码 0）
 5. 变更记录 `CHANGELOG.md` 的「未发布」节有至少一条条目

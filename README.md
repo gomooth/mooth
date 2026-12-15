@@ -60,7 +60,7 @@ mooth gen-api --help
 ### 版本配套
 
 mooth 与 [quick-server-template](https://github.com/gomooth/quick-server-template)
-**同版本配套发布**：模板仓根的 `.mooth-layout`（机器可读标记）声明其结构版本，
+**同版本配套发布**：模板仓的 `.mooth/layout`（机器可读标记）声明其结构版本，
 mooth 每条生成命令执行前对拍——**漂移在第一秒硬报错**并给出重装指令，不再依赖
 人工比对或「生成物必须过守护测试」兜底。`mooth doctor` 随时体检版本配套。
 

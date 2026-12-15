@@ -25,7 +25,7 @@ var syncMarketCmd = &cobra.Command{
 模块清单重生成 → tidy + build + test 全量验证 → 锚自检 → 全绿才落一笔
 基线推进提交（失败保留现场、不落提交）。
 
-须在市场仓根目录执行（根下有 .mooth-market 元数据）。
+须在市场仓根目录执行（仓内有 .mooth/market.toml 元数据）。
 
 示例:
   mooth sync-market             # 推进至上游默认分支 HEAD
@@ -71,7 +71,7 @@ func runSyncMarket(check bool, remote, ref string, dryRun bool, out io.Writer) e
 }
 
 func init() {
-	syncMarketCmd.Flags().StringVar(&syncMarketRemote, "remote", "", "上游模板仓远端（缺省取 .mooth-market 的 upstream）")
+	syncMarketCmd.Flags().StringVar(&syncMarketRemote, "remote", "", "上游模板仓远端（缺省取 .mooth/market.toml 的 upstream）")
 	syncMarketCmd.Flags().StringVar(&syncMarketRef, "ref", "", "上游分支/tag（缺省=默认分支 HEAD）")
 	syncMarketCmd.Flags().BoolVar(&syncMarketDryRun, "dry-run", false, "预演形态：输出三类清单、零写盘")
 	syncMarketCmd.Flags().BoolVar(&syncMarketCheck, "check", false, "漂移守护：基线纪律对拍（分叉=非零退出）+ 落后报告（只读）")
