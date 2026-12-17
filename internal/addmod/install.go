@@ -37,10 +37,16 @@ type Options struct {
 	// Resolved 已解析的取版结果（升级链传入——跳过 Resolve 零网络；nil=按
 	// 其余字段现场解析）
 	Resolved *Resolved
+	// DryRun 预演：门校验照跑，到写入前输出安装计划零落盘（Out 为 nil 时
+	// 静默零落盘）
+	DryRun bool
+	// Out 预演报告输出；nil 时不输出
+	Out io.Writer
 }
 
 // Install 安装成品模块：取版解析（缺省最新发布版）→ 源校验（子树存在+V4
 // 标记）→ 目标幂等校验 → 子树复制 → 配置段追加 → 清单重生成。
+// DryRun 时门校验照跑，到写入前输出安装计划零落盘。
 func Install(opts Options) error {
 	if opts.Name == "" {
 		return fmt.Errorf("name 必填")
@@ -80,9 +86,11 @@ func Install(opts Options) error {
 	// 特征对拍闸（先于一切落盘）：模块声明所需模板仓能力，缺失即拒绝
 	// （升级模板后重装），杜绝装完编译红
 	targetRoot := filepath.Dir(modulesDir)
-	if meta, err := LoadModuleMeta(moduleRoot); err != nil {
+	meta, err := LoadModuleMeta(moduleRoot)
+	if err != nil {
 		return fmt.Errorf("读模块元数据失败: %w", err)
-	} else if meta != nil && len(meta.Requires) > 0 {
+	}
+	if meta != nil && len(meta.Requires) > 0 {
 		missing, err := CheckFeatures(targetRoot, meta.Requires)
 		if err != nil {
 			return err
@@ -105,6 +113,21 @@ func Install(opts Options) error {
 	}
 	if _, err := os.Stat(modulesDir); err != nil {
 		return fmt.Errorf("目标 %s 不存在（请在模板仓根目录执行）: %w", modulesDir, err)
+	}
+
+	configPath := opts.ConfigPath
+	if configPath == "" {
+		configPath = filepath.Join("storage", "config", "config.toml")
+	}
+
+	// 预演：门校验已全部通过——输出安装计划零落盘（取版解析的缓存/临时
+	// 目录行为与实装同形态，临时目录由上方 defer 清理；计划逐项与实装
+	// 同口径，配置段预告走同一判定）
+	if opts.DryRun {
+		if err := dryRunInstall(opts.Out, opts.Name, res, moduleRoot, meta, configPath); err != nil {
+			return err
+		}
+		return nil
 	}
 
 	// 子树复制（同构 module path——零 import 重写）；后续步骤失败即回滚
@@ -131,13 +154,101 @@ func Install(opts Options) error {
 		return rollbackJoin(fmt.Errorf("重生成模块清单失败: %w", err), rollback())
 	}
 
-	configPath := opts.ConfigPath
-	if configPath == "" {
-		configPath = filepath.Join("storage", "config", "config.toml")
-	}
 	if err := appendConfigSection(opts.Name, configPath); err != nil {
 		return rollbackJoin(fmt.Errorf("追加配置段失败: %w", err), rollback())
 	}
+	return nil
+}
+
+// dryRunInstall 预演报告：门校验全部通过后的安装计划（零落盘）。逐项与
+// 实装同口径——配置段预告复用 planConfigSection 的判定与 defaultSectionBlock
+// 的段内容（单一权威）；文件数与字节数对源树只读遍历（统计失败即报错，
+// 不输出半份计划——假计数会让计划不可信）。
+func dryRunInstall(out io.Writer, name string, res Resolved, moduleRoot string, meta *ModuleMeta, configPath string) error {
+	if out == nil {
+		return nil
+	}
+
+	// 目标：子树将新建（源树只读遍历计数——文件数与总字节数）；先于一切
+	// 输出取齐，统计受阻即报错而非端出「复制 0 个文件」的假计划
+	files, totalBytes := 0, int64(0)
+	walkErr := filepath.Walk(moduleRoot, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+		files++
+		totalBytes += info.Size()
+		return nil
+	})
+	if walkErr != nil {
+		return fmt.Errorf("统计模块子树失败: %w", walkErr)
+	}
+
+	fmt.Fprintf(out, "🔍 预演: 安装模块 %s\n", name)
+
+	// 安装源与取版（本地源无 ref 无从复取——按装后基线的「本地源当前内容」口径）
+	if res.Local && res.Ref == "" {
+		fmt.Fprintf(out, "  安装源: 本地路径 %s（本地源当前内容）\n", res.Source)
+	} else {
+		version := res.Version
+		if version == "" {
+			version = "未声明版本"
+		}
+		fmt.Fprintf(out, "  安装源: %s@%s（取版 %s）\n", res.Source, res.Ref, version)
+	}
+
+	featureCount := 0
+	if meta != nil {
+		featureCount = len(meta.Requires)
+	}
+	if meta == nil {
+		fmt.Fprintln(out, "  模块声明: 无（未带 .mooth-module.toml，不设特征闸）")
+	} else {
+		declared := meta.Version
+		if declared == "" {
+			declared = "未声明"
+		}
+		fmt.Fprintf(out, "  模块声明: version %s，requires %d 项\n", declared, featureCount)
+	}
+	fmt.Fprintf(out, "  校验: 特征闸通过（%d 项能力）、三方依赖通过\n", featureCount)
+
+	fmt.Fprintf(out, "  目标: modules/%s 将新建（复制 %d 个文件，共 %d 字节）\n", name, files, totalBytes)
+
+	// 基线戳记：与 stampBaseline 同口径（本地源无 ref 记 local: 形态）
+	stampVersion := res.Version
+	if res.Ref == "" && res.Local {
+		stampVersion = "local:" + res.Dir
+	}
+	if res.Ref != "" {
+		fmt.Fprintf(out, "  基线戳记: 将写入 version=%s ref=%s\n", stampVersion, res.Ref)
+	} else {
+		fmt.Fprintf(out, "  基线戳记: 将写入 version=%s\n", stampVersion)
+	}
+
+	fmt.Fprintf(out, "  清单: 将重生成 modules/modules.go（接入 %s）\n", name)
+
+	// 配置段预告：与 appendConfigSection 同一判定（单一权威）
+	plan, err := planConfigSection(name, configPath)
+	if err != nil {
+		fmt.Fprintf(out, "  配置段: 读配置失败（%v）——实装将在该步报错回滚\n", err)
+	} else {
+		switch plan {
+		case sectionExempt:
+			fmt.Fprintln(out, "  配置段: 出厂模块豁免——零追加（段说明由模板配置承载与演进）")
+		case sectionNoConfig:
+			fmt.Fprintln(out, "  配置段: 无本地配置（fresh clone 未建）——安装器零追加")
+		case sectionExists:
+			fmt.Fprintf(out, "  配置段: [modules.%s] 已存在，跳过\n", name)
+		case sectionAppend:
+			fmt.Fprintf(out, "  配置段: [modules.%s] 将追加:\n", name)
+			fmt.Fprint(out, strings.TrimPrefix(defaultSectionBlock(name), "\n"))
+			fmt.Fprintln(out)
+		}
+	}
+	fmt.Fprintln(out, "预演（零写盘）")
 	return nil
 }
 
@@ -151,8 +262,8 @@ func rollbackJoin(cause, rerr error) error {
 	return errors.Join(cause, fmt.Errorf("回滚失败（目标仓可能残留半装态，请手工核对 modules 下子树与 modules.go 清单）: %w", rerr))
 }
 
-// defaultSectionBlock 模块缺省配置段模板（appendConfigSection 与升级
-// 预演的「新增键」预告共用——单一权威）。
+// defaultSectionBlock 模块缺省配置段模板（appendConfigSection、安装预演
+// 与升级预演的「新增键」预告共用——单一权威）。
 func defaultSectionBlock(name string) string {
 	return fmt.Sprintf(`
 [modules.%s]
@@ -191,21 +302,49 @@ var FactoryModules = map[string]bool{
 	"system":  true,
 }
 
-// appendConfigSection 向配置文件追加模块段（幂等：段已存在跳过）。
-func appendConfigSection(name, path string) error {
+// configSectionPlan 配置段落点（appendConfigSection 与安装预演共用——
+// 单一权威）。
+type configSectionPlan int
+
+const (
+	sectionExempt   configSectionPlan = iota // 出厂模块豁免（零追加）
+	sectionNoConfig                          // 无本地配置文件（fresh clone 未建）
+	sectionExists                            // 段已存在（跳过）
+	sectionAppend                            // 将追加缺省段
+)
+
+// planConfigSection 配置段落点判定：出厂名豁免（段说明由模板配置承载与
+// 演进）；无本地配置零动作（fresh clone 未建）；段已存在跳过；其余将追加
+// defaultSectionBlock 缺省段。
+func planConfigSection(name, path string) (configSectionPlan, error) {
 	if FactoryModules[name] {
-		return nil // 出厂名零追加（段说明由模板配置承载与演进）
+		return sectionExempt, nil
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil // 无本地配置（fresh clone 未建）——安装器零动作
+			return sectionNoConfig, nil
 		}
+		return 0, err // 读取类错误不带判定值（调用方 err 非空时只看错误）
+	}
+	if strings.Contains(string(content), fmt.Sprintf("\n[modules.%s]\n", name)) {
+		return sectionExists, nil
+	}
+	return sectionAppend, nil
+}
+
+// appendConfigSection 向配置文件追加模块段（幂等：段已存在跳过）。
+func appendConfigSection(name, path string) error {
+	plan, err := planConfigSection(name, path)
+	if err != nil {
 		return err
 	}
-	section := fmt.Sprintf("\n[modules.%s]\n", name)
-	if strings.Contains(string(content), section) {
-		return nil
+	if plan != sectionAppend {
+		return nil // 豁免/无本地配置/段已存在——零追加
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return err
 	}
 	// 写前记原大小：追加中途失败（半写段）时截断恢复，段零残留
 	origSize := int64(len(content))

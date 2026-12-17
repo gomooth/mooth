@@ -42,10 +42,11 @@ var (
 	addModuleSource  string
 	addModuleVersion string
 	addModuleRemote  string
+	addModuleDryRun  bool
 )
 
 // addModuleCmd 安装成品模块（缺省取市场源最新发布版；--source 本地源取当前
-// 内容，远端与模块版本同样可用）。
+// 内容，远端与模块版本同样可用；--dry-run 预演校验与变更摘要零写入）。
 var addModuleCmd = &cobra.Command{
 	Use:   "add-module <name>",
 	Short: "从市场仓安装成品模块",
@@ -55,6 +56,7 @@ var addModuleCmd = &cobra.Command{
 
 示例:
   mooth add-module rbac --source /path/to/modules-clone
+  mooth add-module rbac --dry-run  # 预演：校验并输出变更摘要，不写入
 
 收尾三步（装后）:
   1. 重启服务（装配新模块）
@@ -105,9 +107,16 @@ var addModuleCmd = &cobra.Command{
 			Source:  addModuleSource,
 			Remote:  addModuleRemote,
 			Version: addModuleVersion,
+			DryRun:  addModuleDryRun,
+			Out:     os.Stdout,
 		}); err != nil {
 			fmt.Printf("❌ 模块安装失败: %v\n", err)
 			os.Exit(1)
+		}
+
+		// 预演零写盘：报告末行已交代（零写盘），编译自检与装后信息一并跳过
+		if addModuleDryRun {
+			return
 		}
 
 		if err := finishBuild(); err != nil {
@@ -144,5 +153,6 @@ func init() {
 	addModuleCmd.Flags().StringVar(&addModuleSource, "source", "", "本地市场仓 clone 路径（优先级最高——离线/开发态逃生门）")
 	addModuleCmd.Flags().StringVar(&addModuleVersion, "version", "", "按模块版本取版（0.4.0 / v0.4.0 / rbac/v0.4.0 三种写法等价；HEAD=主干当前内容；缺省=该模块最新发布版）")
 	addModuleCmd.Flags().StringVar(&addModuleRemote, "remote", "", "市场仓远端地址（缺省 github.com/gomooth/modules）")
+	addModuleCmd.Flags().BoolVar(&addModuleDryRun, "dry-run", false, "预演：只输出变更摘要，不写入")
 	rootCmd.AddCommand(addModuleCmd)
 }

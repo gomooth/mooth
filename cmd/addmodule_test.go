@@ -75,3 +75,18 @@ func TestAddModuleFlagsDescribeModuleVersion(t *testing.T) {
 		t.Errorf("--version 旗标说明不应再说「远端 tag 取版」: %s", flag.Usage)
 	}
 }
+
+// TestAddModuleDryRunFlag --dry-run 旗标存在且为布尔形，说明与
+// upgrade-module 同口径（预演只输出变更摘要，不写入）。
+func TestAddModuleDryRunFlag(t *testing.T) {
+	flag := addModuleCmdOf(t).Flags().Lookup("dry-run")
+	if flag == nil {
+		t.Fatal("缺旗标 --dry-run")
+	}
+	if flag.Value.Type() != "bool" {
+		t.Errorf("--dry-run 应为布尔旗标，得到 %s", flag.Value.Type())
+	}
+	if flag.Usage != "预演：只输出变更摘要，不写入" {
+		t.Errorf("--dry-run 旗标说明应与 upgrade-module 同口径: %s", flag.Usage)
+	}
+}

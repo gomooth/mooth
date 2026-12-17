@@ -22,6 +22,9 @@ mooth add-module rbac --version HEAD
 
 # 离线/网络不稳：本地市场仓 clone 直通（装其工作区当前内容，不分版本）
 mooth add-module rbac --source /path/to/modules-clone
+
+# 预演：校验并输出变更摘要，不写入
+mooth add-module rbac --dry-run
 ```
 
 装后三步：
@@ -37,6 +40,7 @@ mooth add-module rbac --source /path/to/modules-clone
 | `--remote <addr>` | 市场仓远端地址（缺省 `github.com/gomooth/modules`） |
 | `--source <path>` | 本地市场仓 clone 路径（优先级最高——离线/开发态逃生门；装其工作区当前内容） |
 | `--version <版本>` | 指定版本取装：`0.2.0` / `v0.2.0` / `rbac/v0.2.0` 三种写法等价；`HEAD` = 主干当前内容；缺省=该模块最新发布版（模块 tag） |
+| `--dry-run` | 预演形态：门校验（源校验/特征闸/三方依赖/重复安装）照跑并输出安装计划，零写盘 |
 | `--no-interactive` | 禁止交互式询问（全局旗标，非交互环境缺参直接报错并给出完整命令示例） |
 
 ## 安装语义
@@ -52,6 +56,10 @@ mooth add-module rbac --source /path/to/modules-clone
   市场仓主干漂移；模块尚无任何发布版时，缺省安装报错并指引
   `--version HEAD` 装主干当前内容（市场侧补发首个版本后即可恢复缺省行为，
   见 [release-module](./release-module.md)）
+- **预演（`--dry-run`）**：门校验（源校验/特征闸/三方依赖/重复安装/目标检查）
+  与实装同一道道过，全部通过后输出安装计划（安装源与取版、模块声明、校验
+  结果、将复制的文件数与字节数、基线戳记、清单接线、配置段预告）零写盘；
+  任一道门不过则与实装同错，输出为空
 
 ## 排障
 
