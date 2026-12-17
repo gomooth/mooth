@@ -117,7 +117,7 @@ func cleanupTarget(target string, needCreate bool) {
 }
 
 // writeReport 收尾报告：就绪声明 + 下一步指引（remote 留白由使用者接入），
-// 并说明模板 CHANGELOG 的去向与项目说明/规则落点。
+// 并说明管理员密码的落点、模板 CHANGELOG 的去向与项目说明/规则落点。
 func writeReport(w io.Writer, target, refLabel string) {
 	fmt.Fprintf(w, `✅ 项目就绪：%s（装自 quick-server-template %s）
 
@@ -125,6 +125,7 @@ func writeReport(w io.Writer, target, refLabel string) {
   cd %s
   docker compose up -d                       # 登录依赖 Redis（127.0.0.1:6379）
   make build && ./main
+  管理员密码见 storage/config/.env 的 ADMIN_PASSWORD
   mooth new-module <名> --faces user,admin   # 第一个业务模块
   mooth doctor                               # 一键体检
   git remote add origin <你的仓库地址>       # remote 留白，由你接入

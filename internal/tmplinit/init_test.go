@@ -54,13 +54,14 @@ func assertBornRepo(t *testing.T, target, ref string) {
 	}
 }
 
-// TestInitReportMentionsChangelogAndProjectFiles 收尾报告钉两行：CHANGELOG
-// 去向说明与项目说明/规则落点（spec §5.4）。
+// TestInitReportMentionsChangelogAndProjectFiles 收尾报告钉三行：管理员
+// 密码落点、CHANGELOG 去向说明与项目说明/规则落点（spec §5.4）。
 func TestInitReportMentionsChangelogAndProjectFiles(t *testing.T) {
 	var buf bytes.Buffer
 	writeReport(&buf, "server-api", "v0.1.0")
 
 	for _, want := range []string{
+		"管理员密码见 storage/config/.env 的 ADMIN_PASSWORD",
 		"CHANGELOG.md 不随项目出生——模板的发版说明经 mooth upgrade-template 报告展示；本项目要自己的变更记录就自建 CHANGELOG.md，升级永不触碰",
 		"请改写 CLAUDE.md 的项目说明；项目专属规则放 .claude/rules/project/",
 	} {

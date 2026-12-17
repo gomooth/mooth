@@ -89,6 +89,14 @@ func TestE2EInitFromRealTemplate(t *testing.T) {
 		t.Fatalf("config.toml 不应被跟踪:\n%s", ls)
 	}
 
+	// .env：盘上有、跟踪面无（storage/.gitignore 白名单天然排除）
+	if _, err := os.Stat(filepath.Join(target, "storage", "config", ".env")); err != nil {
+		t.Fatalf(".env 应在盘: %v", err)
+	}
+	if strings.Contains(ls, ".env") {
+		t.Fatalf(".env 不应被跟踪:\n%s", ls)
+	}
+
 	// 零 remote、单提交、干净树
 	if out := gitOut(t, target, "remote"); out != "" {
 		t.Fatalf("应零 remote，got %q", out)

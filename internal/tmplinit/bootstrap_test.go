@@ -3,6 +3,7 @@ package tmplinit
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -96,6 +97,81 @@ func TestSeedBaseline(t *testing.T) {
 	}
 	if out := gitOut(t, target, "remote"); out != "" {
 		t.Fatalf("应零 remote，got %q", out)
+	}
+}
+
+// TestSeedBaseline_WritesDotenv 基线的本地起步 .env：盘上有、权限 0600、
+// 首行注释与四键齐（SECRET 64 位十六进制 / ENCRYPTION_KEY 32 字节 std
+// base64 / ADMIN_PASSWORD [A-Za-z0-9] ≥6 位 / QST_APP_ENV=local）、跟踪面
+// 无（storage/.gitignore 白名单天然排除）且首提后工作树干净。
+func TestSeedBaseline_WritesDotenv(t *testing.T) {
+	setGitIdent(t)
+	target := cloneFixture(t)
+	sha, err := ResetGit(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SeedBaseline(target, sha, "v0.1.0"); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(target, "storage", "config", ".env")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf(".env 应在盘: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf(".env 权限应为 0600，got %o", perm)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
+	if len(lines) == 0 || lines[0] != "# 本地起步用，不入 git；管理员密码见 ADMIN_PASSWORD" {
+		t.Fatalf(".env 首行注释不符:\n%s", content)
+	}
+	vals := map[string]string{}
+	for _, ln := range lines[1:] {
+		if ln == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(ln, "=")
+		if !ok {
+			t.Fatalf(".env 行应为 KEY=VALUE 形态: %q", ln)
+		}
+		vals[k] = v
+	}
+	for _, key := range []string{"SECRET", "ENCRYPTION_KEY", "ADMIN_PASSWORD", "QST_APP_ENV"} {
+		if vals[key] == "" {
+			t.Fatalf(".env 缺键 %s 或值为空:\n%s", key, content)
+		}
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(vals["SECRET"]) {
+		t.Fatalf("SECRET 应为 32 字节的 hex（64 个十六进制字符）: %q", vals["SECRET"])
+	}
+	if !regexp.MustCompile(`^[A-Za-z0-9+/]{43}=$`).MatchString(vals["ENCRYPTION_KEY"]) {
+		t.Fatalf("ENCRYPTION_KEY 应为 32 字节的 std base64（openssl rand -base64 32 同形）: %q", vals["ENCRYPTION_KEY"])
+	}
+	if len(vals["ADMIN_PASSWORD"]) < 6 {
+		t.Fatalf("ADMIN_PASSWORD 应 ≥6 位（低于此长度种子管理员会被跳过）: %q", vals["ADMIN_PASSWORD"])
+	}
+	for _, ch := range vals["ADMIN_PASSWORD"] {
+		if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+			t.Fatalf("ADMIN_PASSWORD 应仅含 [A-Za-z0-9]: %q", vals["ADMIN_PASSWORD"])
+		}
+	}
+	if vals["QST_APP_ENV"] != "local" {
+		t.Fatalf("QST_APP_ENV 应为 local，got %q", vals["QST_APP_ENV"])
+	}
+
+	if ls := gitOut(t, target, "ls-files"); strings.Contains(ls, ".env") {
+		t.Fatalf(".env 不应被跟踪:\n%s", ls)
+	}
+	if out := gitOut(t, target, "status", "--porcelain"); out != "" {
+		t.Fatalf("首提后工作树应干净（.env 应被忽略而非待提交）:\n%s", out)
 	}
 }
 

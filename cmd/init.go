@@ -24,8 +24,8 @@ var initCmd = &cobra.Command{
 	Long: `把模板仓克隆成可开发的 Go 项目，一条命令完成：
 克隆（缺省最新 tag，--tag 钉版 / --branch 走分支）→ 剥离模板 .git 并重立
 （分支 main）→ 写装自基线 .mooth/origin（升级通道免自举）→ 拷贝
-config.example.toml 为 config.toml（本地配置，不入 git）→ 首次提交 →
-编译自检 → 下一步指引。
+config.example.toml 为 config.toml 并生成本地起步 .env（随机密钥与
+管理员密码，均不入 git）→ 首次提交 → 编译自检 → 下一步指引。
 
 两种调用形态：
   mooth init server-api    在当前目录下创建 ./server-api
