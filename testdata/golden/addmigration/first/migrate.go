@@ -56,6 +56,7 @@ func migrate(ctx context.Context) error {
 // migrateAddStatusIndex 0001 add_status_index。Up 须幂等（MySQL DDL 隐式提交，
 // 至少一次语义）；执行取决于启动态时返回 database.ErrMigrationSkipped 跳过。
 func migrateAddStatusIndex(_ context.Context, db *gorm.DB) error {
-	// TODO: 一次性 DDL / 数据回填 / 门控建表（范本 modules/audit/migrate.go）
-	return nil
+	// TODO: 一次性 DDL / 数据回填 / 门控建表（范本 modules/audit/migrate.go）；
+	// 补齐业务后删除下一行的跳过哨兵——哨兵使本条不记账、每次启动重新参与
+	return database.ErrMigrationSkipped
 }
