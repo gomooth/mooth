@@ -3,6 +3,7 @@ package newmod
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -126,26 +127,25 @@ func TestAddMigrationRequiresModelStruct(t *testing.T) {
 }
 
 // TestAddMigrationModelOptional --model 可选：不提供时模型声明守卫放行——
-// 不报模型缺失文案，走完余下守卫落到「生成尚未实现」占位。
+// 不报模型缺失文案，走完余下守卫落到成功路径（首条双轨改造）。
 func TestAddMigrationModelOptional(t *testing.T) {
 	root, modulesDir := newAddMigrationBase(t)
 	migratePath := filepath.Join(root, "migrate.go")
-	before, err := os.ReadFile(migratePath)
+
+	res, err := AddMigration(AddMigrationOptions{Module: "demo", Name: "add_status_index", ModulesDir: modulesDir})
+	if err != nil {
+		t.Fatalf("不提供 --model 应走完余下守卫成功，实际: %v", err)
+	}
+	if res.Name != "0001_demo_add_status_index" || res.BaselineNotice {
+		t.Errorf("结果不符: %+v", res)
+	}
+	data, err := os.ReadFile(migratePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	_, err = AddMigration(AddMigrationOptions{Module: "demo", Name: "add_status_index", ModulesDir: modulesDir})
-	if err == nil {
-		t.Fatal("当前生成占位应返回错误（占位替换后本断言随之调整）")
+	if !strings.Contains(string(data), "for _, m := range []registry.Migration{") {
+		t.Errorf("无 --model 应完成双轨改造:\n%s", data)
 	}
-	if msg := err.Error(); strings.Contains(msg, "模型") || strings.Contains(msg, "internal/model") {
-		t.Errorf("不提供 --model 不应触发模型声明守卫，实际: %v", err)
-	}
-	if !strings.Contains(err.Error(), "生成尚未实现") {
-		t.Errorf("无 --model 应走完余下守卫落生成占位，实际: %v", err)
-	}
-	assertMigrateUnchanged(t, migratePath, before)
 }
 
 // TestAddMigrationRequiresVersionedMigrationSupport 能力探针：模板 registry 无
@@ -190,21 +190,26 @@ func TestAddMigrationRejectsTemplateModuleWithoutFlag(t *testing.T) {
 		assertMigrateUnchanged(t, migratePath, before)
 	}
 
-	// 带旗标放行模板守卫（余下守卫全过后落到「生成尚未实现」占位错误）
+	// 带旗标放行模板守卫（余下守卫全过后落到成功路径——首条双轨改造）
 	root, modulesDir := newAddMigrationBase(t)
 	if err := os.Rename(root, filepath.Join(modulesDir, "audit")); err != nil {
 		t.Fatal(err)
 	}
 	migratePath := filepath.Join(modulesDir, "audit", "migrate.go")
-	before, err := os.ReadFile(migratePath)
+	res, err := AddMigration(AddMigrationOptions{Module: "audit", Name: "add_status_index", AllowTemplateModule: true, ModulesDir: modulesDir})
+	if err != nil {
+		t.Fatalf("带旗标应放行成功，实际: %v", err)
+	}
+	if res.Name != "0001_audit_add_status_index" {
+		t.Errorf("登记名不符: %+v", res)
+	}
+	data, err := os.ReadFile(migratePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = AddMigration(AddMigrationOptions{Module: "audit", Name: "add_status_index", AllowTemplateModule: true, ModulesDir: modulesDir})
-	if err == nil || strings.Contains(err.Error(), "模板自带模块") {
-		t.Errorf("带旗标不应报模板自带模块，实际: %v", err)
+	if !strings.Contains(string(data), "for _, m := range []registry.Migration{") {
+		t.Errorf("带旗标应完成双轨改造:\n%s", data)
 	}
-	assertMigrateUnchanged(t, migratePath, before)
 }
 
 // TestAddMigrationRejectsMarketModule 市场成品模块（.mooth-install.toml /
@@ -328,4 +333,161 @@ func TestAddMigrationGuardOrder(t *testing.T) {
 		t.Errorf("探针守卫先于自带模块守卫，不应出现模板文案: %v", err)
 	}
 	assertMigrateUnchanged(t, migratePath, before)
+}
+
+// goldenAddMigrationDir add-migration 定稿快照根（先例：goldenAddJobDir）。
+var goldenAddMigrationDir = filepath.Join("..", "..", "testdata", "golden", "addmigration")
+
+// assertMigrationGolden 单文件对拍（落点仅 migrate.go 一个文件——模块树其余为
+// 渲染基座，render_test 已覆盖）：MOOTH_UPDATE_GOLDEN=1 时先拷贝产物到 golden
+// 路径再对拍（重生成 golden 用）。
+func assertMigrationGolden(t *testing.T, caseName, migratePath string) {
+	t.Helper()
+	goldenPath := filepath.Join(goldenAddMigrationDir, caseName, "migrate.go")
+	if os.Getenv("MOOTH_UPDATE_GOLDEN") == "1" {
+		data, err := os.ReadFile(migratePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(goldenPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(goldenPath, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(goldenPath)
+	if err != nil {
+		t.Fatalf("读 golden %s 失败: %v", goldenPath, err)
+	}
+	got, err := os.ReadFile(migratePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(want) != string(got) {
+		t.Errorf("产物与 golden 不一致:\n--- golden ---\n%s\n--- 产物 ---\n%s", want, got)
+	}
+}
+
+// TestAddMigrationFirstConvertsToTwoTrack 首条迁移双轨改造：基线闭包保留 +
+// 具名切片循环（登记项与 NOTE 追加锚）+ Up 骨架文件尾追加；log/slog 与
+// gorm.io/gorm 补齐（插在 model 注释行之前，importfmt 归段后注释行仍夹在
+// registry 与 dao 之间、std 段含 log/slog、三方段只有 gorm.io/gorm）。
+func TestAddMigrationFirstConvertsToTwoTrack(t *testing.T) {
+	root, modulesDir := newAddMigrationBase(t)
+	migratePath := filepath.Join(root, "migrate.go")
+
+	res, err := AddMigration(AddMigrationOptions{Module: "demo", Name: "add_status_index", Checksum: "20260102", ModulesDir: modulesDir})
+	if err != nil {
+		t.Fatalf("首条迁移失败: %v", err)
+	}
+	if res.Name != "0001_demo_add_status_index" || res.Seq != 1 || res.UpFunc != "migrateAddStatusIndex" || res.BaselineNotice {
+		t.Errorf("结果不符: %+v", res)
+	}
+	if res.MigratePath != "modules/demo/migrate.go" {
+		t.Errorf("落点应项目根相对 modules/demo/migrate.go，实际: %s", res.MigratePath)
+	}
+
+	data, err := os.ReadFile(migratePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	for _, want := range []string{
+		"registry.RegisterMigration(migrate)",
+		"for _, m := range []registry.Migration{",
+		`Name:      "0001_demo_add_status_index",`,
+		"Up:        migrateAddStatusIndex,",
+		"DBConnect: dao.DBName,",
+		`Checksum:  "20260102",`,
+		"// NOTE: 新迁移在此登记（新表/索引一律追加新编号，不回填既有迁移）",
+		`slog.Warn("demo migration registration failed", "migration", m.Name, "err", err)`,
+		`"log/slog"`,
+		`"gorm.io/gorm"`,
+		"func migrateAddStatusIndex(_ context.Context, db *gorm.DB) error {",
+		"// TODO: 一次性 DDL / 数据回填 / 门控建表（范本 modules/audit/migrate.go）",
+		"return nil",
+		// 基线闭包不得丢失
+		"func migrate(ctx context.Context) error {",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("migrate.go 应含 %q:\n%s", want, src)
+		}
+	}
+	// 几何：NOTE 行紧贴登记项收尾（块尾无空行）
+	if strings.Index(src, "\t\t},\n\t\t// NOTE: 新迁移在此登记") < 0 {
+		t.Errorf("NOTE 行应紧贴登记项收尾:\n%s", src)
+	}
+	// import 顺序：log/slog 与 registry 在 model 注释行之前、dao 在其后
+	modelComment := strings.Index(src, `// "server-api/modules/demo/internal/model"`)
+	if modelComment < 0 {
+		t.Fatalf("model 注释行应保留:\n%s", src)
+	}
+	if slogIdx := strings.Index(src, `"log/slog"`); slogIdx < 0 || slogIdx > modelComment {
+		t.Errorf("log/slog 应在 model 注释行之前（slog=%d 注释=%d）:\n%s", slogIdx, modelComment, src)
+	}
+	if regIdx := strings.Index(src, `"server-api/internal/registry"`); regIdx < 0 || regIdx > modelComment {
+		t.Errorf("registry 应在 model 注释行之前（registry=%d 注释=%d）:\n%s", regIdx, modelComment, src)
+	}
+	if daoIdx := strings.Index(src, `"server-api/modules/demo/internal/dao"`); daoIdx < 0 || daoIdx < modelComment {
+		t.Errorf("dao 应在 model 注释行之后（dao=%d 注释=%d）:\n%s", daoIdx, modelComment, src)
+	}
+}
+
+// TestAddMigrationChecksumDefaultsToToday Checksum 缺省取当日日期（YYYYMMDD）。
+func TestAddMigrationChecksumDefaultsToToday(t *testing.T) {
+	root, modulesDir := newAddMigrationBase(t)
+	migratePath := filepath.Join(root, "migrate.go")
+
+	res, err := AddMigration(AddMigrationOptions{Module: "demo", Name: "add_status_index", ModulesDir: modulesDir})
+	if err != nil {
+		t.Fatalf("首条迁移失败: %v", err)
+	}
+	if res.Name != "0001_demo_add_status_index" {
+		t.Errorf("登记名不符: %+v", res)
+	}
+	data, err := os.ReadFile(migratePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`Checksum:\s+"\d{8}",`).Match(data) {
+		t.Errorf("缺省 Checksum 应为当日八位日期:\n%s", data)
+	}
+}
+
+// TestAddMigrationRequiresNewModuleForm migrate.go 缺基线登记行
+// registry.RegisterMigration(migrate)（非 new-module 产物形态）拒绝并指路
+// 版本化迁移规则；零写盘。
+func TestAddMigrationRequiresNewModuleForm(t *testing.T) {
+	root, modulesDir := newAddMigrationBase(t)
+	migratePath := filepath.Join(root, "migrate.go")
+	before, err := os.ReadFile(migratePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 删基线登记行（构造旧形态/手写 migrate.go）
+	trimmed := strings.Replace(string(before), "\tregistry.RegisterMigration(migrate)\n", "", 1)
+	if trimmed == string(before) {
+		t.Fatal("基线登记行删除失败（基座形态已变化?）")
+	}
+	if err := os.WriteFile(migratePath, []byte(trimmed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = AddMigration(AddMigrationOptions{Module: "demo", Name: "add_status_index", ModulesDir: modulesDir})
+	if err == nil || !strings.Contains(err.Error(), "registry.RegisterMigration(migrate)") || !strings.Contains(err.Error(), "versioned-migrations.md") {
+		t.Errorf("缺基线登记行应拒绝并指路规则文档，实际: %v", err)
+	}
+	assertMigrateUnchanged(t, migratePath, []byte(trimmed))
+}
+
+// TestAddMigrationFirstGolden 首条迁移定稿快照（Checksum 钉死保证可复现）。
+func TestAddMigrationFirstGolden(t *testing.T) {
+	root, modulesDir := newAddMigrationBase(t)
+	migratePath := filepath.Join(root, "migrate.go")
+
+	if _, err := AddMigration(AddMigrationOptions{Module: "demo", Name: "add_status_index", Checksum: "20260102", ModulesDir: modulesDir}); err != nil {
+		t.Fatalf("首条迁移失败: %v", err)
+	}
+	assertMigrationGolden(t, "first", migratePath)
 }

@@ -9,6 +9,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/gomooth/mooth/internal/anchor"
+	"github.com/gomooth/mooth/internal/importfmt"
 )
 
 // migrationNameRe 迁移说明段规则：小写蛇形（登记名为「序号_模块_说明」，
@@ -46,7 +50,9 @@ type AddMigrationResult struct {
 // 登记块与 Up 函数落模块 migrate.go。守卫链全部先于任何写盘，拒绝路径不覆盖、
 // 不续号：说明段格式 → 模块存在 → migrate.go 在位 → V4 形态 → 模型声明
 // （--model 提供时才校验）→ 模板版本能力探针 → 模板自带模块（无旗标）→
-// 市场模块 → 说明重复 → 登记名全局唯一 → Up 函数名冲突。
+// 市场模块 → 说明重复 → 登记名全局唯一 → Up 函数名冲突 → 基线登记行在位。
+// 成功路径（首条）做一次性双轨改造：基线闭包保留、其后插入具名切片循环块、
+// Up 骨架文件尾追加；import 与代码同一缓冲一次 importfmt 归位后单次写盘。
 func AddMigration(opts AddMigrationOptions) (*AddMigrationResult, error) {
 	dir := opts.ModulesDir
 	if dir == "" {
@@ -100,8 +106,44 @@ func AddMigration(opts AddMigrationOptions) (*AddMigrationResult, error) {
 		return nil, fmt.Errorf("Up 函数名 %s 已存在（不覆盖；换新说明即换函数名）", upFn)
 	}
 
-	// 生成环节（登记块 + Up 函数骨架落盘）另行接入；此处守卫已全部通过，零写盘
-	return nil, fmt.Errorf("add-migration: 生成尚未实现")
+	// 守卫已全部通过——生成环节：读 migrate.go → 双轨改造（基线闭包保留 +
+	// 具名切片循环 + Up 骨架）→ import 归位与格式化同一缓冲一次通过 → 单次写盘
+	data, err := os.ReadFile(migratePath)
+	if err != nil {
+		return nil, fmt.Errorf("读 %s 失败: %w", migratePath, err)
+	}
+	if anchor.LineIndex(strings.Split(string(data), "\n"), baselineRegisterLine) < 0 {
+		return nil, fmt.Errorf("%s 缺少基线登记行 %s——双轨改造以此为锚（模块须为 mooth new-module 产物）；规则见 .claude/rules/versioned-migrations.md", migratePath, baselineRegisterLine)
+	}
+	checksum := opts.Checksum
+	if checksum == "" {
+		checksum = time.Now().Format("20060102")
+	}
+	entry := migrationEntryBlock(name, upFn, checksum)
+	buf := convertToTwoTrack(string(data), opts.Module, entry)
+	if !strings.HasSuffix(buf, "\n") {
+		buf += "\n"
+	}
+	buf += "\n" + upFuncSkeleton(opts.Module, upFn, opts.Name, seq, opts.Model, opts.Comment) + "\n"
+	buf = addImportsBeforeModelComment(buf, opts.Module, []string{"log/slog", "gorm.io/gorm"})
+	formatted, ferr := importfmt.Process(migratePath, []byte(buf))
+	if ferr != nil {
+		return nil, fmt.Errorf("双轨改写后 migrate.go 语法非法（拒绝落盘）: %w", ferr)
+	}
+	if err := os.WriteFile(migratePath, formatted, 0o644); err != nil {
+		return nil, fmt.Errorf("写 %s 失败: %w", migratePath, err)
+	}
+	rel := migratePath
+	if r, relErr := filepath.Rel(projectRoot, migratePath); relErr == nil {
+		rel = r
+	}
+	return &AddMigrationResult{
+		Name:           name,
+		Seq:            seq,
+		UpFunc:         upFn,
+		MigratePath:    rel,
+		BaselineNotice: false,
+	}, nil
 }
 
 // goFiles 目录下 .go 文件（非递归、排除 _test.go，字母序）。
@@ -276,4 +318,122 @@ func isMarketModule(moduleDir string) bool {
 		}
 	}
 	return false
+}
+
+// baselineRegisterLine 基线闭包登记行（双轨改造锚：具名切片循环块插在其后，
+// 缺行即非 new-module 产物形态、拒绝改写）。
+const baselineRegisterLine = "registry.RegisterMigration(migrate)"
+
+// migrationEntryBlock 具名迁移登记项（gofmt 对齐后的逐字形态；DBConnect 取
+// 模块 dao 的连接名——迁移连接与基线同源）。
+func migrationEntryBlock(name, upFunc, checksum string) string {
+	return "\t\t{\n" +
+		"\t\t\tName:      \"" + name + "\",\n" +
+		"\t\t\tUp:        " + upFunc + ",\n" +
+		"\t\t\tDBConnect: dao.DBName,\n" +
+		"\t\t\tChecksum:  \"" + checksum + "\",\n" +
+		"\t\t},\n"
+}
+
+// versionedLoopBlock 具名切片循环块：登记项 entry + NOTE 追加锚（新迁移一律
+// 锚前登记，新表/索引追加新编号、不回填既有迁移）；登记错误（仅重名可能）
+// 不中断装配，告警点名迁移名后继续。
+func versionedLoopBlock(module, entry string) string {
+	return "\tfor _, m := range []registry.Migration{\n" +
+		entry +
+		"\t\t// NOTE: 新迁移在此登记（新表/索引一律追加新编号，不回填既有迁移）\n" +
+		"\t} {\n" +
+		"\t\tif err := registry.RegisterMigrationVersioned(m); err != nil {\n" +
+		"\t\t\tslog.Warn(\"" + module + " migration registration failed\", \"migration\", m.Name, \"err\", err)\n" +
+		"\t\t}\n" +
+		"\t}"
+}
+
+// convertToTwoTrack 基线单轨 → 双轨：基线闭包登记行保留，其后插入具名切片
+// 循环块（块前空一行、块后紧贴函数收尾，gofmt 稳定）。锚行缺失由调用方先守卫。
+func convertToTwoTrack(src, module, entry string) string {
+	lines := strings.Split(src, "\n")
+	idx := anchor.LineIndex(lines, baselineRegisterLine)
+	return insertAfterLine(src, idx, versionedLoopBlock(module, entry))
+}
+
+// upFuncSkeleton Up 函数骨架（文件尾追加，前置一空行由调用方拼）：幂等纪律
+// 注释 + TODO 体；model/comment 为 --model 提供时的模型名与迁移注释（--model
+// 体分支接入时插值，TODO 骨架形态不引用）。
+func upFuncSkeleton(module, upFunc, desc string, seq int, model, comment string) string {
+	return "// " + upFunc + " " + fmt.Sprintf("%04d", seq) + " " + desc + "。Up 须幂等（MySQL DDL 隐式提交，\n" +
+		"// 至少一次语义）；执行取决于启动态时返回 database.ErrMigrationSkipped 跳过。\n" +
+		"func " + upFunc + "(_ context.Context, db *gorm.DB) error {\n" +
+		"\t// TODO: 一次性 DDL / 数据回填 / 门控建表（范本 modules/audit/migrate.go）\n" +
+		"\treturn nil\n" +
+		"}"
+}
+
+// insertAfterLine 在 src 第 idx 行（0 基）之后插入 block：块前空一行（与锚行
+// 分隔）、块后不留空行（紧贴后续行）。行号由调用方给出（anchor.LineIndex 命中）。
+func insertAfterLine(src string, idx int, block string) string {
+	lines := strings.Split(src, "\n")
+	blockLines := strings.Split(strings.TrimRight(block, "\n"), "\n")
+	out := make([]string, 0, len(lines)+len(blockLines)+1)
+	out = append(out, lines[:idx+1]...)
+	out = append(out, "")
+	out = append(out, blockLines...)
+	out = append(out, lines[idx+1:]...)
+	return strings.Join(out, "\n")
+}
+
+// insertBeforeLine 在 src 第 idx 行（0 基）之前插入 block：块与既有行直接相邻
+// （无块尾空行——登记项紧贴 NOTE 锚、import 行紧贴 model 注释行）。行号由
+// 调用方给出。
+func insertBeforeLine(src string, idx int, block string) string {
+	lines := strings.Split(src, "\n")
+	blockLines := strings.Split(strings.TrimRight(block, "\n"), "\n")
+	out := make([]string, 0, len(lines)+len(blockLines))
+	out = append(out, lines[:idx]...)
+	out = append(out, blockLines...)
+	out = append(out, lines[idx:]...)
+	return strings.Join(out, "\n")
+}
+
+// addImportsBeforeModelComment 把 imports 逐行插在 model import 注释行之前
+// （new-module 产物形态：注释行含 modules/<模块>/internal/model"）。插在注释行
+// 之前是关键几何——goimports 把独立注释行归为其后首个条目的 doc，插在注释行
+// 之后会把注释拖进 std 段；插在之前则归段后注释行仍留本项目段、夹在 registry
+// 与 dao 之间。注释行缺席（已解开 import 或手写形态）回退逐行 appendImport，
+// importfmt 归段兜底；已在的 import 行级跳过（幂等）。
+func addImportsBeforeModelComment(src, module string, imports []string) string {
+	pending := make([]string, 0, len(imports))
+	for _, imp := range imports {
+		if hasImportLine(src, imp) {
+			continue
+		}
+		pending = append(pending, imp)
+	}
+	if len(pending) == 0 {
+		return src
+	}
+	modelMark := "modules/" + module + "/internal/model\""
+	idx := -1
+	for i, line := range strings.Split(src, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "//") && strings.Contains(trimmed, modelMark) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		out := src
+		for _, imp := range pending {
+			var err error
+			if out, err = appendImport(out, imp); err != nil {
+				return out // import 块缺失不可达（migrate.go 已守卫为 new-module 产物），保持原样
+			}
+		}
+		return out
+	}
+	blockLines := make([]string, 0, len(pending))
+	for _, imp := range pending {
+		blockLines = append(blockLines, "\t\""+imp+"\"")
+	}
+	return insertBeforeLine(src, idx, strings.Join(blockLines, "\n"))
 }
