@@ -40,6 +40,7 @@ mooth gen-api --help
 - [add-producer](./docs/module-additions.md) - 给既有模块追加生产者发送函数（topic 级，`--engine` 连带启用同上）
 - [add-job](./docs/module-additions.md) - 给既有模块追加定时任务
 - [add-cmd](./docs/module-additions.md) - 给既有模块追加一次性命令
+- [add-migration](./docs/module-additions.md) - 给既有模块追加具名版本化迁移（序号自动续，`--model` 生成 AutoMigrate 体）
 - [gen-api](./docs/gen-api.md) - 生成API代码
 - [gen-repo](./docs/gen-repo.md) - 生成数据库仓库代码
 - doctor - 一键体检（模板仓识别 / layout 版本对拍 / config 完整性 / 引擎接线一致性 / 编译；`--json` 机器读）
@@ -78,7 +79,7 @@ v0.8.2 起，`regen-manifest` 生成的装配清单使用 `global.RegisterModule
 .
 ├── cmd/              # CLI 命令（动宾命名；逐命令用法见「子命令」清单与 docs/）
 ├── internal/         # 内部包
-│   ├── newmod/      # 模块渲染/清单重生成/补面/四追加/退役
+│   ├── newmod/      # 模块渲染/清单重生成/补面/五追加/退役
 │   ├── addmod/      # 成品模块安装器（克隆/特征闸/依赖检测/子树落位）
 │   ├── marketmod/   # 市场仓基线同步（元数据/四分类/git 操作/Sync+Check）
 │   ├── genapi/      # API 生成器核心逻辑
@@ -88,7 +89,7 @@ v0.8.2 起，`regen-manifest` 生成的装配清单使用 `global.RegisterModule
 │   ├── anchor/      # 锚点插入原语（newmod/engineenable 共享）
 │   ├── preflight/   # 前置对拍（layout 版本）与编译收尾
 │   └── golden/      # 模板仓结构快照一致性哨兵
-├── testdata/golden/ # golden fixture（模块快照 + 渲染定稿快照 + 四命令追加快照）
+├── testdata/golden/ # golden fixture（模块快照 + 渲染定稿快照 + 五命令追加快照）
 ├── main.go          # 程序入口
 └── go.mod           # 依赖管理
 ```

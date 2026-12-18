@@ -63,6 +63,7 @@ func init() {
 	rootCmd.AddCommand(addProducerCmd)
 	rootCmd.AddCommand(addJobCmd)
 	rootCmd.AddCommand(addCmdCmd)
+	rootCmd.AddCommand(addMigrationCmd)
 	rootCmd.AddCommand(regenManifestCmd)
 	rootCmd.AddCommand(removeModuleCmd)
 	rootCmd.AddCommand(doctorCmd)

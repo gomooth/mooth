@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -229,5 +230,108 @@ func TestE2EGenAPIDoneOnce(t *testing.T) {
 	}
 	if got := strings.Count(string(out), "生成完成"); got != 1 {
 		t.Errorf("完整命令输出里「生成完成」应恰出现一次，实际 %d 次:\n%s", got, out)
+	}
+}
+
+// TestE2EAddMigrationCompiles add-migration 的产物级编译验证：具名版本化迁移
+// 的登记与 Up 函数（首条双轨改造、第二条锚前追加）落盘后的模块须可编译，
+// 模块自带范本测试通过。
+//
+// 真实链路：浅 clone 兄弟目录的 quick-server-template → mooth 二进制
+// new-module → 补探针模型 Probe → add-migration 两条（--model 建表体 / 缺省
+// TODO 骨架各一）→ 断言 migrate.go 登记名（登记项 gofmt 对齐，逐字子串匹配
+// 不了，用 \s+ 正则）→ go build + go vet + go test ./modules/<m>/...。
+// 跳过档：-short、兄弟目录不存在或模板仓开发中间态（同既有 E2E）。
+func TestE2EAddMigrationCompiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short 模式跳过 E2E 编译验证")
+	}
+
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("无法定位测试文件")
+	}
+	tmplRepo := filepath.Join(filepath.Dir(thisFile), "..", "..", "quick-server-template")
+	if _, err := os.Stat(filepath.Join(tmplRepo, "go.mod")); err != nil {
+		t.Skipf("兄弟目录无 quick-server-template（%s），跳过（独立环境正常形态）", tmplRepo)
+	}
+	gomodBytes, err := os.ReadFile(filepath.Join(tmplRepo, "go.mod"))
+	if err != nil {
+		t.Skipf("读模板仓 go.mod 失败: %v", err)
+	}
+	if strings.Contains(string(gomodBytes), "=> ../mq") {
+		t.Skip("模板仓处于开发中间态（本地 replace + 未发布依赖），跳过——发布态自动恢复")
+	}
+
+	work := t.TempDir()
+	app := filepath.Join(work, "app")
+	if out, err := exec.Command("git", "clone", "-q", "--depth", "1", tmplRepo, app).CombinedOutput(); err != nil {
+		t.Fatalf("clone 模板仓失败: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(work) })
+
+	moothRoot := filepath.Join(filepath.Dir(thisFile), "..")
+	moothBin := filepath.Join(work, "mooth")
+	if out, err := exec.Command("go", "build", "-o", moothBin, moothRoot).CombinedOutput(); err != nil {
+		t.Fatalf("构建 mooth 失败: %v\n%s", err, out)
+	}
+
+	newMod := exec.Command(moothBin, "new-module", "demo", "--faces", "user", "--no-interactive")
+	newMod.Dir = app
+	if out, err := newMod.CombinedOutput(); err != nil {
+		t.Fatalf("new-module 失败: %v\n%s", err, out)
+	}
+
+	// 探针模型（--model 须为模块模型包已声明的结构体；范本 model.go.tmpl 无
+	// 结构体，补一个最小探针）
+	probe := filepath.Join(app, "modules", "demo", "internal", "model", "probe.go")
+	probeSrc := "package model\n\ntype Probe struct {\n\tID uint `gorm:\"primaryKey\"`\n}\n"
+	if err := os.WriteFile(probe, []byte(probeSrc), 0o644); err != nil {
+		t.Fatalf("写探针模型失败: %v", err)
+	}
+
+	// 两条迁移：首条 --model 建表体（触发双轨改造 + import 归位），第二条缺省
+	// TODO 骨架（触发锚前追加）。命令内含收尾编译自检，产物编译不过即在此失败。
+	for i, args := range [][]string{
+		{"add-migration", "demo", "--name", "add_probe_table", "--model", "Probe", "--comment", "探针", "--no-interactive"},
+		{"add-migration", "demo", "--name", "add_probe_index", "--no-interactive"},
+	} {
+		run := exec.Command(moothBin, args...)
+		run.Dir = app
+		if out, err := run.CombinedOutput(); err != nil {
+			t.Fatalf("add-migration 第 %d 条失败: %v\n%s", i+1, err, out)
+		}
+	}
+
+	// 登记名断言：序号模块内递增、说明段逐一落位（gofmt 对齐的登记项，\s+ 兼容多空格）
+	migrateSrc, err := os.ReadFile(filepath.Join(app, "modules", "demo", "migrate.go"))
+	if err != nil {
+		t.Fatalf("读登记产物失败: %v", err)
+	}
+	for _, want := range []string{`Name:\s+"0001_demo_add_probe_table"`, `Name:\s+"0002_demo_add_probe_index"`} {
+		if !regexp.MustCompile(want).Match(migrateSrc) {
+			t.Errorf("migrate.go 应含登记 %s，实际:\n%s", want, migrateSrc)
+		}
+	}
+
+	// 配置文件（bootstrap 依赖；example 配置即可，测试为纯单测档不碰基础设施）
+	if err := copyFile(filepath.Join(app, "storage", "config", "config.example.toml"),
+		filepath.Join(app, "storage", "config", "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, step := range []struct {
+		desc string
+		args []string
+	}{
+		{"产物编译", []string{"go", "build", "./..."}},
+		{"静态检查", []string{"go", "vet", "./..."}},
+		{"范本测试", []string{"go", "test", "./modules/demo/..."}},
+	} {
+		run := exec.Command(step.args[0], step.args[1:]...)
+		run.Dir = app
+		if out, err := run.CombinedOutput(); err != nil {
+			t.Fatalf("%s失败: %v\n%s", step.desc, err, out)
+		}
 	}
 }

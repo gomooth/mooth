@@ -1,7 +1,7 @@
-# 模块内追加命令文档（add-consumer / add-producer / add-job / add-cmd）
+# 模块内追加命令文档（add-consumer / add-producer / add-job / add-cmd / add-migration）
 
 给 [quick-server-template](https://github.com/gomooth/quick-server-template)（领域模块化
-单体结构，`TEMPLATE_LAYOUT_V6`）的**既有模块**按 topic / 任务 / 命令粒度追加资产
+单体结构，`TEMPLATE_LAYOUT_V6`）的**既有模块**按 topic / 任务 / 命令 / 迁移粒度追加资产
 （不重建模块树、不动模块清单）。
 
 ## 通用行为（v0.2.0 起）
@@ -15,8 +15,8 @@
 不进交互表单——脚本调用一律加 `--no-interactive`。排障第一步
 `mooth doctor`（只读零写入，`--json` 供机器消费）。
 
-四命令均要求模块已由 [new-module](./new-module.md) 创建（`internal/core` 存在），
-缺省参数走交互式询问。
+五命令均要求模块已由 [new-module](./new-module.md) 创建（add-migration 另要求
+`migrate.go` 在位），缺省参数走交互式询问。
 
 ## add-consumer：追加消费者
 
@@ -115,6 +115,37 @@ mooth add-cmd demo --name demo:export
 的**孤儿路径**，成功输出附同款提示（新生成的 Run 函数未被接线，请核验既有
 登记的 Run 字段）。
 
+## add-migration：追加具名版本化迁移
+
+```bash
+mooth add-migration <module> --name <说明> [--model <Struct>] [--comment <表注释>] [--checksum <值>] [--allow-template-module]
+```
+
+| 参数 | 说明 |
+|------|------|
+| `--name` | 说明段（snake_case，如 `add_status_index`）；全名 `NNNN_<module>_<说明>`，NNNN 按模块内既有具名迁移的最大序号自动续 |
+| `--model` | 结构体名（须在 `modules/<m>/internal/model/*.go` 声明）：Up 体生成 `database.AutoMigrateWithComment` 真实体并解开 model import |
+| `--comment` | 配合 `--model` 的表注释，缺省用结构体名 |
+| `--checksum` | 缺省当日 `YYYYMMDD`；维护模板自带模块时显式传模板版本号 |
+| `--allow-template-module` | 维护者路径：放行模板自带模块（account/audit/system） |
+
+生成物（均在 `modules/<m>/migrate.go`，与 `modules/audit/migrate.go` 范本同形）：首条迁移把
+`registerMigration` 改造为双轨——基线闭包原样保留，其后追加 `[]registry.Migration` 切片循环
+（`Name/Up/DBConnect/Checksum`，`// NOTE: 新迁移在此登记` 锚）并补 `log/slog`、`gorm.io/gorm`
+import；Up 函数追加文件尾（缺省骨架 `return database.ErrMigrationSkipped`：补齐业务前不记账、不执行；`--model` 为 AutoMigrate 体）。第二条起只插锚前 +
+追加 Up 函数。
+
+守卫（全部先于写盘）：模块缺 `migrate.go` → 指路 new-module；模板不含具名迁移能力（registry 无
+`RegisterMigrationVersioned`）→ 指路 upgrade-template；模板自带模块缺省拒绝（所有权规则，见模板仓
+`.claude/rules/versioned-migrations.md`「所有权」段）；市场模块（`.mooth-install.toml` /
+`.mooth-module.toml` 在位）拒绝——其迁移回市场仓维护；同说明已登记 → 拒绝不续号（forward-only）；
+全名跨模块重名 → 拒绝（登记名是账本记录主键）；Up 函数名冲突 → 拒绝。形态守卫分路径：
+首条转换须基线登记行在位（new-module 产物形态）；切片循环已在位——含 audit 等纯具名形态——
+只须 NOTE 追加锚在位（`--allow-template-module` 对范本模块 audit 同样可用）。
+
+幂等：同说明重跑拒绝（不续号、不覆盖）；双轨改造只做一次（切片循环已在位即跳过）。
+`--model` 的结构体未在基线 `tables` 登记时输出提示（基线登记归 gen-repo，命令不动基线 map）。
+
 ## 生成后收尾与验证
 
 追加完成后的固定闭环（模板仓根执行）：
@@ -122,6 +153,8 @@ mooth add-cmd demo --name demo:export
 ```bash
 go build ./... && go test ./...   # 生成物必须过守护测试（archtest 等）
 ```
+
+五命令产物无手工收尾步骤；add-migration 缺省骨架须补齐业务并删除哨兵行（`--model` 体可直接用）。
 
 topic 常量与发送函数落 `internal/core`（依赖方向红线：业务包不 import 面），
 handler 落面 `consumer/`（引擎无关）。运行形态见模板仓

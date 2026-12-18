@@ -12,7 +12,7 @@ mooth/
 ├── internal/            # 内部包（包名与命令名解耦）
 │   ├── genapi/          # API 生成核心逻辑
 │   ├── genrepo/         # 仓库代码生成核心逻辑（含 schema 子包）
-│   ├── newmod/          # 模块渲染/清单重生成/补面/四追加/退役（依赖扫描+删树）
+│   ├── newmod/          # 模块渲染/清单重生成/补面/五追加/退役（依赖扫描+删树）
 │   ├── addmod/          # 成品模块安装器（克隆/特征闸/依赖检测/装时基线戳记）
 │   ├── upmod/           # 市场模块升级编排（判脏/破坏闸/配置回放/本地修改三方合并）
 │   ├── synthmarket/     # 合成市场仓构建器（e2e 夹具，非生产面）
@@ -37,6 +37,7 @@ mooth/
 - [add-producer](./docs/new-module.md) - 给既有模块追加生产者发送函数（topic 级）
 - [add-job](./docs/new-module.md) - 给既有模块追加定时任务
 - [add-cmd](./docs/new-module.md) - 给既有模块追加一次性命令
+- [add-migration](./docs/module-additions.md) - 给既有模块追加具名版本化迁移（序号自动续）
 - [remove-module](./docs/new-module.md) - 退役领域模块（AST 依赖扫描 + 删树 + 清单重生成）
 - [regen-manifest](./docs/new-module.md) - 重生成模块装配清单（损坏/漂移修复，幂等）
 - [add-module](./docs/add-module.md) - 从市场仓安装成品模块（克隆/特征闸/依赖检测/子树落位/配置段/清单接线）

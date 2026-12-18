@@ -121,10 +121,10 @@ mooth add-face approval --face admin
 补面会：渲染该面的文件（面壳 + 能力包）、在模块根 `Register()` 的 `NOTE` 锚前追加登记
 （既有手改内容不重排）、同步重生成模块清单。模块不存在 / 面已存在 / 非法面名时报错退出。
 
-## 模块内追加：add-consumer / add-producer / add-job / add-cmd
+## 模块内追加：add-consumer / add-producer / add-job / add-cmd / add-migration
 
-给既有模块按 **topic / 任务 / 命令粒度**追加资产（不重建模块树、不动模块清单）——
-四命令全量用法见 [module-additions.md](./module-additions.md)。
+给既有模块按 **topic / 任务 / 命令 / 迁移粒度**追加资产（不重建模块树、不动模块清单）——
+五命令全量用法见 [module-additions.md](./module-additions.md)。
 
 ## 模块退役：remove-module
 

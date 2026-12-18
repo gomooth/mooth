@@ -19,15 +19,16 @@ var noInteractive bool
 // cmdExamples 各交互命令的完整命令示例（取自各命令 Long 文档示例行，逐字
 // 一致——非交互报错里给的可粘贴示例错了，用户照抄必挂；测试锁定防漂移）。
 var cmdExamples = map[string]string{
-	"new-module":   "mooth new-module order --faces user,admin",
-	"add-face":     "mooth add-face demo --face consumer",
-	"gen-api":      "mooth gen-api -c admin -m order -d product -e all",
-	"gen-repo":     "mooth gen-repo -m order -d platform -s ./schema.sql",
-	"add-consumer": "mooth add-consumer demo --topic demo.events",
-	"add-producer": "mooth add-producer demo --topic demo.events",
-	"add-job":      "mooth add-job demo --name demo.cleanup --spec \"*/10 * * * *\"",
-	"add-cmd":      "mooth add-cmd demo --name demo-simple",
-	"add-module":   "mooth add-module rbac --source /path/to/modules-clone",
+	"new-module":    "mooth new-module order --faces user,admin",
+	"add-face":      "mooth add-face demo --face consumer",
+	"gen-api":       "mooth gen-api -c admin -m order -d product -e all",
+	"gen-repo":      "mooth gen-repo -m order -d platform -s ./schema.sql",
+	"add-consumer":  "mooth add-consumer demo --topic demo.events",
+	"add-producer":  "mooth add-producer demo --topic demo.events",
+	"add-job":       "mooth add-job demo --name demo.cleanup --spec \"*/10 * * * *\"",
+	"add-cmd":       "mooth add-cmd demo --name demo-simple",
+	"add-migration": "mooth add-migration demo --name add_status_index",
+	"add-module":    "mooth add-module rbac --source /path/to/modules-clone",
 }
 
 // interactiveEnv 当前是否允许交互式询问：未设 --no-interactive 且 stdin 是
