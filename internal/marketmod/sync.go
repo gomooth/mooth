@@ -137,12 +137,17 @@ func Sync(opts Options) error {
 			// 目标已不在盘上即已达成删除，跳过继续——中止只会卡死在迁移的
 			// 既成事实上
 			fmt.Fprintf(opts.stdout(), "🗑 %s 已不存在，跳过\n", p)
-			continue
-		}
-		if err != nil {
+		} else if err != nil {
 			return fmt.Errorf("删除基线残留 %s 失败: %w", p, err)
+		} else {
+			fmt.Fprintf(opts.stdout(), "🗑 删除 %s\n", p)
 		}
-		fmt.Fprintf(opts.stdout(), "🗑 删除 %s\n", p)
+		// 索引同步撤除（盘上删除不动索引）：残留会让验证阶段读 git ls-files
+		// 的守护测试必失败、同步链中断。只动索引不触盘上；--ignore-unmatch
+		// 容错未跟踪路径
+		if _, err := runGit(root, "rm", "--cached", "--ignore-unmatch", "--quiet", "--", p); err != nil {
+			return fmt.Errorf("撤除 %s 的索引跟踪失败: %w", p, err)
+		}
 	}
 
 	// 清单重生成（生成物恒经 regen 产生，不走拷贝）

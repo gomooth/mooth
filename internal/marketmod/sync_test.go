@@ -312,6 +312,92 @@ func TestSyncDeletionPropagation(t *testing.T) {
 	}
 }
 
+// TestSyncUpstreamDeletedFileUntracked 上游相对基线删除了文件（模板仓清理
+// CI 专属配置删除 config.ci.toml 的形态）：删除若只撤盘上不撤索引，验证
+// 阶段任何读 git ls-files 的守护测试必然失败、同步链中断——注入同构守卫
+// （读跟踪集、命中即报错）证明索引随删除同步撤除：守卫通过、删除入提交、
+// 树干净。
+func TestSyncUpstreamDeletedFileUntracked(t *testing.T) {
+	// upstream：c1 含 config.ci.toml；c2 删除它（连同常规新增/修改）
+	upstream := t.TempDir()
+	execGit(t, upstream, "init", "-q")
+	execGit(t, upstream, "config", "user.email", "t@example.com")
+	execGit(t, upstream, "config", "user.name", "t")
+	writeTree(t, upstream, map[string]string{
+		"go.mod":                        "module server-api\n\ngo 1.27\n",
+		"main.go":                       "package main\n\nfunc main() {}\n",
+		"internal/registry/registry.go": "package registry\n\n" + fixtureFeature + "(f func() {}) {}\n",
+		"modules/account/module.go":     "package account\n\nimport fwmod \"github.com/gomooth/framework/module\"\n\nvar Module fwmod.IModule\n",
+		".mooth/.gitignore":             templateMoothGitignore,
+		"config.ci.toml":                "ci-only = true\n",
+	})
+	execGit(t, upstream, "add", "-A")
+	execGit(t, upstream, "commit", "-q", "-m", "c1")
+	sha1 := strings.TrimSpace(execGit(t, upstream, "rev-parse", "HEAD"))
+
+	writeTree(t, upstream, map[string]string{
+		"main.go":   "package main\n\nfunc main() { println() }\n",
+		"docs/x.md": "x",
+		"go.mod":    "module server-api\n\ngo 1.27\n\n// v2\n",
+	})
+	execGit(t, upstream, "rm", "-q", "config.ci.toml")
+	execGit(t, upstream, "add", "-A")
+	execGit(t, upstream, "commit", "-q", "-m", "c2")
+
+	// market：镜像 c1（含 config.ci.toml）+ 市场自有件
+	market := t.TempDir()
+	execGit(t, market, "init", "-q")
+	execGit(t, market, "config", "user.email", "t@example.com")
+	execGit(t, market, "config", "user.name", "t")
+	writeTree(t, market, map[string]string{
+		"go.mod":                        "module server-api\n\ngo 1.27\n",
+		"main.go":                       "package main\n\nfunc main() {}\n",
+		"internal/registry/registry.go": "package registry\n\n" + fixtureFeature + "(f func() {}) {}\n",
+		"modules/account/module.go":     "package account\n\nimport fwmod \"github.com/gomooth/framework/module\"\n\nvar Module fwmod.IModule\n",
+		"modules/rbac/module.go":        "package rbac\n\nimport fwmod \"github.com/gomooth/framework/module\"\n\nvar Module fwmod.IModule\n",
+		"config.ci.toml":                "ci-only = true\n",
+		".mooth-market.toml": fmt.Sprintf("upstream = %q\nbaseline = %q\noverlay = [\n    \"modules/rbac\",\n]\n",
+			upstream, sha1),
+	})
+	execGit(t, market, "add", "-A")
+	execGit(t, market, "commit", "-q", "-m", "m1")
+
+	// 注入守护形态验证器：读 git ls-files（下游守护测试的真实读法），
+	// config.ci.toml 仍在跟踪集即失败
+	var buf strings.Builder
+	opts := syncOpts(market, &buf)
+	opts.Verify = func(root string) error {
+		files, err := TrackedFiles(root)
+		if err != nil {
+			return err
+		}
+		if slices.Contains(files, "config.ci.toml") {
+			return fmt.Errorf("仓库不得跟踪 CI 专属配置: config.ci.toml 仍在 git ls-files")
+		}
+		return nil
+	}
+	if err := Sync(opts); err != nil {
+		t.Fatalf("上游删除文件的索引跟踪应随删除撤除（注入守卫不得失败）: %v\n输出:\n%s", err, buf.String())
+	}
+
+	files, err := TrackedFiles(market)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(files, "config.ci.toml") {
+		t.Errorf("config.ci.toml 应已移出跟踪集: %v", files)
+	}
+	if _, err := os.Stat(filepath.Join(market, "config.ci.toml")); !os.IsNotExist(err) {
+		t.Errorf("config.ci.toml 盘上应已删除: %v", err)
+	}
+	if logCount(t, market) != 2 {
+		t.Errorf("应恰一笔新提交: %d", logCount(t, market))
+	}
+	if clean, err := IsClean(market); err != nil || !clean {
+		t.Errorf("同步后树应干净: clean=%v err=%v", clean, err)
+	}
+}
+
 func TestSyncMigratesLegacyLayout(t *testing.T) {
 	// upstream：模板新布局形态（.mooth/layout 由模板送达），单提交
 	upstream := t.TempDir()
